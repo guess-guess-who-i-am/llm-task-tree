@@ -13,12 +13,34 @@ function normalized(value) {
   return String(value || "").replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
-function isSubstantiveFile(file) {
+async function managedTreePaths(projectRoot, registry, activeTreePath) {
+  const files = new Set([activeTreePath, ...registry.trees.map(tree => normalized(tree.path))]);
+  const queue = [...files];
+  for (const file of queue) {
+    if (!isTreeMarkdownPath(file)) continue;
+    const fullPath = path.resolve(projectRoot, file);
+    if (!existsSync(fullPath)) continue;
+    const parsed = parseFlowMarkdown(await readFile(fullPath, 'utf8'));
+    for (const node of parsed.nodes) {
+      const subtree = normalized(node.subtreeFile);
+      if (!isTreeMarkdownPath(subtree) || files.has(subtree)) continue;
+      files.add(subtree);
+      queue.push(subtree);
+    }
+  }
+  return files;
+}
+
+function ownsTreePath(file, managed) {
+  return managed.has(file) || (file.startsWith('subtrees/') && isTreeMarkdownPath(file));
+}
+
+function isSubstantiveFile(file, managedTrees) {
   const rel = normalized(file);
   if (!rel || EXCLUDED_PREFIXES.some((prefix) => rel.startsWith(prefix))) return false;
   // Tree changes have their own quality/receipt checks. IDE bookkeeping is not
   // implementation work; neither should send a content-only turn into a code/flow loop.
-  if (isTreeMarkdownPath(rel) || /^\.task-tree-[^/]+$/.test(rel)) return false;
+  if (ownsTreePath(rel, managedTrees) || /^\.task-tree-[^/]+$/.test(rel)) return false;
   if (/\.(log|tmp)$/i.test(rel) || rel === ".task-tree-port" || rel === ".task-tree-ports") return false;
   if (/^scripts\/steps\/[^/]+\/(latest|runs)\//.test(rel) || rel === "skill-routing-log.md") return false;
   return true;
@@ -109,7 +131,8 @@ export async function ensureMinimalStepEvidence({ projectRoot, changedFiles = []
   const treeFile = resolveTreeFile(projectRoot, tree);
   const treeRel = normalized(path.relative(projectRoot, treeFile));
   const changed = [...new Set(changedFiles.map(normalized).filter(Boolean))];
-  const substantive = changed.filter(isSubstantiveFile).filter((file) => file !== treeRel && file !== "task-trees.json");
+  const managedTrees = await managedTreePaths(projectRoot, registry, treeRel);
+  const substantive = changed.filter(file => isSubstantiveFile(file, managedTrees)).filter((file) => file !== treeRel && file !== "task-trees.json");
   if (!substantive.length) return { created: false, reason: "no substantive files" };
   if (!explicitReview && !changed.includes(treeRel)) return { created: false, reason: "tree not updated yet" };
   if (!explicitReview && changed.some((file) => /^scripts\/steps\/[^/]+\/latest\/(step\.json|report\.zh\.md)$/.test(file))) {
@@ -210,7 +233,8 @@ export async function auditTurnMaintenance({ projectRoot, startedAtMs = 0, chang
   const treeFile = resolveTreeFile(projectRoot, tree);
   const treeRel = normalized(path.relative(projectRoot, treeFile));
   const changed = [...new Set(changedFiles.map(normalized).filter(Boolean))];
-  const substantive = changed.filter(isSubstantiveFile).filter((file) => file !== treeRel && file !== "task-trees.json");
+  const managedTrees = await managedTreePaths(projectRoot, registry, treeRel);
+  const substantive = changed.filter(file => isSubstantiveFile(file, managedTrees)).filter((file) => file !== treeRel && file !== "task-trees.json");
   const changedStepFiles = changed.filter((file) => /^scripts\/steps\/[^/]+\/latest\/(step\.json|report\.zh\.md)$/.test(file));
   const issues = [];
   const warnings = [];
@@ -218,7 +242,7 @@ export async function auditTurnMaintenance({ projectRoot, startedAtMs = 0, chang
   const parsed = parseFlowMarkdown(markdown);
   const focusId = parsed.graphState.next || parsed.graphState.current || "";
   const activeQuality = inspectTreeMarkdown(markdown, { file: treeRel, maxBytes: ACTIVE_METHOD_TREE_MAX_BYTES });
-  const changedTreeFiles = changed.filter(isTreeMarkdownPath);
+  const changedTreeFiles = changed.filter(file => ownsTreePath(file, managedTrees));
   const qualityReports = [];
   for (const file of changedTreeFiles) {
     const report = file === treeRel ? activeQuality : await inspectTreeFile(projectRoot, file);

@@ -28,7 +28,7 @@ printf '<html><head><title>测试页 &amp; more</title></head><body><p>hello</p>
 
 test('a page renders headlessly to screenshot, DOM, text and a local gallery', async t => {
   const {root, binary} = await fakeChrome(t);
-  const browser = createComputerBrowser({projectRoot: root, chromePath: binary});
+  const browser = createComputerBrowser({projectRoot: root, chromePath: binary, chromeProfile: path.join(root, 'no-chrome')});
   const result = await browser.render({url: 'https://example.com', waitMs: 1000});
   assert.equal(result.ok, true);
   assert.equal(result.title, '测试页 & more');
@@ -92,7 +92,7 @@ test('a copied Chrome login is decrypted into plaintext so headless Chrome keeps
 
 test('non-web schemes are refused before launching anything', async t => {
   const {root, binary} = await fakeChrome(t);
-  const browser = createComputerBrowser({projectRoot: root, chromePath: binary});
+  const browser = createComputerBrowser({projectRoot: root, chromePath: binary, chromeProfile: path.join(root, 'no-chrome')});
   await assert.rejects(browser.render({url: 'javascript:alert(1)'}),
     error => error.code === 'COMPUTER_BROWSER_INVALID_URL');
 });

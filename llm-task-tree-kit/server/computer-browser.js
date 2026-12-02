@@ -330,6 +330,12 @@ export function createComputerBrowser({
     const screenshotPath = path.join(shotDir, `web-${stamp}.png`);
     const domPath = path.join(domDir, `web-${stamp}.html`);
     const textPath = path.join(domDir, `web-${stamp}.txt`);
+    // First use in a project: carry the user's login over automatically so a
+    // logged-in page does not come back anonymous. Failures are not fatal —
+    // the page still renders, just without the copied session.
+    const hasLogin = exists(path.join(profileDir, 'Default', 'Cookies'))
+      || exists(path.join(profileDir, 'Default', 'Network', 'Cookies'));
+    if (!hasLogin) await syncLogin({}).catch(() => {});
     return withProfileLock(async () => {
       const args = [
         '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',

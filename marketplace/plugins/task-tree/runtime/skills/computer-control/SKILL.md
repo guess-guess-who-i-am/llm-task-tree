@@ -70,7 +70,22 @@ computer_browser({url:"https://example.com"})
 computer_browser({url:"chrome://version",width:1200,height:900,waitMs:3000})
 ```
 
-A one-shot headless Chrome renders the page and exits. It creates no window, changes no focus, and never touches the user's browser profile. The result gives `screenshotPath` (view with `view_image`), `domPath` and a plain `textPath`. Use this for reading, inspecting or verifying any page — including `chrome://`.
+A one-shot headless Chrome renders the page and exits. It creates no window and changes no focus. The result gives `screenshotPath` (view with `view_image`), `domPath` and a plain `textPath`. Use this for reading, inspecting or verifying any page — including `chrome://`.
+
+### Logged-in sites
+
+```
+computer_browser({action:"syncLogin"})   // once per login change
+computer_browser({url:"https://github.com"})
+```
+
+`syncLogin` copies the user's Chrome cookies into the project's automation profile and decrypts them with the macOS keychain key, so headless renders carry the user's login. Do not ask the user to log in again when a page only needs their existing session. If a site still shows logged out, sync once more after they use it in Chrome; few sites may need a fresh login inside the automation profile.
+
+Cookies are written as plaintext under `.task-tree-runs/browser-profile` (mode 0700, gitignored, local only). Never copy that directory anywhere or print cookie values into chat.
+
+### What the agent saw
+
+Every render writes a screenshot, DOM and text to `.task-tree-runs/`, and refreshes `.task-tree-runs/browser-gallery.html`. The user can open the gallery at any time to see exactly what was rendered; `computer_browser({action:"history"})` lists recent renders with their paths.
 
 There is no action that opens a visible tab or raises a browser: opening a URL in an existing window makes the browser come to the front even when asked not to, so it is not offered. If the user wants to see a page, they open it themselves.
 

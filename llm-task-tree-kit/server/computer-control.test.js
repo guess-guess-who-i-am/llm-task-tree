@@ -6,11 +6,17 @@ import os from 'node:os';
 import path from 'node:path';
 import {createComputerControl} from './computer-control.js';
 
-function fakeEnvironment({accessibility = true, screenCapture = true} = {}) {
+function fakeEnvironment({accessibility = true, screenCapture = true, idle = 10, front = 'Finder'} = {}) {
   const calls = [];
   const execFileImpl = async (file, args, options = {}) => {
     calls.push({file, args, input: options.input});
-    if (file === 'osascript') return {stdout: args.includes('-l') ? '[]' : '', stderr: ''};
+    if (file === 'osascript') {
+      const script = args.join(' ');
+      if (script.includes('frontmost is true')) return {stdout: front, stderr: ''};
+      if (script.includes('unix id of process')) return {stdout: '4242', stderr: ''};
+      return {stdout: args.includes('-l') ? '[]' : '', stderr: ''};
+    }
+    if (file === 'pgrep') return {stdout: '4242', stderr: ''};
     if (file === 'screencapture') {
       const target = args[args.length - 1];
       await writeFile(target, 'png');
@@ -21,8 +27,9 @@ function fakeEnvironment({accessibility = true, screenCapture = true} = {}) {
   };
   const runHelperImpl = async payload => {
     calls.push({file: 'helper', payload});
-    if (payload.action === 'probe') return JSON.stringify({ok: true, accessibility, screenCapture});
+    if (payload.action === 'probe') return JSON.stringify({ok: true, accessibility, screenCapture, idleSeconds: idle});
     if (payload.action === 'request') return JSON.stringify({ok: true, accessibilityRequested: true, screenCaptureRequested: true});
+    if (payload.action === 'idle') return JSON.stringify({ok: true, idleSeconds: idle});
     return JSON.stringify({ok: true, action: payload.action});
   };
   return {calls, execFileImpl, runHelperImpl};
@@ -139,4 +146,48 @@ test('a pending destructive action tells the agent to keep working', async t => 
   assert.match(request.hint, /继续做其他/);
   await assert.rejects(control.click({x: 1, y: 2, destructive: true, confirmationId: request.confirmationId}),
     error => /继续其他独立工作|不要空等/.test(error.message));
+});
+
+
+test('clicking with app never moves the shared cursor and targets that process', async t => {
+  const projectRoot = await temp(t);
+  const {calls, execFileImpl, runHelperImpl} = fakeEnvironment({idle: 0.2, front: 'Finder'});
+  const control = createComputerControl({projectRoot, taskId: 'job-a', execFileImpl, runHelperImpl});
+  await control.click({x: 700, y: 400, app: 'Google Chrome'});
+  const payload = calls.filter(call => call.file === 'helper').map(call => call.payload).at(-1);
+  assert.equal(payload.action, 'click');
+  assert.equal(payload.pid, 4242);
+  assert.ok(!('move' === payload.action));
+});
+
+test('foreground input waits while the user is active, but background input to another app is allowed', async t => {
+  const projectRoot = await temp(t);
+  const {execFileImpl, runHelperImpl} = fakeEnvironment({idle: 0.2, front: 'Finder'});
+  const control = createComputerControl({projectRoot, taskId: 'job-a', execFileImpl, runHelperImpl});
+  await assert.rejects(control.click({x: 10, y: 10}), error => error.code === 'COMPUTER_USER_ACTIVE');
+  await control.click({x: 700, y: 400, app: 'Google Chrome'});
+});
+
+test('typing into the app the user is currently using waits, but into a background app does not', async t => {
+  const projectRoot = await temp(t);
+  const active = fakeEnvironment({idle: 0.3, front: 'Google Chrome'});
+  const control = createComputerControl({projectRoot, taskId: 'job-a', execFileImpl: active.execFileImpl, runHelperImpl: active.runHelperImpl});
+  await assert.rejects(control.type({text: 'hi', app: 'Google Chrome'}), error => error.code === 'COMPUTER_USER_ACTIVE');
+  const background = fakeEnvironment({idle: 0.3, front: 'Finder'});
+  const other = createComputerControl({projectRoot, taskId: 'job-a', execFileImpl: background.execFileImpl, runHelperImpl: background.runHelperImpl});
+  await other.type({text: 'hi', app: 'Google Chrome'});
+  const payload = background.calls.filter(call => call.file === 'helper').map(call => call.payload).at(-1);
+  assert.equal(payload.pid, 4242);
+});
+
+test('opening a URL does not steal focus unless activate is requested', async t => {
+  const projectRoot = await temp(t);
+  const {calls, execFileImpl, runHelperImpl} = fakeEnvironment();
+  const control = createComputerControl({projectRoot, taskId: 'job-a', execFileImpl, runHelperImpl});
+  await control.app({action: 'open_url', app: 'Google Chrome', url: 'chrome://inspect'});
+  const quiet = calls.filter(call => call.file === 'osascript').map(call => call.args.join(' ')).join('\n');
+  assert.ok(!/activate/.test(quiet), 'background open_url must not activate Chrome');
+  await control.app({action: 'open_url', app: 'Google Chrome', url: 'chrome://inspect', activate: true});
+  const loud = calls.filter(call => call.file === 'osascript').map(call => call.args.join(' ')).join('\n');
+  assert.match(loud, /activate/);
 });

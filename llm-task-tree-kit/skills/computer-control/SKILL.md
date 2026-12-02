@@ -13,6 +13,22 @@ These tools act on the real desktop, not a sandbox. Treat every action as a chan
 2. If either is false, call `computer_permissions({action:"request"})`. The OS prompts and the relevant System Settings pane opens. The grant belongs to the IDE host binary (the runtime `node` that runs the project service); after granting, restart the service once.
 3. `accessibility:false` blocks clicks, typing, shortcuts, window geometry, and app activation. `screenCapture:false` blocks screenshots only.
 
+## Share the machine with the user
+
+These tools run on the user's own desktop, which they are using at the same time. Default to the **background** form: it never moves the shared cursor, never steals focus, and never blocks the user's keyboard.
+
+| Task | Background form | Disturbs the user |
+|---|---|---|
+| Click a control | `computer_click({x,y,app:"Google Chrome"})` or `computer_press_at({x,y})` | `computer_click({x,y})` moves the cursor |
+| Type | `computer_type({text,app:"Google Chrome"})` | `computer_type({text})` types where the user is working |
+| Shortcut | `computer_key({keys:"cmd+l",app:"Google Chrome"})` | `computer_key({keys:"cmd+l"})` |
+| Press a button | `computer_press_button({app,button})` | `computer_app({action:"activate",...})` |
+| Open a page | `computer_app({action:"open_url",...})` (no focus change) | `activate:true` brings the app to the front |
+
+Foreground actions (no `app`, or `activate:true`) wait until the machine is idle. If you get `COMPUTER_USER_ACTIVE`, the user is working: do other work first, or switch to the background form. Do not retry in a loop, and do not wait idle — it is not an error to fix, it is the user's turn.
+
+Background input to the app the user currently has focused still waits when they are actively typing, because those keystrokes would land in their field. Everything else can proceed while they work.
+
 ## See before you act
 
 ```

@@ -108,6 +108,44 @@ export function createComputerControl({
     return status;
   }
 
+  async function frontmostApp() {
+    try {
+      return (await osascript(appleScript('tell application "System Events" to get name of first process whose frontmost is true'))).trim();
+    } catch {
+      return '';
+    }
+  }
+
+  async function pidOf(app) {
+    const name = String(app || '').trim();
+    if (!name) throw new Error('后台操作需要 app 名称来定位目标进程');
+    try {
+      const raw = await osascript(appleScript(`tell application "System Events" to get unix id of process ${asString(name)}`));
+      const pid = Number(String(raw).trim());
+      if (Number.isInteger(pid) && pid > 0) return pid;
+    } catch {}
+    try {
+      const {stdout} = await execFileImpl('pgrep', ['-x', name], {timeout: 5000});
+      const pid = Number(String(stdout || '').trim().split(/\s+/)[0]);
+      if (Number.isInteger(pid) && pid > 0) return pid;
+    } catch {}
+    throw Object.assign(new Error(`找不到应用「${name}」的运行进程`), {code: 'COMPUTER_APP_NOT_RUNNING', app: name});
+  }
+
+  // The user's own input always wins. Foreground input, and background input to
+  // the app the user is currently typing in, wait until the machine is idle.
+  async function assertUserNotBusy({app} = {}) {
+    const status = await runHelper({action: 'idle'});
+    const idle = Number(status.idleSeconds);
+    const front = app ? await frontmostApp() : '';
+    const sameAppFrontmost = Boolean(app && front && front.toLowerCase() === String(app).toLowerCase());
+    if (idle < 2 && (!app || sameAppFrontmost)) {
+      throw Object.assign(new Error(`用户正在使用这台电脑（${idle.toFixed(1)} 秒前还有键鼠输入${sameAppFrontmost ? '，且目标应用在前台' : ''}）。稍后重试，或用 computer_dialogs/computer_windows 先做不打扰的操作。`),
+        {code: 'COMPUTER_USER_ACTIVE', idleSeconds: idle, frontmost: front});
+    }
+    return {idle, front};
+  }
+
   async function confirmIfDestructive(args) {
     if (!args.destructive) return null;
     return consumeComputerApproval({projectRoot: root, id: args.confirmationId, taskId});
@@ -160,29 +198,58 @@ export function createComputerControl({
     async click(args = {}) {
       await ensurePermissions({needAccessibility: true});
       await confirmIfDestructive(args);
+      const app = String(args.app || '').trim();
+      if (app) {
+        await assertUserNotBusy({app});
+        const pid = await pidOf(app);
+        return runHelper({action: 'click', x: args.x, y: args.y, button: args.button || 'left', count: args.count || 1, pid});
+      }
+      await assertUserNotBusy({});
       return runHelper({action: 'click', x: args.x, y: args.y, button: args.button || 'left', count: args.count || 1});
     },
 
     async move(args = {}) {
       await ensurePermissions({needAccessibility: true});
+      await assertUserNotBusy({});
       return runHelper({action: 'move', x: args.x, y: args.y});
     },
 
     async scroll(args = {}) {
       await ensurePermissions({needAccessibility: true});
       await confirmIfDestructive(args);
+      const app = String(args.app || '').trim();
+      if (app) {
+        await assertUserNotBusy({app});
+        const pid = await pidOf(app);
+        return runHelper({action: 'scroll', x: args.x ?? 0, y: args.y ?? 0, dx: args.dx || 0, dy: args.dy || 0, pid});
+      }
+      await assertUserNotBusy({});
       return runHelper({action: 'scroll', x: args.x ?? 0, y: args.y ?? 0, dx: args.dx || 0, dy: args.dy || 0});
     },
 
     async type(args = {}) {
       await ensurePermissions({needAccessibility: true});
       await confirmIfDestructive(args);
+      const app = String(args.app || '').trim();
+      if (app) {
+        await assertUserNotBusy({app});
+        const pid = await pidOf(app);
+        return runHelper({action: 'type', text: String(args.text || ''), pid});
+      }
+      await assertUserNotBusy({});
       return runHelper({action: 'type', text: String(args.text || '')});
     },
 
     async key(args = {}) {
       await ensurePermissions({needAccessibility: true});
       await confirmIfDestructive(args);
+      const app = String(args.app || '').trim();
+      if (app) {
+        await assertUserNotBusy({app});
+        const pid = await pidOf(app);
+        return runHelper({action: 'key', keys: String(args.keys || ''), pid});
+      }
+      await assertUserNotBusy({});
       return runHelper({action: 'key', keys: String(args.keys || '')});
     },
 
@@ -198,15 +265,18 @@ export function createComputerControl({
       }
       if (action === 'activate' || action === 'quit') {
         if (!app) throw new Error('app 需要应用名称');
+        // Activating takes the user's focus away; only do it while they are idle.
+        if (action === 'activate') await assertUserNotBusy({});
         await osascript([...appleScript(`tell application ${JSON.stringify(app)} to ${action === 'activate' ? 'activate' : 'quit'}`)]);
         return {ok: true, action, app};
       }
       if (action === 'open_url') {
         const url = String(args.url || '').trim();
         if (!url) throw new Error('open_url 需要 url');
+        const activate = args.activate === true;
         if (chromeLike(app)) {
           const script = `tell application ${JSON.stringify(app)}
-            activate
+            ${activate ? 'activate' : ''}
             if (count of windows) = 0 then make new window
             make new tab at end of tabs of window 1 with properties {URL:${JSON.stringify(url)}}
             set active tab index of window 1 to (count of tabs of window 1)
@@ -214,7 +284,7 @@ export function createComputerControl({
           await osascript(appleScript(script));
         } else if (safariLike(app)) {
           const script = `tell application "Safari"
-            activate
+            ${activate ? 'activate' : ''}
             if (count of windows) = 0 then make new document
             set URL of current tab of window 1 to ${JSON.stringify(url)}
           end tell`;
@@ -275,6 +345,16 @@ export function createComputerControl({
       await osascript(appleScript(script));
       return {ok: true, app: appName, button, window: windowName || 'window 1',
         hint: '用 computer_dialogs 或 computer_screenshot 回读，确认弹窗已关闭；点击成功不等于页面状态正确。'};
+    },
+
+    async pressAt(args = {}) {
+      await ensurePermissions({needAccessibility: true});
+      return runHelper({action: 'axPress', x: args.x, y: args.y});
+    },
+
+    async hit(args = {}) {
+      await ensurePermissions({needAccessibility: true});
+      return runHelper({action: 'axHit', x: args.x, y: args.y});
     },
 
     async confirm(args = {}) {

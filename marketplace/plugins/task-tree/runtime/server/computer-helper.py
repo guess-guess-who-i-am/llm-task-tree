@@ -24,6 +24,8 @@ AS_PATH = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationS
 CF_PATH = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
 
 CG_HID_EVENT_TAP = 0
+CG_EVENT_SOURCE_HID_SYSTEM_STATE = 1
+CG_EVENT_SOURCE_UNIX_PROCESS_ID = 41
 CG_EVENT_MOUSE_MOVED = 5
 CG_EVENT_LEFT_MOUSE_DOWN = 1
 CG_EVENT_LEFT_MOUSE_UP = 2
@@ -73,6 +75,32 @@ def release(cf, ref):
         cf.CFRelease.argtypes = [ctypes.c_void_p]
         cf.CFRelease(ref)
 
+def make_source(cg):
+    # Synthetic events otherwise suppress the user's real keyboard and mouse
+    # for a short interval. Zero keeps both users' input live.
+    cg.CGEventSourceCreate.restype = ctypes.c_void_p
+    cg.CGEventSourceCreate.argtypes = [ctypes.c_int32]
+    source = cg.CGEventSourceCreate(CG_EVENT_SOURCE_HID_SYSTEM_STATE)
+    if source:
+        cg.CGEventSourceSetLocalEventsSuppressionInterval.argtypes = [ctypes.c_void_p, ctypes.c_double]
+        cg.CGEventSourceSetLocalEventsSuppressionInterval(source, 0.0)
+    return source
+
+
+def deliver(cg, event, pid, cf, source):
+    # Posting to a PID leaves the real cursor and the user's frontmost app
+    # alone; global posting is only the explicit foreground fallback.
+    cg.CGEventPostToPid.argtypes = [ctypes.c_int32, ctypes.c_void_p]
+    if pid:
+        cg.CGEventSetIntegerValueField.argtypes = [ctypes.c_void_p, ctypes.c_int32, ctypes.c_int64]
+        cg.CGEventSetIntegerValueField(event, CG_EVENT_SOURCE_UNIX_PROCESS_ID, int(pid))
+        cg.CGEventPostToPid(int(pid), event)
+    else:
+        cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+        cg.CGEventPost(CG_HID_EVENT_TAP, event)
+    release(cf, event)
+    release(cf, source)
+
 
 def probe():
     cg, ax, cf = frameworks()
@@ -113,25 +141,25 @@ def request_permissions():
     return {"ok": True, "accessibilityRequested": trusted, "screenCaptureRequested": screen}
 
 
-def post_mouse(cg, cf, event_type, x, y, button, click_state=1):
+def post_mouse(cg, cf, event_type, x, y, button, click_state=1, pid=None):
+    source = make_source(cg)
     cg.CGEventCreateMouseEvent.restype = ctypes.c_void_p
     cg.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, CGPoint, ctypes.c_uint32]
     cg.CGEventSetIntegerValueField.argtypes = [ctypes.c_void_p, ctypes.c_int32, ctypes.c_int64]
-    cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
-    event = cg.CGEventCreateMouseEvent(None, event_type, CGPoint(float(x), float(y)), button)
+    event = cg.CGEventCreateMouseEvent(source, event_type, CGPoint(float(x), float(y)), button)
     if not event:
         raise RuntimeError("cannot create mouse event")
     cg.CGEventSetIntegerValueField(event, CG_MOUSE_EVENT_CLICK_STATE, int(click_state))
-    cg.CGEventPost(CG_HID_EVENT_TAP, event)
-    release(cf, event)
+    deliver(cg, event, pid, cf, source)
 
 
 def mouse(payload):
     cg, _, cf = frameworks()
     action = payload["action"]
     x, y = float(payload.get("x", 0)), float(payload.get("y", 0))
+    pid = int(payload.get("pid") or 0) or None
     if action == "move":
-        post_mouse(cg, cf, CG_EVENT_MOUSE_MOVED, x, y, 0)
+        post_mouse(cg, cf, CG_EVENT_MOUSE_MOVED, x, y, 0, 1, pid)
         return {"ok": True, "action": "move", "x": x, "y": y}
     button = str(payload.get("button", "left")).lower()
     count = max(1, min(3, int(payload.get("count", 1) or 1)))
@@ -141,16 +169,17 @@ def mouse(payload):
         "middle": (CG_EVENT_OTHER_MOUSE_DOWN, CG_EVENT_OTHER_MOUSE_UP, 2),
     }.get(button, (CG_EVENT_LEFT_MOUSE_DOWN, CG_EVENT_LEFT_MOUSE_UP, 0))
     for state in range(1, count + 1):
-        post_mouse(cg, cf, down, x, y, index, state)
-        post_mouse(cg, cf, up, x, y, index, state)
+        post_mouse(cg, cf, down, x, y, index, state, pid)
+        post_mouse(cg, cf, up, x, y, index, state, pid)
     return {"ok": True, "action": "click", "x": x, "y": y, "button": button, "count": count}
 
 
 def scroll(payload):
     cg, _, cf = frameworks()
     dx, dy = int(payload.get("dx", 0) or 0), int(payload.get("dy", 0) or 0)
+    pid = int(payload.get("pid") or 0) or None
     if dx or dy:
-        post_mouse(cg, cf, CG_EVENT_MOUSE_MOVED, float(payload.get("x", 0)), float(payload.get("y", 0)), 0)
+        post_mouse(cg, cf, CG_EVENT_MOUSE_MOVED, float(payload.get("x", 0)), float(payload.get("y", 0)), 0, 1, pid)
     cg.CGEventCreateScrollWheelEvent2.restype = ctypes.c_void_p
     cg.CGEventCreateScrollWheelEvent2.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
                                                   ctypes.c_int32, ctypes.c_int32, ctypes.c_int32]
@@ -158,24 +187,22 @@ def scroll(payload):
     event = cg.CGEventCreateScrollWheelEvent2(None, 0, 2, dy, dx, 0)
     if not event:
         raise RuntimeError("cannot create scroll event")
-    cg.CGEventPost(CG_HID_EVENT_TAP, event)
-    release(cf, event)
+    deliver(cg, event, pid, cf, make_source(cg))
     return {"ok": True, "action": "scroll", "dx": dx, "dy": dy}
 
 
-def post_key(cg, cf, keycode, flags=0):
+def post_key(cg, cf, keycode, flags=0, pid=None):
+    source = make_source(cg)
     cg.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
     cg.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
     cg.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
-    cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
     for down in (True, False):
-        event = cg.CGEventCreateKeyboardEvent(None, keycode, down)
+        event = cg.CGEventCreateKeyboardEvent(source, keycode, down)
         if not event:
             raise RuntimeError("cannot create key event")
         if flags:
             cg.CGEventSetFlags(event, flags)
-        cg.CGEventPost(CG_HID_EVENT_TAP, event)
-        release(cf, event)
+        deliver(cg, event, pid, cf, make_source(cg) if pid else source)
 
 
 def press_keys(payload):
@@ -190,8 +217,9 @@ def press_keys(payload):
     name = tokens[0] if tokens else ""
     if name not in KEY_CODES:
         raise ValueError(f"unknown key: {name}")
-    post_key(cg, cf, KEY_CODES[name], flags)
-    return {"ok": True, "action": "key", "keys": keys}
+    pid = int(payload.get("pid") or 0) or None
+    post_key(cg, cf, KEY_CODES[name], flags, pid)
+    return {"ok": True, "action": "key", "keys": keys, "pid": pid or 0}
 
 
 def type_text(payload):
@@ -199,26 +227,114 @@ def type_text(payload):
     text = str(payload.get("text", ""))
     if not text:
         return {"ok": True, "action": "type", "characters": 0}
+    pid = int(payload.get("pid") or 0) or None
     cg.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
     cg.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
     cg.CGEventKeyboardSetUnicodeString.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ushort)]
-    cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
     units = list(int.from_bytes(text.encode("utf-16-le")[i:i + 2], "little")
                  for i in range(0, len(text.encode("utf-16-le")), 2))
     for start in range(0, len(units), 16):
         chunk = units[start:start + 16]
-        event = cg.CGEventCreateKeyboardEvent(None, 0, True)
+        source = make_source(cg)
+        event = cg.CGEventCreateKeyboardEvent(source, 0, True)
         if not event:
             raise RuntimeError("cannot create text event")
         buffer = (ctypes.c_ushort * len(chunk))(*chunk)
         cg.CGEventKeyboardSetUnicodeString(event, len(chunk), buffer)
-        cg.CGEventPost(CG_HID_EVENT_TAP, event)
-        release(cf, event)
-        up = cg.CGEventCreateKeyboardEvent(None, 0, False)
+        deliver(cg, event, pid, cf, source)
+        up_source = make_source(cg)
+        up = cg.CGEventCreateKeyboardEvent(up_source, 0, False)
         if up:
-            cg.CGEventPost(CG_HID_EVENT_TAP, up)
-            release(cf, up)
-    return {"ok": True, "action": "type", "characters": len(text)}
+            deliver(cg, up, pid, cf, up_source)
+    return {"ok": True, "action": "type", "characters": len(text), "pid": pid or 0}
+
+
+def idle_seconds():
+    cg, _, _ = frameworks()
+    cg.CGEventSourceSecondsSinceLastEventType.restype = ctypes.c_double
+    cg.CGEventSourceSecondsSinceLastEventType.argtypes = [ctypes.c_int32, ctypes.c_uint32]
+    # kCGEventSourceStateCombinedSessionState = 0, kCGAnyInputEventType = 0xFFFFFFFF
+    return float(cg.CGEventSourceSecondsSinceLastEventType(0, 0xFFFFFFFF))
+
+
+def cursor_position():
+    cg, _, cf = frameworks()
+    cg.CGEventCreate.restype = ctypes.c_void_p
+    cg.CGEventCreate.argtypes = [ctypes.c_void_p]
+    cg.CGEventGetLocation.restype = CGPoint
+    cg.CGEventGetLocation.argtypes = [ctypes.c_void_p]
+    event = cg.CGEventCreate(None)
+    point = cg.CGEventGetLocation(event)
+    release(cf, event)
+    return {"x": round(point.x, 1), "y": round(point.y, 1)}
+
+
+def ax_attribute(ax, cf, element, name):
+    key = cf.CFStringCreateWithCString(None, name.encode(), 0x08000100)
+    value = ctypes.c_void_p()
+    err = ax.AXUIElementCopyAttributeValue(element, key, ctypes.byref(value))
+    release(cf, key)
+    if err != 0 or not value.value:
+        return None
+    buffer = ctypes.create_string_buffer(2048)
+    if cf.CFStringGetCString(value, buffer, 2048, 0x08000100):
+        text = buffer.value.decode("utf-8", "replace")
+    else:
+        text = None
+    release(cf, value)
+    return text
+
+
+def ax_hit(payload):
+    _, ax, cf = frameworks()
+    cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+    cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+    cf.CFStringGetCString.restype = ctypes.c_bool
+    ax.AXUIElementCreateSystemWide.restype = ctypes.c_void_p
+    ax.AXUIElementCopyElementAtPosition.restype = ctypes.c_int32
+    ax.AXUIElementCopyElementAtPosition.argtypes = [ctypes.c_void_p, ctypes.c_float, ctypes.c_float,
+                                                    ctypes.POINTER(ctypes.c_void_p)]
+    system = ax.AXUIElementCreateSystemWide()
+    element = ctypes.c_void_p()
+    err = ax.AXUIElementCopyElementAtPosition(system, float(payload.get("x", 0)), float(payload.get("y", 0)),
+                                              ctypes.byref(element))
+    if err != 0 or not element.value:
+        raise RuntimeError(f"no accessibility element at point (AXError {err})")
+    result = {"ok": True, "x": payload.get("x"), "y": payload.get("y"),
+              "role": ax_attribute(ax, cf, element, "AXRole"),
+              "subrole": ax_attribute(ax, cf, element, "AXSubrole"),
+              "title": ax_attribute(ax, cf, element, "AXTitle"),
+              "description": ax_attribute(ax, cf, element, "AXDescription"),
+              "value": ax_attribute(ax, cf, element, "AXValue")}
+    release(cf, element)
+    release(cf, system)
+    return result
+
+
+def ax_press(payload):
+    _, ax, cf = frameworks()
+    cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+    cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+    ax.AXUIElementCreateSystemWide.restype = ctypes.c_void_p
+    ax.AXUIElementCopyElementAtPosition.restype = ctypes.c_int32
+    ax.AXUIElementCopyElementAtPosition.argtypes = [ctypes.c_void_p, ctypes.c_float, ctypes.c_float,
+                                                    ctypes.POINTER(ctypes.c_void_p)]
+    ax.AXUIElementPerformAction.restype = ctypes.c_int32
+    ax.AXUIElementPerformAction.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    system = ax.AXUIElementCreateSystemWide()
+    element = ctypes.c_void_p()
+    err = ax.AXUIElementCopyElementAtPosition(system, float(payload.get("x", 0)), float(payload.get("y", 0)),
+                                              ctypes.byref(element))
+    if err != 0 or not element.value:
+        raise RuntimeError(f"no accessibility element at point (AXError {err})")
+    action = cf.CFStringCreateWithCString(None, b"AXPress", 0x08000100)
+    err = ax.AXUIElementPerformAction(element, action)
+    release(cf, action)
+    release(cf, element)
+    release(cf, system)
+    if err != 0:
+        raise RuntimeError(f"AXPress failed (AXError {err})")
+    return {"ok": True, "action": "axPress", "x": payload.get("x"), "y": payload.get("y")}
 
 
 def main():
@@ -227,6 +343,14 @@ def main():
         action = payload.get("action")
         if action == "probe":
             result = probe()
+            result["idleSeconds"] = round(idle_seconds(), 2)
+            result["cursor"] = cursor_position()
+        elif action == "idle":
+            result = {"ok": True, "idleSeconds": round(idle_seconds(), 2), "cursor": cursor_position()}
+        elif action == "axHit":
+            result = ax_hit(payload)
+        elif action == "axPress":
+            result = ax_press(payload)
         elif action == "request":
             result = request_permissions()
         elif action in ("move", "click"):

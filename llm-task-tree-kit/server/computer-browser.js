@@ -200,6 +200,10 @@ export function createComputerBrowser({
   const profileDir = path.join(stateDir, 'browser-profile');
   const lockFile = `${profileDir}.lock`;
   const shotDir = path.join(stateDir, 'screenshots');
+  const syncMarker = path.join(stateDir, 'login-sync.json');
+  // Cookies rotate and expire. A login copied once would slowly go stale, so a
+  // render refreshes it when the copy is older than this.
+  const LOGIN_REFRESH_MS = 10 * 60 * 1000;
   const domDir = path.join(stateDir, 'web');
   const galleryFile = path.join(stateDir, 'browser-gallery.html');
 
@@ -288,6 +292,9 @@ export function createComputerBrowser({
         cookiesBytes = (await stat(targetCookies)).size;
       }
       await chmod(profileDir, 0o700).catch(() => {});
+      const sourceInfo = await stat(sourceCookies).catch(() => null);
+      await writeFile(syncMarker, JSON.stringify({at: Date.now(), source: sourceCookies,
+        sourceMtimeMs: sourceInfo?.mtimeMs || 0, sourceBytes: sourceInfo?.size || 0}), {mode: 0o600}).catch(() => {});
       return {
         ok: true,
         source: sourceCookies.replace(os.homedir(), '~'),
@@ -330,12 +337,18 @@ export function createComputerBrowser({
     const screenshotPath = path.join(shotDir, `web-${stamp}.png`);
     const domPath = path.join(domDir, `web-${stamp}.html`);
     const textPath = path.join(domDir, `web-${stamp}.txt`);
-    // First use in a project: carry the user's login over automatically so a
-    // logged-in page does not come back anonymous. Failures are not fatal —
-    // the page still renders, just without the copied session.
+    // First use in a project, and every so often afterwards: carry the user's
+    // login over so a logged-in page does not come back anonymous. Failures
+    // are not fatal — the page still renders, just without the copied session.
     const hasLogin = exists(path.join(profileDir, 'Default', 'Cookies'))
       || exists(path.join(profileDir, 'Default', 'Network', 'Cookies'));
-    if (!hasLogin) await syncLogin({}).catch(() => {});
+    let staleLogin = !hasLogin;
+    if (!staleLogin) {
+      let marker = null;
+      try { marker = JSON.parse(await readFile(syncMarker, 'utf8')); } catch { marker = null; }
+      staleLogin = !marker || !(Date.now() - Number(marker.at) < LOGIN_REFRESH_MS);
+    }
+    if (staleLogin) await syncLogin({}).catch(() => {});
     return withProfileLock(async () => {
       const args = [
         '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',

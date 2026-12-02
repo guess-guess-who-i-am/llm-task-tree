@@ -19,11 +19,16 @@ import { appendFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/p
 import net from "node:net";
 import { request as httpRequest } from 'node:http';
 import { Readable } from 'node:stream';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { localNetworkEnvironment } from '../server/network-environment.js';
+import { ensureProjectRuntime, resolveRuntime, portIsListening } from '../server/projects.js';
+import {isEphemeralWorkspace} from '../server/candidate-service-lifetime.js';
 import { validateToolArguments } from '../server/tool-arguments.js';
-import { assertMainTreeWrite } from '../server/tree-write-safety.js';
+import {SUBTREE_CHILDREN_SCHEMA} from '../server/subtree-branches.js';
+import { assertMainTreeWrite, TREE_RESTRUCTURE_PROPERTIES } from '../server/tree-write-safety.js';
+import {createHash} from 'node:crypto';
 import { readTreeSummary } from '../server/tree-context.js';
 import { fileURLToPath } from "node:url";
 import { locateProjectRoot } from "../server/turn-tracker.js";
@@ -37,31 +42,74 @@ import { httpsPortFor, loadLocalTls } from "../server/local-tls.js";
 import { widgetBundle } from "../server/widget-bundle.js";
 
 const SERVER_NAME = "llm-task-tree";
-const SERVER_VERSION = "0.2.0";
+const SERVER_VERSION = "0.3.0";
 const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const NEXT_PLAN_WARNING = "GraphState.NextPlan 是用户备忘，可能过期，禁止执行；唯一执行依据是 Next 节点的 NextIdea。";
 const HOST = "127.0.0.1";
 const DEFAULT_EXECUTION_SCOPE = String(process.env.TASK_TREE_EXECUTION_SCOPE || "").trim();
 const QUALITY_ADVISORY = process.env.TASK_TREE_QUALITY_MODE === 'advisory';
 
-function canonicalKey(value) {
+function workspaceIdentity(value) {
   const resolved = path.resolve(value || "");
-  try { return realpathSync.native(resolved).replace(/\\/g, "/").toLowerCase(); } catch { return resolved.replace(/\\/g, "/").toLowerCase(); }
+  let physical;
+  try { physical = realpathSync.native(resolved); } catch { physical = resolved; }
+  return process.platform === 'win32' ? physical.toLowerCase() : physical;
+}
+
+function canonicalKey(value) {
+  // Stable-port hashing is separate from filesystem workspace identity.
+  return workspaceIdentity(value).replace(/\\/g, "/").toLowerCase();
 }
 
 function resolveProjectRoot() {
+  // A worker Agent runs with cwd inside its own checkout. Tree records belong
+  // to the owning project: writing them into the worker copy makes them
+  // invisible in the main tree until (and unless) a delivery merges them back.
+  // The host passes the owning root separately, so prefer it over the worker
+  // path; without it, behavior is unchanged.
+  const owner = String(process.env.TASK_TREE_OWNER_PROJECT_ROOT || "").trim();
+  if (owner && path.isAbsolute(owner)) return path.resolve(owner);
   const index = process.argv.indexOf("--project-root");
   const explicit = index >= 0 ? process.argv[index + 1] : "";
   // Worktree callers pass an exact tool workspace. The provider configuration
   // root in the inherited environment must never redirect writes to live files.
-  if (explicit) return path.resolve(explicit);
+  if (index >= 0) {
+    if (!explicit || !path.isAbsolute(explicit)) throw new Error("--project-root 必须是绝对工作区路径");
+    return path.resolve(explicit);
+  }
   return locateProjectRoot({
     cwd: explicit || process.cwd(),
     fallbackDir: explicit || process.cwd()
   });
 }
 
-const projectRoot = resolveProjectRoot();
+const defaultProjectRoot = resolveProjectRoot();
+// An IDE worker has a host-assigned workspace. Global desktop MCP calls may
+// select another project, but never by mutating process.cwd() or shared state.
+const pinnedWorkspace = process.argv.includes('--project-root') || Boolean(DEFAULT_EXECUTION_SCOPE);
+const runtimeEvidence = new AsyncLocalStorage();
+const activeRequests = new Map();
+const workspaceRuntimes = new Map();
+function workspaceRuntime(requestedRoot) {
+  if (requestedRoot !== undefined && (!String(requestedRoot).trim() || !path.isAbsolute(requestedRoot))) {
+    throw new Error('projectRoot 必须是绝对工作区路径');
+  }
+  const root = requestedRoot === undefined ? defaultProjectRoot : path.resolve(requestedRoot);
+  if (pinnedWorkspace && workspaceIdentity(root) !== workspaceIdentity(defaultProjectRoot)) {
+    throw new Error(`任务树工具已绑定工作区 ${defaultProjectRoot}，不能转向 ${root}`);
+  }
+  const key = workspaceIdentity(root);
+  if (!workspaceRuntimes.has(key)) workspaceRuntimes.set(key, createWorkspaceRuntime(root));
+  return workspaceRuntimes.get(key);
+}
+
+function createWorkspaceRuntime(projectRoot) {
+const inheritedContext = workspaceIdentity(projectRoot) === workspaceIdentity(defaultProjectRoot);
+const defaultScope = inheritedContext ? DEFAULT_EXECUTION_SCOPE : '';
+const contextTreeFile = inheritedContext ? String(process.env.TASK_TREE_CONTEXT_TREE_FILE || '').trim() : '';
+const widgetUri = new URL(WIDGET_URI);
+if (!pinnedWorkspace) widgetUri.searchParams.set('projectRoot',projectRoot);
+const resourceUri = widgetUri.href;
 const stubDir = path.join(projectRoot, "llm-task-tree");
 const portFile = path.join(projectRoot, ".task-tree-port");
 const knownPortsFile = path.join(projectRoot, ".task-tree-ports");
@@ -71,13 +119,13 @@ const knownPortsFile = path.join(projectRoot, ".task-tree-ports");
 async function activeTree(treeId) {
   const registryFile = path.join(projectRoot, "task-trees.json");
   const registry = await loadTreeRegistry({ projectRoot, registryFile, create: false });
-  const contextFile = String(process.env.TASK_TREE_CONTEXT_TREE_FILE || '').trim();
+  const contextFile = contextTreeFile;
   if (contextFile && !treeId) {
     if (!isTreeMarkdownPath(contextFile)) throw new Error('模型任务树上下文路径不合法');
     const file = path.resolve(projectRoot, contextFile);
     if (!file.startsWith(projectRoot + path.sep)) throw new Error('模型任务树上下文越出工具工作区');
     const registered = registry.trees.find(item => item.path === contextFile);
-    return { id: registered?.id || '', title: registered?.title || '当前执行分支', file, relative: contextFile };
+    return { id: registered?.id || '', title: registered?.title || '当前执行分支', file, relative: contextFile, isActiveMethod: registered?.id === registry.activeMethod };
   }
   const tree = findTree(registry, treeId || registry.activeMethod);
   if (treeId && !tree) throw new Error(`任务树不存在：${treeId}；先用 task_tree_registry(action=list) 查看`);
@@ -86,7 +134,8 @@ async function activeTree(treeId) {
     id: tree?.id || "",
     title: tree?.title || "",
     file,
-    relative: path.relative(projectRoot, file).replace(/\\/g, "/")
+    relative: path.relative(projectRoot, file).replace(/\\/g, "/"),
+    isActiveMethod: tree?.id === registry.activeMethod
   };
 }
 
@@ -157,28 +206,32 @@ async function candidatePorts() {
   return [...new Set(ports)];
 }
 
-async function probePort(port, { timeoutMs = 1200 } = {}) {
+async function probePort(port, { timeoutMs = 1200, onUnresponsive = () => {} } = {}) {
   try {
     const response = await fetch(`http://${HOST}:${port}/api/project`, {
       signal: AbortSignal.timeout(timeoutMs)
     });
-    if (!response.ok) return null;
+    if (!response.ok) {onUnresponsive();return null;}
     const project = await response.json();
-    if (canonicalKey(project.root || "") !== canonicalKey(projectRoot)) return null;
+    if (workspaceIdentity(project.root || "") !== workspaceIdentity(projectRoot)) return null;
     return { port, project };
   } catch {
-    return null;
+    onUnresponsive();return null;
   }
 }
 
 async function findLivePort() {
+  const recorded=new Set(existsSync(portFile)?readPortList(await readFile(portFile,'utf8')):[]),unresponsive=[];
   for (const port of await candidatePorts()) {
-    const live = await probePort(port);
+    let unavailable=false;
+    const live = await probePort(port,{onUnresponsive:()=>{unavailable=true;}});
     if (live) {
       await rememberPort(port);
       return live;
     }
+    if(unavailable&&recorded.has(port)&&await portIsListening(port))unresponsive.push(port);
   }
+  if(unresponsive.length)throw Object.assign(new Error(`项目服务端口 ${unresponsive.join(', ')} 仍在监听但无响应；未重复启动进程，请检查 .task-tree-server.log。`),{code:'PROJECT_SERVICE_UNRESPONSIVE'});
   return null;
 }
 
@@ -221,29 +274,13 @@ async function claimPort() {
 /**
  * Locates the runtime that serves the UI: `server.js` plus the `public/` the widget is built from.
  *
- * This file's own package comes first, and in every layout that has ever worked that is also where
- * the other candidates point - the project stub imports the shared kit's copy of this script, so
- * "mine" and "the shared kit" are the same directory. What it adds is the plugin: there the runtime
- * travels inside the package, next to no project at all, and choosing it keeps the tools and the
- * page they render from the same build rather than pairing a new entry with whatever kit an old
- * install left behind.
+ * Project stubs select the shared installation. The packaged installation is
+ * used for unconfigured projects, ahead of obsolete embedded project copies.
  */
 const ownKit = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 async function kitDir() {
-  if (existsSync(path.join(ownKit, "server.js")) && existsSync(path.join(ownKit, "public"))) return ownKit;
-  const configFile = path.join(stubDir, "task-tree.config.json");
-  if (existsSync(configFile)) {
-    try {
-      // The stub config is written by PowerShell, so it can carry a UTF-8 BOM.
-      const shared = JSON.parse((await readFile(configFile, "utf8")).replace(/^\uFEFF/, "")).sharedKitDir;
-      if (shared && existsSync(path.join(shared, "server.js"))) return shared;
-    } catch {
-      // fall through to the in-repo runtime
-    }
-  }
-  if (existsSync(path.join(projectRoot, "server.js"))) return projectRoot;
-  return "";
+  return resolveRuntime(projectRoot,ownKit)?.kitDir || '';
 }
 
 async function rememberPort(port) {
@@ -257,14 +294,17 @@ async function startServer() {
   const kit = await kitDir();
   if (!kit) throw new Error(`找不到任务图运行时（server.js）：检查 ${path.join(stubDir, "task-tree.config.json")}`);
   const port = await claimPort();
-  const child = spawn(process.execPath, ["server.js"], {
+  const child = spawn(process.execPath, [path.join(kit,'scripts/project-service.mjs')], {
     cwd: kit,
     env: {
       ...await localNetworkEnvironment(),
       HOST,
       PORT: String(port),
       TASK_TREE_STUB_DIR: existsSync(stubDir) ? stubDir : "",
-      TASK_TREE_PROJECT_ROOT: projectRoot
+      TASK_TREE_PROJECT_ROOT: projectRoot,
+      TASK_TREE_SHARED_RUNTIME:kit,
+      TASK_TREE_SERVICE_STATE_FILE:'',TASK_TREE_REMOTE_READY_FILE:'',
+      TASK_TREE_SERVER_OWNER_PID:isEphemeralWorkspace(projectRoot)?String(process.pid):''
     },
     detached: true,
     stdio: "ignore"
@@ -293,6 +333,32 @@ function httpsPortOf(live) {
 }
 
 let ensurePromise = null;
+// Single-flight startup belongs to this workspace only.
+
+async function inspectLiveRuntime(live, {refresh = true} = {}) {
+  const kit = await kitDir();
+  const status = await ensureProjectRuntime(projectRoot, live.port, {
+    serving: live.project, runtime: kit ? {kitDir:kit, stubDir:existsSync(stubDir) ? stubDir : ''} : undefined,
+    refresh
+  });
+  const receipt = runtimeEvidence.getStore();
+  if (receipt) receipt.status = runtimeStatus(status);
+  return {...live, ...status};
+}
+
+function runtimeStatus(live) {
+  const {runtimeRevision, desiredRevision, pid, instanceId, updatePending, updateWarning} = live;
+  return {runtimeRevision, desiredRevision, pid, instanceId, updatePending,
+    ...(updateWarning ? {updateWarning} : {})};
+}
+
+function runtimeNavigationUrl(live, tree = '') {
+  const url = new URL(`http://${HOST}:${live.port}/`);
+  if (tree) url.searchParams.set('tree', tree);
+  if (live.updatePending && live.desiredRevision) url.searchParams.set('expectedRuntimeRevision', live.desiredRevision);
+  else if (live.updatePending) url.searchParams.set('runtimeUpdatePending', '1');
+  return url.href;
+}
 
 /**
  * Returns a live local server, starting a headless one when needed.
@@ -305,11 +371,14 @@ async function ensureServer() {
   if (!ensurePromise) {
     ensurePromise = (async () => {
       const live = await findLivePort();
-      if (live) return { ...live, started: false };
-      return startServer();
+      if (live) return { ...await inspectLiveRuntime(live), started: false };
+      return inspectLiveRuntime(await startServer(), {refresh:false});
     })().finally(() => { ensurePromise = null; });
   }
-  return ensurePromise;
+  const live = await ensurePromise;
+  const receipt = runtimeEvidence.getStore();
+  if (receipt) receipt.status = runtimeStatus(live);
+  return live;
 }
 
 /** One retry: a just-started server can drop the first request while it warms up. */
@@ -317,7 +386,7 @@ function localApiFetch(url, init) {
   // Node fetch has an implicit ~300s header/body timeout. A local tool may
   // legitimately compute longer, so use the HTTP client with no task deadline.
   return new Promise((resolve,reject)=>{
-    const request=httpRequest(url,{method:init.method,headers:init.headers},response=>{
+    const request=httpRequest(url,{method:init.method,headers:init.headers,signal:runtimeEvidence.getStore()?.signal},response=>{
       const headers=new Headers();
       for(const [name,value] of Object.entries(response.headers))if(value!==undefined)headers.set(name,Array.isArray(value)?value.join(', '):value);
       const empty=[204,205,304].includes(response.statusCode);
@@ -333,7 +402,9 @@ async function fetchWithRetry(url, init) {
   try {
     return await localApiFetch(url, init);
   } catch (error) {
+    runtimeEvidence.getStore()?.signal?.throwIfAborted();
     await new Promise((resolve) => setTimeout(resolve, 800));
+    runtimeEvidence.getStore()?.signal?.throwIfAborted();
     try {
       return await localApiFetch(url, init);
     } catch {
@@ -343,7 +414,8 @@ async function fetchWithRetry(url, init) {
 }
 
 async function api(method, endpoint, body) {
-  const { port, started } = await ensureServer();
+  const live = await ensureServer();
+  const { port, started } = live;
   const response = await fetchWithRetry(`http://${HOST}:${port}${endpoint}`, {
     method,
     headers: body === undefined ? undefined : { "content-type": "application/json" },
@@ -360,11 +432,11 @@ async function api(method, endpoint, body) {
     const detail = typeof payload === "object" ? payload?.error || JSON.stringify(payload) : String(payload).slice(0, 300);
     throw new Error(`${method} ${endpoint} 失败（HTTP ${response.status}）：${detail}`);
   }
-  return { payload, port, startedServer: started };
+  return { payload, port, startedServer: started, ...runtimeStatus(live) };
 }
 
 function requestedScopeId(args) {
-  return String(args?.scopeId || DEFAULT_EXECUTION_SCOPE || "").trim();
+  return String(args?.scopeId || defaultScope || "").trim();
 }
 
 async function readExecutionScope(scopeId) {
@@ -406,7 +478,8 @@ async function toolApi(args) {
   if (!endpoint.startsWith("/api/")) {
     return { status: 400, contentType: "application/json", body: JSON.stringify({ error: "只允许 /api/ 开头的路径" }) };
   }
-  const { port } = await ensureServer();
+  const live = await ensureServer();
+  const { port } = live;
   await noteBridgeCall(method, endpoint);
   const body = args?.body === undefined || args?.body === null ? undefined : String(args.body);
   const response = await fetchWithRetry(`http://${HOST}:${port}${endpoint}`, {
@@ -414,10 +487,18 @@ async function toolApi(args) {
     headers: body === undefined ? undefined : { "content-type": "application/json" },
     body,
   });
+  let responseBody = await response.text();
+  // The embedded fetch shim reconstructs only body. Put version evidence into
+  // the actual project response consumed by app.js, not an ignored outer field.
+  if (method === 'GET' && endpoint.split('?')[0] === '/api/project' && response.ok) {
+    try { responseBody = JSON.stringify({...JSON.parse(responseBody), ...runtimeStatus(live)}); }
+    catch { /* Preserve non-JSON HTTP responses unchanged. */ }
+  }
   return {
     status: response.status,
     contentType: response.headers.get("content-type") || "application/json",
-    body: await response.text()
+    body: responseBody,
+    ...runtimeStatus(live)
   };
 }
 
@@ -480,7 +561,8 @@ async function toolTreeSummary(args = {}) {
 
 async function toolTreeRead(args = {}) {
   const tree = await activeTree(args.treeId);
-  return { treeId: tree.id, treePath: tree.relative, markdown: await readFile(tree.file, 'utf8') };
+  const markdown=await readFile(tree.file, 'utf8');
+  return { treeId: tree.id, treePath: tree.relative, markdown,sha256:createHash('sha256').update(markdown).digest('hex') };
 }
 
 async function toolFocus(args) {
@@ -569,13 +651,14 @@ async function toolCheckCompact(args) {
   const files = requested
     .map((item) => String(item || "").replace(/\\/g, "/"))
     .map((item) => path.isAbsolute(item) ? path.relative(projectRoot, item).replace(/\\/g, "/") : item)
-    .filter(isTreeMarkdownPath);
-  const active = await activeTree();
+    ;
+  if (files.some(file => !isTreeMarkdownPath(file))) throw new Error('检查路径必须是项目内 Markdown 文件，不能改查默认树');
+  const active = await activeTree(args?.treeId);
   const targets = files.length ? [...new Set(files)] : [active.relative];
   const reports = [];
   for (const file of targets) {
     const report = await inspectTreeFile(projectRoot, file, {
-      maxBytes: file === active.relative ? ACTIVE_METHOD_TREE_MAX_BYTES : 0
+      maxBytes: active.isActiveMethod && file === active.relative ? ACTIVE_METHOD_TREE_MAX_BYTES : 0
     });
     if (report) reports.push(report);
   }
@@ -635,9 +718,10 @@ async function toolFlowStatus() {
 async function toolServer(args) {
   const action = String(args?.action || "status");
   if (action === "status") {
-    const live = await findLivePort();
+    const found = await findLivePort();
+    const live = found ? await inspectLiveRuntime(found, {refresh:false}) : null;
     return live
-      ? { running: true, port: live.port, url: `http://${HOST}:${live.port}`, httpsUrl: live.project?.httpsUrl || null, project: live.project }
+      ? { running: true, port: live.port, url: `http://${HOST}:${live.port}`, httpsUrl: live.project?.httpsUrl || null, project: live.project, ...runtimeStatus(live) }
       : { running: false, hint: "用 action=start 拉起，或 action=open 直接打开界面。" };
   }
   if (action === "start") {
@@ -647,14 +731,16 @@ async function toolServer(args) {
       port: live.port,
       url: `http://${HOST}:${live.port}`,
       httpsUrl: live.project?.httpsUrl || null,
-      startedNow: Boolean(live.started)
+      startedNow: Boolean(live.started),
+      ...runtimeStatus(live)
     };
   }
   if (action === "open") {
     const live = await ensureServer();
+    const url = runtimeNavigationUrl(live);
     const launcher = path.join(stubDir, process.platform === "win32" ? "open-task-tree.ps1" : "open-task-tree.sh");
     let opened = "browser";
-    if (process.platform === "win32" && existsSync(launcher)) {
+    if (process.platform === "win32" && existsSync(launcher) && !live.updatePending) {
       spawn("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", launcher, "-StubDir", stubDir], {
         cwd: projectRoot,
         detached: true,
@@ -662,13 +748,10 @@ async function toolServer(args) {
         windowsHide: true
       }).unref();
     } else {
-      const command = process.platform === "darwin" ? "open" : "xdg-open";
-      const child = spawn(command, [`http://${HOST}:${live.port}`], { detached: true, stdio: "ignore" });
-      child.on("error", () => {});
-      child.unref();
+      await openDesktopUrl(url);
       opened = "fallback";
     }
-    return { running: true, port: live.port, url: `http://${HOST}:${live.port}`, opened, note: "界面在用户桌面上打开，模型看不到画面；数据请用其他工具读。" };
+    return { running: true, port: live.port, url, opened, ...runtimeStatus(live), note: "界面在用户桌面上打开，模型看不到画面；数据请用其他工具读。" };
   }
   // The widget runs inside the host's sandbox, where a failure is invisible from here. This is its
   // only way to tell the project what stopped it.
@@ -715,10 +798,10 @@ async function openDesktopUrl(url) {
 }
 
 async function toolOpen(args) {
-  const { port } = await ensureServer();
+  const live = await ensureServer();
   const tree = String(args?.tree || "").trim();
   const focus = await toolFocus().catch(() => null);
-  const url = `http://${HOST}:${port}${tree ? `/?tree=${encodeURIComponent(tree)}` : "/"}`;
+  const url = runtimeNavigationUrl(live, tree);
   await openDesktopUrl(url);
 
   return {
@@ -734,7 +817,7 @@ async function toolOpen(args) {
           : ""
       ].filter(Boolean).join("\n")
     }],
-    mcpMeta: { ui: { resourceUri: WIDGET_URI }, "openai/outputTemplate": WIDGET_URI }
+    mcpMeta: { ui: { resourceUri }, "openai/outputTemplate": resourceUri }
   };
 }
 
@@ -745,7 +828,7 @@ async function toolRender(args) {
   const scale = clampNumber(args?.scale, 1, 2, 1.5);
   const tree = String(args?.tree || "").trim();
 
-  const shot = await renderGraphPng({ url: `http://${HOST}:${port}`, width, height, scale, tree });
+  const shot = await renderGraphPng({ url: `http://${HOST}:${port}`, width, height, scale, tree, signal:runtimeEvidence.getStore()?.signal });
   const focus = await toolFocus().catch(() => null);
   const label = (node) => (node ? `${node.id} ${node.title}` : "-");
   const caption = focus && !focus.error
@@ -785,10 +868,11 @@ async function toolWrite(args) {
   let applied = [];
 
   if (typeof args?.markdown === "string" && args.markdown.trim()) {
-    assertMainTreeWrite(current,args.markdown);
+    assertMainTreeWrite(current,args.markdown,{...args,subtree:tree.relative.startsWith('subtrees/')});
     next = args.markdown;
     applied = ["<whole markdown>"];
   } else {
+    if(args.deleteNodeIds!==undefined||args.expectedSha256!==undefined)throw new Error('结构重构参数只能与完整 markdown 一起使用');
     const nodeId = String(args?.nodeId || "").trim();
     const fields = args?.fields && typeof args.fields === "object" ? args.fields : null;
     if (!nodeId || !fields || !Object.keys(fields).length) {
@@ -819,6 +903,10 @@ async function toolWrite(args) {
     }
   }
 
+  // Rewriting identical content costs a model turn, a server round trip and a
+  // backup name without changing any knowledge. Treat it as a no-op.
+  if (next === current) return { ok: true, unchanged: true, changes: [],
+    message: "内容未变化：未写入，也没有生成备份。" };
   const gate = inspectTreeMarkdown(next, { file: tree.relative, maxBytes: ACTIVE_METHOD_TREE_MAX_BYTES });
   if (!QUALITY_ADVISORY && (gate.violations.length || gate.longLines.length)) {
     return {
@@ -830,12 +918,12 @@ async function toolWrite(args) {
   }
 
   const writeBody = typeof args?.markdown === "string" && args.markdown.trim()
-    ? { markdown: next, reason }
+    ? { markdown: next, reason,...(args.deleteNodeIds?{deleteNodeIds:args.deleteNodeIds,expectedSha256:args.expectedSha256}:{}) }
     : { nodeId: String(args.nodeId).trim(), fields: args.fields, reason, ...(scopeId ? { scopeId } : {}), ...(QUALITY_ADVISORY ? {qualityMode:'advisory'} : {}) };
   const endpoint = writeBody.markdown ? "/api/tree" : "/api/tree/node-patch";
   const subtree = tree.relative.startsWith('subtrees/');
   const { payload, startedServer } = subtree
-    ? await api('POST', '/api/subtree-file', { path: tree.relative, markdown: next, reason })
+    ? await api('POST', '/api/subtree-file', { path: tree.relative, markdown: next, reason,...(args.deleteNodeIds?{deleteNodeIds:args.deleteNodeIds,expectedSha256:args.expectedSha256}:{}) })
     : await api(writeBody.markdown ? "PUT" : "POST", endpoint, { ...writeBody, ...(tree.id ? { treeId: tree.id } : {}) });
   const persisted = existsSync(tree.file) ? await readFile(tree.file, "utf8") : next;
   const after = inspectTreeMarkdown(persisted, { file: tree.relative, maxBytes: ACTIVE_METHOD_TREE_MAX_BYTES });
@@ -849,6 +937,7 @@ async function toolWrite(args) {
     executionScope: payload.executionScope || null,
     reason,
     flowSync: payload.flowSync,
+    receiptVerification: payload.receiptVerification,
     compact: { nodes: after.nodes, bytes: after.bytes, overBudgetFields: after.budgetViolations, styleViolations: after.styleViolations, longLines: after.longLines.length },
     startedServer,
     note: "changes 是服务端按实际落盘前后状态生成的真实差异；用户回执必须据此列出节点、字段、旧值 → 新值。节点补丁在服务端串行并基于最新树应用，执行范围会拒绝越权节点。"
@@ -923,15 +1012,17 @@ async function toolSubtree(args) {
     return payload;
   }
   if (action === "write") {
-    if (!target || typeof args?.markdown !== "string") return { error: "write 需要 path 与 markdown。" };
+    if (!target || (typeof args?.markdown !== "string"&&!Array.isArray(args.children))) return { error: "write 需要 path，以及 markdown 或 children。" };
     const tree = await activeTree(args.treeId);
-    const gate = inspectTreeMarkdown(args.markdown, { file: target });
+    const gate = args.children ? {violations:[],longLines:[]} : inspectTreeMarkdown(args.markdown, { file: target });
     if (!QUALITY_ADVISORY && (gate.violations.length || gate.longLines.length)) {
       return { error: "子树未过精炼门禁，已拒绝写入。", violations: gate.violations, longLines: gate.longLines };
     }
     const { payload } = await api("POST", "/api/subtree-file/fold", {
       path: target,
-      markdown: args.markdown,
+      ...(args.markdown!==undefined?{markdown:args.markdown}:{}),
+      ...(args.children!==undefined?{children:args.children}:{}),
+      ...(args.title!==undefined?{title:args.title}:{}),
       ...(args.foldRoot ? { foldRoot: args.foldRoot } : {}),
       ...(args.mode!==undefined ? { mode: args.mode } : {}),
       ...((args.treeId || tree.id) ? { treeId: args.treeId || tree.id } : {}),
@@ -1127,6 +1218,7 @@ async function toolLayout(args) {
   const rootId = nodes.some((node) => node.id === "ROOT") ? "ROOT" : nodes[0].id;
   const adjacency = TaskTreeLayout.buildSpanningTreeAdjacency({
     nodeIds: nodes.map((node) => node.id),
+    nodes,
     edges: parseTreeEdges(markdown),
     rootId
   });
@@ -1260,10 +1352,11 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
+        treeId: { type: "string", description: "指定任务树；省略则使用本次执行树" },
         files: {
           type: "array",
           items: { type: "string" },
-          description: "要检查的树文件相对路径；留空则检查活动方法树"
+          description: "要检查的树文件相对路径；留空则检查所选树"
         }
       },
       additionalProperties: false
@@ -1278,7 +1371,7 @@ const TOOLS = [
   },
   {
     name: "task_tree_write",
-    description: QUALITY_ADVISORY ? '写任务树：{nodeId,fields} 修改节点字段，或 {markdown} 保存完整主树。reason 必填。篇幅格式只返回建议，不阻塞；保留误覆盖、范围授权、GraphState 保护。自动备份并同步 flow；changes 是实际落盘差异，据此报告旧值 → 新值。' : "写任务树。传 {nodeId, fields:{CurrentResult, RootCauseAnalysis, ...}} 改指定节点字段，或传 {markdown} 覆盖整棵树。写前自动跑精炼门禁（不过就拒绝），写入走服务端 PUT /api/tree，因此自动备份到 versions/ 并同步 flow 状态；响应的 changes 是实际落盘差异，必须据此向用户报告节点、字段、旧值 → 新值；GraphState 的 Current/Next/NextPlan 受服务端保护，不会被改。reason 必填。",
+    description: QUALITY_ADVISORY ? '写任务树：{nodeId,fields} 修改节点字段，或 {markdown} 保存完整主树。reason 必填。篇幅格式只返回建议，不阻塞；保留误覆盖、范围授权、GraphState 保护。自动备份；树按问题逻辑组织，不与执行流程强制对齐；changes 是实际落盘差异，据此报告旧值 → 新值。节点写问题理解、方法与理由、结论和未解风险；执行流水、命令、日志不要写进树。修改单个字段不需要先读 skills 文档，工具本身会校验；内容与当前一致时不写入、不生成备份。' : "写任务树。传 {nodeId, fields:{CurrentResult, RootCauseAnalysis, ...}} 改指定节点字段，或传 {markdown} 覆盖整棵树。写前自动跑精炼门禁（不过就拒绝），写入走服务端 PUT /api/tree，因此自动备份到 versions/，不联动执行流程；响应的 changes 是实际落盘差异，必须据此向用户报告节点、字段、旧值 → 新值；GraphState 的 Current/Next/NextPlan 受服务端保护，不会被改。reason 必填。",
     inputSchema: {
       type: "object",
       properties: {
@@ -1286,6 +1379,7 @@ const TOOLS = [
         treeId:{type:'string',description:'指定独立树 ID；省略使用当前执行树'},
         fields: { type: "object", description: "字段名到新值的映射，值可用 \\n 分行写多个 bullet" },
         markdown: { type: "string", description: "整棵树的新 markdown（与 nodeId/fields 二选一）" },
+        ...TREE_RESTRUCTURE_PROPERTIES,
         scopeId: { type: "string", description: "当前 Agent 的执行范围 ID；存在时只能写获授权节点且禁止整树覆盖" },
         reason: { type: "string", description: "备份原因，例如 将更新N12的CurrentResult" }
       },
@@ -1312,7 +1406,7 @@ const TOOLS = [
   },
   {
     name: "task_tree_subtree",
-    description: `子树读写与接入：接入新生成的独立子树用 write mode=attach，保留全部主树阶段与业务关系；mode=fold（省略时旧行为）折叠现有画布后代，不能用于阶段主干接入。read 读子树、context 取上下文；write 同时保存子树并链接指定 treeId 的父节点索引，无需再 sync_stub；sync_stub 重新同步已有索引；unfold 删除子树文件。正文含 Fold root、根节点、子节点、GraphState、连通二元 Edges。内部节点 ID 仅用 ASCII 英文字母、数字、下划线或横线，边 ID 还须以 E 开头；中文用于标题和字段正文。changes 是实际落盘差异，据此报告旧值 → 新值。${QUALITY_ADVISORY ? '篇幅格式只返回建议，不阻塞。' : '写入通过精炼门禁。'}`,
+    description: `为独立子问题分枝：write传foldRoot、path、children:[{id,title,fields}]即可，自动连接并保留旧分枝与成果，支持多层子树；title写具体主题。复杂关系可传完整markdown代替children，用mode=attach保留父画布；mode=fold折叠已有后代。read/context读取，sync_stub同步索引，unfold删除文件。write自动链接实际父节点，返回parentPath、title及落盘changes；据changes报告旧值→新值。节点ID用ASCII字母、数字、下划线、横线，中文用于标题与字段。${QUALITY_ADVISORY ? '篇幅格式只提示。' : '写入通过精炼门禁。'}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -1320,6 +1414,8 @@ const TOOLS = [
         treeId:{type:'string',description:'子树所属独立树 ID；省略使用当前执行树'},
         path: { type: "string", description: "子树相对路径，例如 subtrees/N6-subtree.md" },
         markdown: { type: "string" },
+        children: SUBTREE_CHILDREN_SCHEMA,
+        title:{type:'string',description:'使用children时可指定父主题题目，自动同步父入口和子树根。'},
         foldRoot: { type: "string", description: "折叠根节点 ID，留空则从子树内容推断" },
         mode: {type:'string',enum:['attach','fold'],description:'attach 接入独立子树并保留主干；fold 折叠现有画布后代（省略时兼容旧行为）'},
         reason: { type: "string" }
@@ -1399,7 +1495,7 @@ const TOOLS = [
   },
   {
     name: "task_tree_flow_write",
-    description: "执行流程写入：sync_status 把块状态对齐节点 Completion、rebuild 按任务图重排块、write_step 写 scripts/steps/<nodeId>/latest/step.json、drift 取漂移详情。改了 Problem/Approach/结构/顺序后用。",
+    description: "执行流程写入：sync_status 把块状态对齐节点 Completion、rebuild 按任务图重排块、write_step 写 scripts/steps/<nodeId>/latest/step.json、drift 取漂移详情。仅在用户明确要求编辑执行流程时使用；树的逻辑结构不必与流程相同，步骤记录不强制。",
     inputSchema: {
       type: "object",
       properties: {
@@ -1481,12 +1577,22 @@ const TOOLS = [
     // The host turns a tool into a widget by following this link to the ui:// resource.
     // Both spellings are sent: the MCP Apps key, and the Apps SDK one older hosts still read.
     meta: {
-      ui: { resourceUri: WIDGET_URI },
-      "openai/outputTemplate": WIDGET_URI
+      ui: { resourceUri },
+      "openai/outputTemplate": resourceUri
     },
     handler: toolOpen
   }
 ];
+if (!pinnedWorkspace) {
+  for (const tool of TOOLS) tool.inputSchema = {...tool.inputSchema, required:[...(tool.inputSchema.required || []),'projectRoot'], properties:{
+    ...tool.inputSchema.properties,
+    projectRoot:{type:'string',minLength:1,description:'本次操作目标项目的绝对工作区路径，必须明确提供；不会改变其它调用的绑定。应与本轮实际项目或候选工作区一致。'}
+  }};
+}
+return {TOOLS, projectRoot, stubDir, ensureServer, stablePort, kitDir, resourceUri};
+}
+const defaultRuntime = workspaceRuntime();
+const {TOOLS, ensureServer, stablePort, kitDir, stubDir} = defaultRuntime;
 
 // ---------------------------------------------------------------- MCP plumbing
 
@@ -1513,8 +1619,12 @@ async function handleMessage(message) {
       // Resources exist for one reason: the widget bundle behind task_tree_open.
       capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
       serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-      instructions: `任务图工具。先 task_tree_focus 取焦点；改树用 task_tree_write（${QUALITY_ADVISORY ? '自动备份；篇幅和格式仅作建议，不阻塞执行；保留结构与授权保护' : '自带备份和精炼门禁'}）；链式推进用 task_tree_chain。${NEXT_PLAN_WARNING}`
+      instructions: `任务树启动工作区：${defaultProjectRoot}。${pinnedWorkspace ? "宿主已固定本执行工作区。" : "未固定执行工作区；每次工具调用必须传 projectRoot 绝对路径，focus 返回的 projectRoot 必须与目标一致，不能把启动目录当作其它项目。"}任务图工具。树记录思路与结论，不记录执行流水；普通字段修改不必先读 skills。先 task_tree_focus 取焦点；改树用 task_tree_write（${QUALITY_ADVISORY ? '自动备份；篇幅和格式仅作建议，不阻塞执行；保留结构与授权保护' : '自带备份和精炼门禁'}）；链式推进用 task_tree_chain。${NEXT_PLAN_WARNING}`
     });
+    return;
+  }
+  if(method==='notifications/cancelled'){
+    activeRequests.get(params?.requestId)?.controller.abort(new Error(String(params?.reason || '调用已取消')));
     return;
   }
   if (!isRequest) return;
@@ -1533,7 +1643,7 @@ async function handleMessage(message) {
   if (method === "resources/list") {
     respond(id, {
       resources: [{
-        uri: WIDGET_URI,
+        uri: defaultRuntime.resourceUri,
         name: "任务图界面",
         description: "嵌在对话里的可交互任务图：拖节点、改字段、看执行流程与知识库。",
         mimeType: WIDGET_MIME,
@@ -1546,20 +1656,24 @@ async function handleMessage(message) {
   }
   if (method === "resources/read") {
     const uri = String(params?.uri || "");
-    if (uri !== WIDGET_URI) {
+    let resourceUrl;
+    try { resourceUrl = new URL(uri); } catch { /* Rejected below. */ }
+    if (!resourceUrl || `${resourceUrl.protocol}//${resourceUrl.host}${resourceUrl.pathname}` !== WIDGET_URI) {
       respondError(id, -32602, `未知资源：${uri}`);
       return;
     }
     try {
       // The server is started even though the document no longer loads anything from it: the page
       // is about to ask it for the tree over the bridge.
-      const live = await ensureServer();
-      const meta = widgetMeta(live.port, httpsPortOf(live));
-      const kit = await kitDir();
-      if (!kit) throw new Error(`找不到界面文件（public/）：检查 ${path.join(stubDir, "task-tree.config.json")}`);
+      const workspace = workspaceRuntime(resourceUrl.searchParams.has('projectRoot') ? resourceUrl.searchParams.get('projectRoot') : undefined);
+      await stat(workspace.projectRoot);
+      const live = await workspace.ensureServer();
+      const meta = widgetMeta(live.port, live.project?.httpsUrl ? Number(new URL(live.project.httpsUrl).port) : 0);
+      const kit = await workspace.kitDir();
+      if (!kit) throw new Error(`找不到界面文件（public/）：检查 ${path.join(workspace.stubDir, "task-tree.config.json")}`);
       // The sandbox cannot reach a loopback address at all, so the page travels with the resource
       // instead of being linked from it.
-      const text = await widgetBundle({ publicDir: path.join(kit, "public") });
+      const text = await widgetBundle({ publicDir: path.join(kit, "public"), ...(!pinnedWorkspace ? {projectRoot:workspace.projectRoot} : {}) });
       respond(id, {
         contents: [{ uri, mimeType: WIDGET_MIME, text, _meta: meta }],
         _meta: meta
@@ -1579,9 +1693,27 @@ async function handleMessage(message) {
       respondError(id, -32602, `未知工具：${params?.name}`);
       return;
     }
+    const controller = new AbortController();
+    let settled;
+    const done=new Promise(resolve=>{settled=resolve;});
+    activeRequests.set(id,{controller,done});
     try {
       validateToolArguments(tool.inputSchema,params?.arguments || {});
-      const payload = await tool.handler(params?.arguments || {});
+      const {projectRoot:requestedRoot, ...args} = params?.arguments || {};
+      const workspace = workspaceRuntime(requestedRoot);
+      const info = await stat(workspace.projectRoot);
+      if (!info.isDirectory()) throw new Error(`工作区不是目录：${workspace.projectRoot}`);
+      const handler = workspace.TOOLS.find(item => item.name === tool.name).handler;
+      const receipt = {signal:controller.signal};
+      let payload = await runtimeEvidence.run(receipt, () => handler(args));
+      if (payload && typeof payload === 'object' && !Array.isArray(payload)) payload = {...payload,projectRoot:workspace.projectRoot};
+      controller.signal.throwIfAborted();
+      if (receipt.status?.updatePending && payload && typeof payload === 'object') {
+        payload = {...payload, ...receipt.status};
+        if (Array.isArray(payload.mcpContent)) payload.mcpContent = [
+          ...payload.mcpContent, {type:'text', text:receipt.status.updateWarning}
+        ];
+      }
       // A handler that has something other than JSON to say (an image, say) builds its own blocks.
       // structuredContent is deliberately never sent: Codex drops content[] when it is present.
       const result = {
@@ -1597,7 +1729,7 @@ async function handleMessage(message) {
         content: [{ type: "text", text: `工具 ${tool.name} 失败：${error?.message || error}` }],
         isError: true
       });
-    }
+    } finally { activeRequests.delete(id);settled(); }
     return;
   }
   respondError(id, -32601, `不支持的方法：${method}`);
@@ -1627,4 +1759,9 @@ process.stdin.on("data", (chunk) => {
     });
   }
 });
-process.stdin.on("end", () => process.exit(0));
+process.stdin.on('end',async()=>{
+  const entries=[...activeRequests.values()];
+  for(const entry of entries)entry.controller.abort(new Error('MCP transport closed'));
+  await Promise.allSettled(entries.map(entry=>entry.done));
+  process.exit(0);
+});

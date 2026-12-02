@@ -22,10 +22,12 @@ These tools run on the user's own desktop, which they are using at the same time
 | Click a control | `computer_click({x,y,app:"Google Chrome"})` or `computer_press_at({x,y})` | `computer_click({x,y})` moves the cursor |
 | Type | `computer_type({text,app:"Google Chrome"})` | `computer_type({text})` types where the user is working |
 | Shortcut | `computer_key({keys:"cmd+l",app:"Google Chrome"})` | `computer_key({keys:"cmd+l"})` |
-| Press a button | `computer_press_button({app,button})` | `computer_app({action:"activate",...})` |
-| Open a page | `computer_app({action:"open_url",...})` (no focus change) | `activate:true` brings the app to the front |
+| Press a button | `computer_press_button({app,button})` | — |
+| Read/open a page | `computer_browser({url})` (headless, no window) | no visible option exists |
 
-Foreground actions (no `app`, or `activate:true`) wait until the machine is idle. If you get `COMPUTER_USER_ACTIVE`, the user is working: do other work first, or switch to the background form. Do not retry in a loop, and do not wait idle — it is not an error to fix, it is the user's turn.
+Foreground actions (no `app`) wait until the machine is idle. If you get `COMPUTER_USER_ACTIVE`, the user is working: do other work first, or switch to the background form. Do not retry in a loop, and do not wait idle — it is not an error to fix, it is the user's turn.
+
+Never bring an application to the front and never launch one to do the work: both put a window in front of whatever the user is reading. `computer_app` has no activate or open-url action for that reason. Web pages are read with `computer_browser`, which renders headlessly and leaves nothing on screen.
 
 Background input to the app the user currently has focused still waits when they are actively typing, because those keystrokes would land in their field. Everything else can proceed while they work.
 
@@ -58,12 +60,19 @@ Text input goes to the focused field. Click or `computer_key({keys:"cmd+l"})`/`t
 
 ```
 computer_app({action:"list"})
-computer_app({action:"activate",app:"Google Chrome"})
-computer_app({action:"open_url",app:"Google Chrome",url:"chrome://inspect/#remote-debugging"})
 computer_app({action:"quit",app:"Google Chrome"})
 ```
 
-`open_url` uses the browser's scripting interface, which is the only reliable way to open `chrome://` pages: the `open` command and plain `open -a` do not create them. It makes a window when none exists, opens a new tab and focuses it. Verify with `computer_screenshot` or by reading the tab URL when scripting is available.
+## Web pages: render headlessly, never open a window
+
+```
+computer_browser({url:"https://example.com"})
+computer_browser({url:"chrome://version",width:1200,height:900,waitMs:3000})
+```
+
+A one-shot headless Chrome renders the page and exits. It creates no window, changes no focus, and never touches the user's browser profile. The result gives `screenshotPath` (view with `view_image`), `domPath` and a plain `textPath`. Use this for reading, inspecting or verifying any page — including `chrome://`.
+
+There is no action that opens a visible tab or raises a browser: opening a URL in an existing window makes the browser come to the front even when asked not to, so it is not offered. If the user wants to see a page, they open it themselves.
 
 ## Popups block the UI: notice them instead of waiting
 

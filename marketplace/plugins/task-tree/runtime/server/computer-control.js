@@ -24,14 +24,6 @@ function asString(value) {
   return `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
-function chromeLike(app) {
-  return /chrome|chromium|brave|edge|arc/i.test(String(app || ''));
-}
-
-function safariLike(app) {
-  return /safari/i.test(String(app || ''));
-}
-
 export function createComputerControl({
   projectRoot,
   taskId = '',
@@ -263,38 +255,12 @@ export function createComputerControl({
         try { names = JSON.parse(raw || '[]'); } catch { names = []; }
         return {ok: true, apps: names};
       }
-      if (action === 'activate' || action === 'quit') {
+      if (action === 'quit') {
         if (!app) throw new Error('app 需要应用名称');
-        // Activating takes the user's focus away; only do it while they are idle.
-        if (action === 'activate') await assertUserNotBusy({});
-        await osascript([...appleScript(`tell application ${JSON.stringify(app)} to ${action === 'activate' ? 'activate' : 'quit'}`)]);
+        await osascript([...appleScript(`tell application ${JSON.stringify(app)} to quit`)]);
         return {ok: true, action, app};
       }
-      if (action === 'open_url') {
-        const url = String(args.url || '').trim();
-        if (!url) throw new Error('open_url 需要 url');
-        const activate = args.activate === true;
-        if (chromeLike(app)) {
-          const script = `tell application ${JSON.stringify(app)}
-            ${activate ? 'activate' : ''}
-            if (count of windows) = 0 then make new window
-            make new tab at end of tabs of window 1 with properties {URL:${JSON.stringify(url)}}
-            set active tab index of window 1 to (count of tabs of window 1)
-          end tell`;
-          await osascript(appleScript(script));
-        } else if (safariLike(app)) {
-          const script = `tell application "Safari"
-            ${activate ? 'activate' : ''}
-            if (count of windows) = 0 then make new document
-            set URL of current tab of window 1 to ${JSON.stringify(url)}
-          end tell`;
-          await osascript(appleScript(script));
-        } else {
-          await execFileImpl('open', ['-a', app || 'Safari', url], {timeout: 30000});
-        }
-        return {ok: true, action, app, url, hint: '用 computer_screenshot 或 computer_windows 回读实际页面，不要凭命令成功就声称已打开。'};
-      }
-      throw new Error(`未知的 app action：${action}（支持 list/activate/quit/open_url）`);
+      throw new Error(`未知的 app action：${action}（支持 list/quit）`);
     },
 
     async dialogs({app} = {}) {

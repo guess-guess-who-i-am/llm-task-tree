@@ -14,6 +14,7 @@ function fakeEnvironment({accessibility = true, screenCapture = true, idle = 10,
       const script = args.join(' ');
       if (script.includes('frontmost is true')) return {stdout: front, stderr: ''};
       if (script.includes('unix id of process')) return {stdout: '4242', stderr: ''};
+      if (script.includes('count windows')) return {stdout: '1', stderr: ''};
       return {stdout: args.includes('-l') ? '[]' : '', stderr: ''};
     }
     if (file === 'pgrep') return {stdout: '4242', stderr: ''};
@@ -84,16 +85,14 @@ test('screenshots go through screencapture and can be cropped to an area', async
   assert.deepEqual(capture.args.slice(0, 3), ['-x', '-R', '10,20,300,200']);
 });
 
-test('chrome:// pages open through the browser scripting interface, not open -a', async t => {
+test('there is no visible way to open a page: open_url is refused', async t => {
   const projectRoot = await temp(t);
   const {calls, execFileImpl, runHelperImpl} = fakeEnvironment();
   const control = createComputerControl({projectRoot, taskId: 'job-a', execFileImpl, runHelperImpl});
-  const opened = await control.app({action: 'open_url', app: 'Google Chrome', url: 'chrome://inspect/#remote-debugging'});
-  assert.equal(opened.ok, true);
-  const script = calls.filter(call => call.file === 'osascript').map(call => call.args.join(' ')).join('\n');
-  assert.match(script, /make new tab at end of tabs of window 1 with properties/);
-  assert.ok(!calls.some(call => call.file === 'open' && call.args.includes('chrome://inspect/#remote-debugging')),
-    'the open command must not be used for chrome:// URLs');
+  await assert.rejects(control.app({action: 'open_url', app: 'Google Chrome', url: 'chrome://inspect'}),
+    error => /未知的 app action/.test(error.message));
+  assert.ok(!calls.some(call => call.file === 'osascript' || call.file === 'open'),
+    'nothing may be launched or scripted for a visible page');
 });
 
 test('typing sends the exact text to the helper', async t => {
@@ -180,14 +179,4 @@ test('typing into the app the user is currently using waits, but into a backgrou
   assert.equal(payload.pid, 4242);
 });
 
-test('opening a URL does not steal focus unless activate is requested', async t => {
-  const projectRoot = await temp(t);
-  const {calls, execFileImpl, runHelperImpl} = fakeEnvironment();
-  const control = createComputerControl({projectRoot, taskId: 'job-a', execFileImpl, runHelperImpl});
-  await control.app({action: 'open_url', app: 'Google Chrome', url: 'chrome://inspect'});
-  const quiet = calls.filter(call => call.file === 'osascript').map(call => call.args.join(' ')).join('\n');
-  assert.ok(!/activate/.test(quiet), 'background open_url must not activate Chrome');
-  await control.app({action: 'open_url', app: 'Google Chrome', url: 'chrome://inspect', activate: true});
-  const loud = calls.filter(call => call.file === 'osascript').map(call => call.args.join(' ')).join('\n');
-  assert.match(loud, /activate/);
-});
+

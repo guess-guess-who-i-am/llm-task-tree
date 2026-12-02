@@ -32,6 +32,7 @@ import {deduplicateInstructionLayers} from './deepseek-context.js';
 import {discoverPythonRuntime} from './runtime-environment-info.js';
 import {PROCESS_FEEDBACK_VERSION} from './process-feedback.js';
 import {createComputerControl,computerControlAvailable} from './computer-control.js';
+import {createComputerBrowser} from './computer-browser.js';
 
 const kit = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tool = (name, description, properties, required = []) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required, additionalProperties: false } } });
@@ -194,7 +195,8 @@ async function openAgentRuntime({ cwd, codexHome, homeDir = os.homedir(), enviro
   env.TASK_TREE_PROJECT_ROOT = cwd;
   const ownerProjectRoot=path.resolve(env.TASK_TREE_OWNER_PROJECT_ROOT||cwd);
   const services=createManagedServices({projectRoot:ownerProjectRoot,homeDir,commandPath:commandPath});
-  let computerControl;
+  let computerControl, computerBrowser;
+  const computerWebsite=()=>computerBrowser||=(()=>createComputerBrowser({projectRoot:ownerProjectRoot}))();
   const computerRuntime=()=>computerControl||=(()=>{
     if(!computerControlAvailable())throw Object.assign(new Error('电脑操控目前只支持 macOS'),{code:'COMPUTER_UNSUPPORTED_PLATFORM'});
     return createComputerControl({projectRoot:ownerProjectRoot,taskId:env.TASK_TREE_DIAGNOSTICS_TASK_ID||'',pythonPath:'/usr/bin/python3'});
@@ -323,7 +325,7 @@ async function openAgentRuntime({ cwd, codexHome, homeDir = os.homedir(), enviro
   function systemPrompt() { return [
     CODEX_PUBLIC_PROMPT,
     BLOCKER_GUIDANCE,
-    '【公开 Codex 提示词的宿主适配】上文是公开 gpt-6.1-sol 的原始行为提示词。本程序仍使用现有 IDE 引擎、当前配置的模型/API；不是 Codex 桌面宿主。实际工具只以本轮注册 Schema 为准。functions.exec/Promise.all 的并发意图用同轮 tool_calls 或 exec_commands；不提供 JavaScript 执行封装。exec_command 使用 command/yieldMs，返回字符串 sessionId；write_stdin 使用 session_id/chars/yield_time_ms；command_session 提供停止和 EOF。apply_patch 用 JSON patch 字段包装原生补丁文本，底层是 Codex 独立补丁程序，不调用模型。request_user_input_async 未注册时用普通对话说明缺少的信息。用户要操作浏览器或桌面时，直接用 computer_* 工具，不要用 shell 模拟，也不要声称无法操作。桌面控制是真实能力：computer_permissions 查授权，computer_screenshot/computer_windows 看实际界面，computer_click/computer_type/computer_key/computer_app 操作真实应用（含 chrome:// 页面）；先查授权和实际画面，再操作并回读结果。界面操作默认带 app 走后台（不移动用户鼠标、不抢焦点），前台操作只在用户明确要求接管时使用。操作没有反应时先用 computer_dialogs 检查是否有弹窗挡住，再用 computer_press_button 处理。破坏性动作（删除、支付、提交）用 computer_confirm 登记后继续其他独立工作，不要停下等待；只有全部后续都依赖它时才等待。不能声称调用了未注册的工具。MCP 和分工使用本轮实际提供的工具。',
+    '【公开 Codex 提示词的宿主适配】上文是公开 gpt-6.1-sol 的原始行为提示词。本程序仍使用现有 IDE 引擎、当前配置的模型/API；不是 Codex 桌面宿主。实际工具只以本轮注册 Schema 为准。functions.exec/Promise.all 的并发意图用同轮 tool_calls 或 exec_commands；不提供 JavaScript 执行封装。exec_command 使用 command/yieldMs，返回字符串 sessionId；write_stdin 使用 session_id/chars/yield_time_ms；command_session 提供停止和 EOF。apply_patch 用 JSON patch 字段包装原生补丁文本，底层是 Codex 独立补丁程序，不调用模型。request_user_input_async 未注册时用普通对话说明缺少的信息。用户要操作浏览器或桌面时，直接用 computer_* 工具，不要用 shell 模拟，也不要声称无法操作。桌面控制是真实能力：computer_permissions 查授权，computer_screenshot/computer_windows 看实际界面，computer_click/computer_type/computer_key/computer_app 操作真实应用（含 chrome:// 页面）；先查授权和实际画面，再操作并回读结果。界面操作默认带 app 走后台（不移动用户鼠标、不抢焦点）；绝不激活应用、不新建窗口、不把任何窗口弹到用户前面，后台标签页只加在已有窗口里。前台操作只在用户明确要求接管时使用。操作没有反应时先用 computer_dialogs 检查是否有弹窗挡住，再用 computer_press_button 处理。破坏性动作（删除、支付、提交）用 computer_confirm 登记后继续其他独立工作，不要停下等待；只有全部后续都依赖它时才等待。不能声称调用了未注册的工具。MCP 和分工使用本轮实际提供的工具。',
     'You are an executing local IDE agent, not a text-only simulator. Only claim changes from successful, host-readback-verified write receipts; read back yourself only when verification is absent or inconsistent. Never claim that printing a proposed tree changed the project.',
     '按用户目标推进，方法和工具按需使用，不把中间手续变成新增目标。检索只解决会影响行动的未知，检查只补决定性结果证据；不例行安排探针、审计、冻结、快照、哈希、备份演练或全套评估。必要的版本管理、失败恢复与授权规则仍按真实任务使用。已有成功写回和适用验证直接复用；辅助记录、篇幅或格式差异不要求重做业务。',
     '安装的浏览器、依赖环境、构建缓存和部署运行状态放在明确的本地运行目录，并在创建时加入项目忽略规则；源码打包排除该目录及归档自身，避免递归打包。需要交付的源码、用户资料和有效验证证据仍按任务保存，不按目录名批量丢弃。',
@@ -508,7 +510,8 @@ async function openAgentRuntime({ cwd, codexHome, homeDir = os.homedir(), enviro
     tool('computer_scroll', 'Scroll at screen coordinates. Pass app to deliver it only to that application without moving the cursor or stealing focus. dx/dy are pixels; positive dy scrolls down. Requires Accessibility. destructive applies the same confirmation rule.', {x:{type:'number'},y:{type:'number'},app:string,dx:{type:'number'},dy:{type:'number'},destructive:{type:'boolean'},confirmationId:string}, []),
     tool('computer_type', 'Type text through synthetic keyboard events (Unicode, any language). Pass app to deliver it to that application only, without moving the cursor or taking focus; without app it types into whatever the user has focused, so it waits for the machine to be idle. Requires Accessibility. Click the target field first and read the screen back to confirm. destructive=true needs a user-approved confirmationId.', {text:string,app:string,destructive:{type:'boolean'},confirmationId:string,why:string}, ['text']),
     tool('computer_key', 'Press a key or shortcut such as "cmd+l", "cmd+shift+t", "return", "tab", "escape", "up", "f5". Pass app to deliver it to that application only without stealing focus; without app it goes to the user\'s focused window and waits for idle. Requires Accessibility. destructive=true needs a user-approved confirmationId.', {keys:string,app:string,destructive:{type:'boolean'},confirmationId:string,why:string}, ['keys']),
-    tool('computer_app', 'Control real applications: list running apps, activate or quit one, or open a URL in a browser. open_url uses the browser scripting interface (chrome:// pages included) and does NOT bring the browser to the front unless activate:true, so the user keeps working. Activating steals focus: only do it when the user asked to see the window. Read the result back with computer_screenshot/computer_windows before claiming it worked.', {action:{type:'string',enum:['list','activate','quit','open_url']},app:string,url:string,activate:{type:'boolean'}}, ['action']),
+    tool('computer_app', 'List or quit a real application. There is deliberately no activate and no open-url action: bringing an application to the front, or creating a window, puts something in front of the user. Use computer_browser to read a page without any window.', {action:{type:'string',enum:['list','quit']},app:string}, ['action']),
+    tool('computer_browser', 'Render a web page in a one-shot headless Chrome and return the screenshot path, DOM path and extracted text path. No window is created, the user is not disturbed, focus does not change, and the user\'s browser profile is untouched. Handles http(s), file and chrome:// URLs. Use it to read, inspect or verify any web page instead of opening a visible tab.', {url:string,width:{type:'number'},height:{type:'number'},waitMs:{type:'number'}}, ['url']),
     tool('computer_dialogs', 'List real modal dialogs, sheets, alerts and system prompts currently on screen, with the application, title, position, size and button names. Use it whenever an action seems to have no effect, before waiting on a step, and before concluding a click failed: a popup may be blocking the UI. Requires Accessibility.', {app:string}, []),
     tool('computer_press_button', 'Press a named button of a real dialog or window through the accessibility API, without guessing coordinates. Use it to dismiss or confirm application popups (allow/deny notifications, save/discard, OK/Cancel). Destructive choices still follow the computer_confirm rule; ordinary permission or informational popups do not need approval.', {app:string,button:string,window:string}, ['app','button']),
     tool('computer_press_at', 'Press the accessibility element at absolute screen coordinates through AXPress: no cursor movement and no focus theft. Use it when a control has no name but its position is known; check what is there first with computer_screenshot. Destructive choices still follow the computer_confirm rule.', {x:{type:'number'},y:{type:'number'}}, ['x','y']),
@@ -522,6 +525,7 @@ async function openAgentRuntime({ cwd, codexHome, homeDir = os.homedir(), enviro
   tools.push(...treeBridge.tools.filter(t => !excludedTools.includes(t.function.name)));
   async function call(name, args) {
     if(name.startsWith('computer_')&&name!=='computer_confirm'||name==='computer_confirm'){
+      if(name==='computer_browser')return computerWebsite().render(args);
       const control=computerRuntime();
       const map={computer_permissions:'permissions',computer_screenshot:'screenshot',computer_windows:'windows',computer_click:'click',computer_move:'move',computer_scroll:'scroll',computer_type:'type',computer_key:'key',computer_app:'app',computer_dialogs:'dialogs',computer_press_button:'pressButton',computer_press_at:'pressAt',computer_confirm:'confirm'};
       return control[map[name]](args);
@@ -531,7 +535,7 @@ async function openAgentRuntime({ cwd, codexHome, homeDir = os.homedir(), enviro
     if(name==='global_config_status'){const {text,...catalogStatus}=skillCatalog;return {...globalProfile,instructionSources:sources,effectiveConfiguration:initialDiscovery.configuration,skillCatalog:catalogStatus,
       builtinPrompt:{...CODEX_PROMPT_SOURCE,host:'existing-ide-engine',unmodified:true},
       portableTools:portable.tools.map(t=>({name:t.function.name,implementation:t.function.name==='apply_patch'?'codex-standalone-utility':'ide-host-adapter'})),
-      desktopTools:{status:computerControlAvailable()?'included':'unsupported-platform',tools:['computer_permissions','computer_screenshot','computer_windows','computer_click','computer_move','computer_scroll','computer_type','computer_key','computer_app','computer_confirm'],note:'Synthetic input needs Accessibility; screenshots need Screen Recording; destructive actions need user confirmation.'},resources:await externalSkills.status()};}
+      desktopTools:{status:computerControlAvailable()?'included':'unsupported-platform',tools:['computer_permissions','computer_screenshot','computer_windows','computer_click','computer_move','computer_scroll','computer_type','computer_key','computer_app','computer_browser','computer_confirm'],note:'Synthetic input needs Accessibility; screenshots need Screen Recording; destructive actions need user confirmation.'},resources:await externalSkills.status()};}
     if(portable.tools.some(t=>t.function.name===name))return portable.call(name,args);
     if(globalMcp.tools.some(tool=>tool.function.name===name))return globalMcp.call(name,args);
     if(name===REVIEW_INPUTS_TOOL.name)return registerReviewInputs(cwd,args);

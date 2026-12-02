@@ -4890,11 +4890,25 @@ export function createParallelCodexCoordinator({
     async recoverInterrupted({ownedRunIds=new Set()}={}) {
       const files=await readdir(runsDir).catch(error=>{if(error.code==='ENOENT')return [];throw error;});
       for(const file of files)if(file.endsWith('.json')&&file!=='context-index.json'){
-        const run=await load(file.slice(0,-5));
-        if(!run?.id||!Array.isArray(run.jobs)||ownedRunIds.has(run.id))continue;
-        await recoverAbandonedPlan(run);
-        await recoverAbandonedExecution(run);
-        await recoverAcceptedFinalization(run);
+        try {
+          const run=await load(file.slice(0,-5));
+          if(!run?.id||!Array.isArray(run.jobs)||ownedRunIds.has(run.id))continue;
+          // Jobs that survived a process restart with status=running/preparing and
+          // resumeAfterRestart=true have no live worker. Reset them to queued so the
+          // execution loop re-dispatches them instead of leaving them stuck.
+          const orphanedJobs=run.jobs.filter(j=>['running','preparing'].includes(j.status)&&j.resumeAfterRestart);
+          if(orphanedJobs.length&&!pending.has(run.id)){
+            for(const job of orphanedJobs){job.status='queued';}
+            event(run,'orphaned_jobs_reset_on_startup',{count:orphanedJobs.length,taskIds:orphanedJobs.map(j=>j.taskId)});
+            await persist(run);
+          }
+          await recoverAbandonedPlan(run);
+          await recoverAbandonedExecution(run);
+          await recoverAcceptedFinalization(run);
+        } catch(error) {
+          // A single corrupt or missing run file must not abort recovery of all others.
+          console.error(`[recoverInterrupted] skipped ${file}: ${error.message}`);
+        }
       }
     },
     async stopActive(reason) {
@@ -4953,6 +4967,8 @@ export function createParallelCodexCoordinator({
         // resume() queues the selected dependency closure in the original run.
         // Its next persisted checkpoint contains both the control receipt and
         // queue state, so a response retry cannot schedule duplicate execution.
+        // Orphaned running jobs (coordinator died, no live worker) also route
+        // through resume so the branch is re-queued and re-dispatched.
         await this.resume(id,{taskIds:[taskId]});
         return {run:publicRun(run),job:{...publicJob(job,run.jobs),controls:agentControls(run,job)}};
       }

@@ -354,7 +354,7 @@ test('product exclusions accept private names without making them eligible input
     excludePaths:['upstream/docs/.env.example','.env','credentials.json','node_modules/private.txt']});
   assert.deepEqual(result.copiedPaths,['data.txt']);
   assert.equal(await readFile(path.join(f.candidatePath,'data.txt'),'utf8'),'needed data');
-  for(const file of ['.env','.env.example','credentials.json']){
+  for(const file of ['.env','.env.local','credentials.json']){
     await writeFile(path.join(f.sourceRoot,file),'not an input');
     await assert.rejects(captureReviewInputs({...f,paths:[file]}),{code:'REVIEW_INPUT_PATH_INVALID'});
   }

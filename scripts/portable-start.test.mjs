@@ -36,11 +36,14 @@ test('profile rebinding preserves original resource bodies and supports paths wi
  const data=JSON.parse(await readFile(path.join(profile,'skill-registry/resource-modules.json'),'utf8'));
  assert.equal(data.modules[0].path,profile+'/resource-packages/demo/MODULE.md');
  assert.equal(await readFile(path.join(profile,'original.md'),'utf8'),'原始角色');
+ await writeFile(path.join(profile,'resource-adapters/demo/MODULE.md'),'用户后续补充');
+ await bindProfile(root);assert.equal(await readFile(path.join(profile,'resource-adapters/demo/MODULE.md'),'utf8'),'用户后续补充');
  await writeFile(path.join(profile,'path-templates.json'),JSON.stringify({'../outside':'bad'}));
  await assert.rejects(bindProfile(root),/Invalid portable/);
 });
 test('resolves actual native Codex binary instead of a Windows shell shim',async t=>{
- const root=await fixture(t),bin=path.join(root,'node_modules/@openai/codex/vendor/target/codex');await mkdir(bin,{recursive:true});
+ const root=await fixture(t),cpu={arm64:'aarch64',x64:'x86_64'}[process.arch],suffix={darwin:'apple-darwin',linux:'unknown-linux-musl',win32:'pc-windows-msvc'}[process.platform];
+ const bin=path.join(root,`node_modules/@openai/codex-${process.platform}-${process.arch}/vendor/${cpu}-${suffix}/bin`);await mkdir(bin,{recursive:true});
  const file=path.join(bin,process.platform==='win32'?'codex.exe':'codex');await writeFile(file,'native');
  assert.equal(await codexBinary(root),file);
 });

@@ -38,7 +38,11 @@ export async function restorePayload(directory=root){
 export async function bindProfile(directory=root){
   const profile=path.join(directory,'.portable/profile');
   const template=path.join(profile,'path-templates.json');if(!existsSync(template))return null;
-  const data=JSON.parse(await readFile(template,'utf8'));
+  const templateText=await readFile(template,'utf8');
+  const data=JSON.parse(templateText);
+  const bindingFile=path.join(profile,'.bound-path.json');
+  const bindingIdentity=createHash('sha256').update(profile+'\n'+templateText).digest('hex');
+  if(existsSync(bindingFile)&&JSON.parse(await readFile(bindingFile,'utf8')).identity===bindingIdentity)return profile;
   const replacements={CODEX_ROOT:profile,SKILL_ROOT:path.join(directory,'.portable/skills'),
     AGENT_ROOT:path.join(directory,'.portable/agent-skills'),IDE_ROOT:directory};
   const bind=text=>text.replace(/__PORTABLE_(CODEX_ROOT|SKILL_ROOT|AGENT_ROOT|IDE_ROOT)__/g,(_,key)=>replacements[key]);
@@ -50,21 +54,15 @@ export async function bindProfile(directory=root){
     const content=relative.endsWith('.json')?JSON.stringify(JSON.parse(text),(key,value)=>typeof value==='string'?bind(value):value,2)+'\n':bind(text);
     await writeFile(file,content);
   }
+  await writeFile(bindingFile,JSON.stringify({identity:bindingIdentity})+'\n');
   return profile;
 }
 export async function codexBinary(tools){
-  const modules=path.join(tools,'node_modules/@openai');
-  if(!existsSync(modules))return null;
-  const expected=process.platform==='win32'?'codex.exe':'codex';
-  async function find(directory,depth=0){
-    if(depth>6)return null;
-    for(const entry of await readdir(directory,{withFileTypes:true})){
-      if(entry.isFile()&&entry.name===expected)return path.join(directory,entry.name);
-      if(entry.isDirectory()){const found=await find(path.join(directory,entry.name),depth+1);if(found)return found;}
-    }
-    return null;
-  }
-  return find(modules);
+  const cpu={arm64:'aarch64',x64:'x86_64'}[process.arch];
+  const suffix={darwin:'apple-darwin',linux:'unknown-linux-musl',win32:'pc-windows-msvc'}[process.platform];
+  if(!cpu||!suffix)throw new Error(`Unsupported platform: ${process.platform}-${process.arch}`);
+  const file=path.join(tools,`node_modules/@openai/codex-${process.platform}-${process.arch}/vendor/${cpu}-${suffix}/bin`,process.platform==='win32'?'codex.exe':'codex');
+  return existsSync(file)?file:null;
 }
 export async function npmCli(){
   const directory=path.dirname(process.execPath);
@@ -95,7 +93,10 @@ export async function main(args=process.argv.slice(2)){
   }
   const tools=path.join(root,'.portable/tools');
   let cli=await codexBinary(tools);
-  if(!cli){await run(process.execPath,[npm,'install','--prefix',tools,'--no-audit','--no-fund','@openai/codex@0.174.0'],{cwd:root});cli=await codexBinary(tools);}
+  if(cli)try{await run(cli,['--version']);}catch{
+    await rm(path.join(tools,'node_modules'),{recursive:true,force:true});cli=null;
+  }
+  if(!cli){await run(process.execPath,[npm,'install','--prefix',tools,'--no-audit','--no-fund','@openai/codex@0.174.0'],{cwd:root});cli=await codexBinary(tools);if(cli)await run(cli,['--version']);}
   if(!cli)throw new Error('Codex native executable was not installed for this platform');
   const profile=await bindProfile();
   const env={...process.env,TASK_TREE_PROJECT_ROOT:root,TASK_TREE_STUB_DIR:path.join(root,'llm-task-tree'),

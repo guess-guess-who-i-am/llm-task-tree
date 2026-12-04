@@ -24,5 +24,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - run: node scripts/portable-start.mjs --setup-only
       - run: node --test scripts/portable-start.test.mjs
+      - run: python scripts/test-complete-delivery.py
       - run: node scripts/test-portable-runtime.mjs

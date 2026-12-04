@@ -19,7 +19,7 @@ const SOURCE_INPUT_PREFIXES = new Set(['intake','corpus','data','dataset','datas
 const ARTIFACT_EXTENSIONS = /\.(?:cjs|css|html?|java|js|json|jsx|mjs|md|py|rs|sh|sql|swift|ts|tsx|vue|xml)$/i;
 const blocked=file=>file==='.task-tree-runs/review-inputs'||file.startsWith('.task-tree-runs/review-inputs/')
   ||file.split('/').some(part=>/^(?:\.git|\.ssh|node_modules|\.task-tree-review-inputs\.json|\.task-tree-review-input-state\.json)$/.test(part)
-  || /^\.env(?:\..*)?$/.test(part)||/^(?:id_rsa|id_ed25519|credentials)(?:\..*)?$/.test(part)||/\.(?:pem|key|p12|pfx)$/i.test(part));
+  || part!=='.env.example'&&/^\.env(?:\..*)?$/.test(part)||/^(?:id_rsa|id_ed25519|credentials)(?:\..*)?$/.test(part)||/\.(?:pem|key|p12|pfx)$/i.test(part));
 
 function relativeProjectPath(value) {
   if(typeof value!=='string'||!value||value.includes('\0')||value.includes('\\')||path.isAbsolute(value)||/^[A-Za-z]:/.test(value))

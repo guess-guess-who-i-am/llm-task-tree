@@ -5,6 +5,7 @@ prepare -> Gitleaks dir (private report) -> finish --findings report.json.
 Large originals and external resources become verified Git-sized payload parts.
 """
 import argparse
+import base64
 import collections
 import hashlib
 import json
@@ -28,6 +29,25 @@ def sha(file):
 def json_write(file, value):
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
+def redact_bytes(data, secrets):
+    for value in sorted(secrets, key=len, reverse=True):
+        secret=value.encode();replacement=b'REDACTED_FOR_PORTABLE_DELIVERY'
+        data=data.replace(secret,replacement)
+        data=data.replace(secret.hex().encode(),replacement)
+        data=data.replace(secret.hex().upper().encode(),replacement)
+    return data
+def redact_encoded(data, secrets):
+    values=[value.encode() for value in secrets]
+    def replace(match):
+        token=match.group()
+        try:decoded=base64.b64decode(token+b'='*((-len(token))%4),altchars=b'-_',validate=True)
+        except (ValueError,base64.binascii.Error):return token
+        original=decoded
+        for secret in values:decoded=decoded.replace(secret,b'REDACTED_FOR_PORTABLE_DELIVERY')
+        if decoded==original:return token
+        encoded=base64.urlsafe_b64encode(decoded) if b'-' in token or b'_' in token else base64.b64encode(decoded)
+        return encoded if token.endswith(b'=') else encoded.rstrip(b'=')
+    return re.sub(rb'[A-Za-z0-9+/_-]{20,}={0,2}',replace,data)
 def blocked(name):
     return (name in SECRET_NAMES or name == '.env' or (name.startswith('.env.') and name != '.env.example')
             or bool(re.search(r'\.(?:pem|p12|pfx)$', name, re.I)))
@@ -115,7 +135,9 @@ def finish(args):
     for file,secrets in grouped.items():
         if not file.is_file():continue
         data=file.read_bytes();before=data
-        for secret in sorted(secrets,key=len,reverse=True):data=data.replace(secret.encode(),b'REDACTED_FOR_PORTABLE_DELIVERY')
+        data=redact_bytes(data,secrets)
+        if any('decoded:base64' in row.get('Tags',[]) and Path(row['File']).resolve()==file for row in findings):
+            data=redact_encoded(data,secrets)
         if data!=before:
             file.write_bytes(data)
             manifest['sanitizedFiles'].append(str(file.relative_to(out)))

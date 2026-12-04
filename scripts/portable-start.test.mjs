@@ -4,13 +4,13 @@ import {mkdtemp,mkdir,writeFile,readFile,rm,copyFile,symlink} from 'node:fs/prom
 import path from 'node:path';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
-import {restorePayload,bindProfile,run,codexBinary} from './portable-start.mjs';
+import {restorePayload,bindProfile,run,codexBinary,archiveFiles} from './portable-start.mjs';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 async function fixture(t){const root=await mkdtemp(path.join(os.tmpdir(),'portable ide '));t.after(()=>rm(root,{recursive:true,force:true}));await mkdir(path.join(root,'.portable/payload'),{recursive:true});return root;}
 test('multipart payload restores byte-identical content in another directory and does not replay later',async t=>{
  const root=await fixture(t);await mkdir(path.join(root,'input'));
  await writeFile(path.join(root,'input/中文.txt'),'完整成果');
- await run('tar',['-czf',path.join(root,'data.tar.gz'),'-C',path.join(root,'input'),'中文.txt']);
+ await archiveFiles(path.join(root,'data.tar.gz'),path.join(root,'input'),['中文.txt']);
  const data=await readFile(path.join(root,'data.tar.gz')),parts=[];
  for(let i=0;i<data.length;i+=17){const bytes=data.subarray(i,i+17),name=`part-${String(parts.length).padStart(4,'0')}`;await writeFile(path.join(root,'.portable/payload',name),bytes);parts.push({name,sha256:sha(bytes)});}
  await writeFile(path.join(root,'.portable/payload.json'),JSON.stringify({parts,sha256:sha(data)}));
@@ -48,7 +48,7 @@ test('CLI starts when the user opens the IDE through a linked folder',async t=>{
  const root=await fixture(t);await mkdir(path.join(root,'scripts'));
  await copyFile(new URL('./portable-start.mjs',import.meta.url),path.join(root,'scripts/portable-start.mjs'));
  await mkdir(path.join(root,'input'));await writeFile(path.join(root,'input/result.txt'),'restored through link');
- await run('tar',['-czf',path.join(root,'data.tar.gz'),'-C',path.join(root,'input'),'result.txt']);
+ await archiveFiles(path.join(root,'data.tar.gz'),path.join(root,'input'),['result.txt']);
  const bytes=await readFile(path.join(root,'data.tar.gz'));await writeFile(path.join(root,'.portable/payload/part-0000'),bytes);
  await writeFile(path.join(root,'.portable/payload.json'),JSON.stringify({parts:[{name:'part-0000',sha256:sha(bytes)}],sha256:sha(bytes)}));
  const alias=root+'-shortcut';await symlink(root,alias,process.platform==='win32'?'junction':'dir');t.after(()=>rm(alias,{force:true}));

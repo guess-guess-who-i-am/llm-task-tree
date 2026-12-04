@@ -5,6 +5,7 @@ import {createReadStream,createWriteStream,existsSync} from 'node:fs';
 import {mkdir,readFile,writeFile,rm,readdir,realpath} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {pipeline} from 'node:stream/promises';
+import {createRequire} from 'node:module';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -29,7 +30,8 @@ export async function restorePayload(directory=root){
       await pipeline(createReadStream(input),createWriteStream(joined,{flags:index?'a':'w'}));
     }
     if(await digest(joined)!==manifest.sha256)throw new Error('Payload archive checksum mismatch');
-    await run('tar',['-xzf',joined,'-C',directory]);
+    const tar=createRequire(await npmCli())('tar');
+    await tar.x({file:joined,cwd:directory,strict:true});
     await writeFile(receipt,JSON.stringify({identity})+'\n');
   }finally{await rm(joined,{force:true});}
 }
@@ -73,6 +75,10 @@ export async function npmCli(){
   }
   for(const file of candidates)if(existsSync(file))return realpath(file);
   throw new Error('npm is missing; launch with Start-IDE.command or Start-IDE.cmd');
+}
+export async function archiveFiles(file,cwd,entries){
+  const tar=createRequire(await npmCli())('tar');
+  await tar.c({file,cwd,gzip:true},entries);
 }
 export async function main(args=process.argv.slice(2)){
   if(Number(process.versions.node.split('.')[0])<22)throw new Error('Node.js 22 or newer is required');

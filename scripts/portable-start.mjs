@@ -2,7 +2,7 @@
 // Portable entry: the shared Kit stays the only IDE implementation.
 import {createHash} from 'node:crypto';
 import {createReadStream,createWriteStream,existsSync} from 'node:fs';
-import {mkdir,readFile,writeFile,rm,readdir} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,rm,readdir,realpath} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {pipeline} from 'node:stream/promises';
 import path from 'node:path';
@@ -64,22 +64,32 @@ export async function codexBinary(tools){
   }
   return find(modules);
 }
+export async function npmCli(){
+  const directory=path.dirname(process.execPath);
+  const candidates=[path.join(directory,'node_modules/npm/bin/npm-cli.js'),
+    path.resolve(directory,'../lib/node_modules/npm/bin/npm-cli.js')];
+  for(const entry of (process.env.PATH||'').split(path.delimiter)){
+    candidates.push(process.platform==='win32'?path.join(entry,'node_modules/npm/bin/npm-cli.js'):path.join(entry,'npm'));
+  }
+  for(const file of candidates)if(existsSync(file))return realpath(file);
+  throw new Error('npm is missing; launch with Start-IDE.command or Start-IDE.cmd');
+}
 export async function main(args=process.argv.slice(2)){
   if(Number(process.versions.node.split('.')[0])<22)throw new Error('Node.js 22 or newer is required');
   await restorePayload();
   if(args.includes('--restore-only'))return;
-  const npm=process.platform==='win32'?'npm.cmd':'npm';
+  const npm=await npmCli();
   const state=path.join(root,'.portable/dependencies.json');
   const lock=await digest(path.join(root,'package-lock.json'));
   const identity=`${process.platform}-${process.arch}-${process.versions.modules}-${lock}`;
   const previous=existsSync(state)?JSON.parse(await readFile(state,'utf8')):{};
   if(previous.identity!==identity||!existsSync(path.join(root,'node_modules/@modelcontextprotocol/sdk/package.json'))){
-    await run(npm,['ci','--no-audit','--no-fund'],{cwd:root,shell:process.platform==='win32'});
+    await run(process.execPath,[npm,'ci','--no-audit','--no-fund'],{cwd:root});
     await mkdir(path.dirname(state),{recursive:true});await writeFile(state,JSON.stringify({identity})+'\n');
   }
   const tools=path.join(root,'.portable/tools');
   let cli=await codexBinary(tools);
-  if(!cli){await run(npm,['install','--prefix',tools,'--no-audit','--no-fund','@openai/codex@0.174.0'],{cwd:root,shell:process.platform==='win32'});cli=await codexBinary(tools);}
+  if(!cli){await run(process.execPath,[npm,'install','--prefix',tools,'--no-audit','--no-fund','@openai/codex@0.174.0'],{cwd:root});cli=await codexBinary(tools);}
   if(!cli)throw new Error('Codex native executable was not installed for this platform');
   const profile=await bindProfile();
   const env={...process.env,TASK_TREE_PROJECT_ROOT:root,TASK_TREE_STUB_DIR:path.join(root,'llm-task-tree'),
@@ -100,4 +110,4 @@ export async function main(args=process.argv.slice(2)){
     setTimeout(()=>{const opener=spawn(command,process.platform==='win32'?['/c','start','',url]:[url],{stdio:'ignore'});opener.on('error',()=>{});opener.unref();},1500).unref();
   }
 }
-if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{console.error(error.message);process.exitCode=1;});
+if(process.argv[1]&&(await realpath(process.argv[1]).catch(()=>null))===fileURLToPath(import.meta.url))main().catch(error=>{console.error(error.message);process.exitCode=1;});

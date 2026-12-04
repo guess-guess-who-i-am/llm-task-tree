@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,rm,copyFile,symlink} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
@@ -43,4 +43,15 @@ test('resolves actual native Codex binary instead of a Windows shell shim',async
  const root=await fixture(t),bin=path.join(root,'node_modules/@openai/codex/vendor/target/codex');await mkdir(bin,{recursive:true});
  const file=path.join(bin,process.platform==='win32'?'codex.exe':'codex');await writeFile(file,'native');
  assert.equal(await codexBinary(root),file);
+});
+test('CLI starts when the user opens the IDE through a linked folder',async t=>{
+ const root=await fixture(t);await mkdir(path.join(root,'scripts'));
+ await copyFile(new URL('./portable-start.mjs',import.meta.url),path.join(root,'scripts/portable-start.mjs'));
+ await mkdir(path.join(root,'input'));await writeFile(path.join(root,'input/result.txt'),'restored through link');
+ await run('tar',['-czf',path.join(root,'data.tar.gz'),'-C',path.join(root,'input'),'result.txt']);
+ const bytes=await readFile(path.join(root,'data.tar.gz'));await writeFile(path.join(root,'.portable/payload/part-0000'),bytes);
+ await writeFile(path.join(root,'.portable/payload.json'),JSON.stringify({parts:[{name:'part-0000',sha256:sha(bytes)}],sha256:sha(bytes)}));
+ const alias=root+'-shortcut';await symlink(root,alias,process.platform==='win32'?'junction':'dir');t.after(()=>rm(alias,{force:true}));
+ await run(process.execPath,[path.join(alias,'scripts/portable-start.mjs'),'--restore-only']);
+ assert.equal(await readFile(path.join(root,'result.txt'),'utf8'),'restored through link');
 });

@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $ideRoot = Split-Path $PSScriptRoot -Parent
 $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
 if ($nodeCommand -and (Get-Command npm -ErrorAction SilentlyContinue)) {
-  & $nodeCommand.Source -e 'process.exit(Number(process.versions.node.split(".")[0])>=22?0:1)'
+  & $nodeCommand.Source -e "process.exit(Number(process.versions.node.split('.')[0])>=22?0:1)"
   if ($LASTEXITCODE -eq 0) { & $nodeCommand.Source "$ideRoot/scripts/portable-start.mjs" @args; exit $LASTEXITCODE }
 }
 $nodeVersion = 'v22.23.2'

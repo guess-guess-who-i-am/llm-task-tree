@@ -1,0 +1,43 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent 视频观察窗</title>
+<style>
+:root{color-scheme:dark;font:13px -apple-system,BlinkMacSystemFont,sans-serif;color:#edf2f7;background:#15191f}*{box-sizing:border-box}body{margin:0;height:100vh;display:flex;flex-direction:column}header{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid #343c48}h1{flex:1;font-size:14px;margin:0}#badge{color:#a6d8c7;font-size:11px}button,select{font:inherit;color:inherit;background:#252d38;border:1px solid #475365;border-radius:6px;padding:6px 9px}button{cursor:pointer}button:focus-visible,select:focus-visible{outline:2px solid #a6d8c7}nav{display:flex;gap:8px;padding:10px 14px}select{flex:1;min-width:0}main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#090d12;overflow:auto;position:relative}video{width:100%;height:100%;object-fit:contain;pointer-events:none}main.actual video{width:960px;max-width:none;height:auto;flex-shrink:0}#empty{padding:30px;color:#a9b5c5;text-align:center}footer{color:#a9b5c5;padding:10px 14px;font-size:11px;border-top:1px solid #343c48}[hidden]{display:none!important}
+</style>
+<header><h1>Agent 视频观察窗</h1><span id="badge">只读直播</span><button id="pause" aria-pressed="false">暂停</button></header>
+<nav><select id="pages" aria-label="选择浏览器任务"><option value="">等待浏览器任务</option></select><button id="zoom" aria-pressed="false">原尺寸</button></nav>
+<main id="stage"><p id="empty">等待新启动的浏览器任务接入</p><video id="video" autoplay muted playsinline disablepictureinpicture hidden></video></main>
+<footer id="status" role="status">未接入</footer>
+<script>
+const $=id=>document.getElementById(id);let selected='',paused=false,playing='',items=[],polling=false,controller,objectURL,generation=0;
+function stop(){generation++;controller?.abort();controller=null;if(objectURL)URL.revokeObjectURL(objectURL);objectURL=null;if(playing){$('video').pause();$('video').removeAttribute('src');$('video').load();playing='';}}
+async function start(id){
+ stop();playing=id;const current=generation;controller=new AbortController();const signal=controller.signal;
+ try{
+  const type='video/webm; codecs="vp9"';if(!window.MediaSource?.isTypeSupported(type))throw Error('当前播放器不支持 WebM 视频');
+  const source=new MediaSource();objectURL=URL.createObjectURL(source);$('video').src=objectURL;
+  await new Promise((resolve,reject)=>{source.addEventListener('sourceopen',resolve,{once:true});signal.addEventListener('abort',()=>reject(Error('cancelled')),{once:true});});
+  if(current!==generation)return;
+  const buffer=source.addSourceBuffer(type),response=await fetch('/video/'+id,{signal});if(!response.ok)throw Error('HTTP '+response.status);
+  const reader=response.body.getReader();
+  const update=fn=>new Promise((resolve,reject)=>{const done=()=>{buffer.removeEventListener('updateend',done);buffer.removeEventListener('error',bad);signal.removeEventListener('abort',bad);resolve();};const bad=()=>{buffer.removeEventListener('updateend',done);signal.removeEventListener('abort',bad);reject(Error('视频流中断'));};buffer.addEventListener('updateend',done,{once:true});buffer.addEventListener('error',bad,{once:true});signal.addEventListener('abort',bad,{once:true});try{fn();}catch(e){bad();}});
+  for(;;){const {value,done}=await reader.read();if(done||current!==generation)break;await update(()=>buffer.appendBuffer(value));if($('video').buffered.length&&$('video').paused)void $('video').play().catch(()=>{});const past=$('video').currentTime-12;if(past>0&&buffer.buffered.length&&buffer.buffered.start(0)<past)await update(()=>buffer.remove(0,past));}
+  if(source.readyState==='open')source.endOfStream();
+ }catch(error){if(current===generation&&!signal.aborted){$('status').textContent=error.message;controller?.abort();}}
+}
+function render(){
+ const item=items.find(x=>x.id===selected),show=item&&!item.ended&&!paused&&!document.hidden;
+ if(!show){stop();$('video').hidden=true;$('empty').hidden=false;$('empty').textContent=paused?'已暂停':item?.ended?'任务已结束':'等待新启动的浏览器任务接入';}
+ else{ $('video').hidden=false;$('empty').hidden=true;if(playing!==selected){void start(selected);}}
+ $('status').textContent=paused?'已暂停采集':item?.error?'视频暂不可用：'+item.error:item?.ended?'任务已结束':item?.updatedAt?Date.now()-item.updatedAt>5000?'等待新画面':'直播 · '+new Date(item.updatedAt).toLocaleTimeString('zh-CN',{hour12:false}):show?'正在接入连续视频…':'未接入';
+}
+async function poll(){if(polling||document.hidden)return;polling=true;try{
+ const r=await fetch('/api/streams');if(!r.ok)throw Error('HTTP '+r.status);items=(await r.json()).streams;
+ if(!selected||!items.some(x=>x.id===selected))selected=items.find(x=>!x.ended)?.id||items[0]?.id||'';
+ $('pages').replaceChildren(...(items.length?items.map(x=>{const o=document.createElement('option');o.value=x.id;o.textContent=x.label+(x.ended?' · 已结束':'');return o;}):[new Option('等待浏览器任务','')]));$('pages').value=selected;render();
+ }catch{$('status').textContent='观察服务连接中断';stop();}finally{polling=false;}}
+$('pages').onchange=()=>{selected=$('pages').value;render();};
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'继续':'暂停';$('pause').setAttribute('aria-pressed',String(paused));render();};
+$('zoom').onclick=()=>{const on=$('stage').classList.toggle('actual');$('zoom').textContent=on?'适应窗口':'原尺寸';$('zoom').setAttribute('aria-pressed',String(on));};
+$('video').onerror=()=>{$('status').textContent='视频暂不可用';};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else poll();});window.addEventListener('pagehide',stop);
+setInterval(poll,1200);poll();
+</script></html>

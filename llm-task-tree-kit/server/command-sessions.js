@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {createDockerResourceLease} from './docker-resource-lifetime.js';
+import {browserObserverEnv} from './browser-observer-env.js';
 
 // Bound only how long an RPC waits, never how long the command may run.
 // A busy loop, slow build or inherited stdout must not trap the model inside
@@ -128,7 +129,8 @@ export function createCommandSessions({ cwd, env, signal, spawnCommand } = {}) {
     async start(command, { yieldMs, spawnContext, input, keepStdinOpen = false, executable } = {}) {
       if (closed) throw new Error('Command runtime closed');
       if(input!==undefined&&typeof input!=='string')throw new Error('命令 input 必须是字符串');
-      const commandEnv=docker?await docker.environment():env;
+      const baseEnv=docker?await docker.environment():env;
+      const commandEnv=spawnCommand?baseEnv:await browserObserverEnv({cwd,env:baseEnv});
       if(closed)throw new Error('Command runtime closed');
       const options={cwd,env:commandEnv,shell:true,detached:process.platform!=='win32',stdio:['pipe','pipe','pipe']};
       // Only the host supplies this factory. Review sessions use it to put the

@@ -116,4 +116,4 @@ export async function main(args=process.argv.slice(2)){
     setTimeout(()=>{const opener=spawn(command,process.platform==='win32'?['/c','start','',url]:[url],{stdio:'ignore'});opener.on('error',()=>{});opener.unref();},1500).unref();
   }
 }
-if(process.argv[1]&&(await realpath(process.argv[1]).catch(()=>null))===fileURLToPath(import.meta.url))main().catch(error=>{console.error(error.message);process.exitCode=1;});
+if(process.argv[1]&&(await realpath(process.argv[1]).catch(()=>null))===(await realpath(fileURLToPath(import.meta.url))))main().catch(error=>{console.error(error.message);process.exitCode=1;});

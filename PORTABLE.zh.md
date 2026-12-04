@@ -14,6 +14,14 @@
 
 Git 克隆请使用完整快照仓库，而不是只复制其中的 `server.js`。从 GitHub 下载 ZIP 也包含所有分卷；启动器自动恢复，无需手工拼接。超出 GitHub 单文件限制的原文件同样在分卷中，并由清单列出。
 
+Windows 用下面的命令克隆，启用长路径后再检出，保留完整历史目录。先安装 Git；私有仓库需要登录有访问权限的 GitHub 账户。
+
+```sh
+git -c core.longpaths=true clone https://github.com/guess-guess-who-i-am/llm-task-tree-complete.git
+```
+
+解压整包时使用支持长路径的工具（例如 7-Zip），避免 Windows 默认解压程序遗漏深层文件。启动后无需修改程序源码。
+
 ## 数据与配置
 
 不携带 API 密钥、登录令牌、SSH 私钥。已有诊断文本中的凭据在交付副本内脱敏，本机原件不修改。新电脑在 IDE 中配置自己的 API 连接；需要账户登录的服务仍需在新电脑登录。

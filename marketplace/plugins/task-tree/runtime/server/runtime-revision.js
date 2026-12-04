@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
-// Hash executable sources only: never project state, credentials, logs or tests.
+// Shipped instructions are executable model context too; project state and secrets
+// never enter this revision.
 // A path-stable installation update must still invalidate a warm old process.
 export async function runtimeRevision(kitDir) {
   const files = ['server.js'];
@@ -10,6 +11,30 @@ export async function runtimeRevision(kitDir) {
     const entries = await readdir(path.join(kitDir, dir), { withFileTypes: true });
     for (const entry of entries) if (entry.isFile() && /\.(js|mjs)$/.test(entry.name)
       && !/\.test\.|^test-/.test(entry.name)) files.push(`${dir}/${entry.name}`);
+  }
+  const assets=async relative=>{
+    const entries=await readdir(path.join(kitDir,relative),{withFileTypes:true}).catch(error=>{if(error.code==='ENOENT')return [];throw error;});
+    for(const entry of entries){
+      if(entry.name.startsWith('.')||['node_modules','versions','steps','worker','isolated'].includes(entry.name)||/[.]test[.]js$|[.](?:orig|bak)$/.test(entry.name))continue;
+      const name=relative+'/'+entry.name;
+      if(entry.isDirectory())await assets(name);
+      else if(entry.isFile()&&/\.(?:js|mjs|css|html|svg)$/.test(entry.name))files.push(name);
+    }
+  };
+  await assets('public');
+  const contextFiles=async relative=>{
+    const entries=await readdir(path.join(kitDir,relative),{withFileTypes:true}).catch(error=>{if(error.code==='ENOENT')return [];throw error;});
+    for(const entry of entries){
+      if(entry.name.startsWith('.')||['node_modules','versions','steps','worker','isolated'].includes(entry.name)||/[.]test[.]js$|[.](?:orig|bak)$/.test(entry.name))continue;
+      const name=relative+'/'+entry.name;
+      if(entry.isDirectory())await contextFiles(name);
+      else if(entry.isFile())files.push(name);
+    }
+  };
+  await contextFiles('skills');
+  await contextFiles('templates');
+  for(const name of ['AGENTS.task-tree.md','AGENTS.node-writing.md']){
+    try{await readFile(path.join(kitDir,name));files.push(name);}catch(error){if(error.code!=='ENOENT')throw error;}
   }
   const hash = createHash('sha256');
   for (const file of files.sort()) hash.update(file).update('\0').update(await readFile(path.join(kitDir, file))).update('\0');
@@ -42,15 +67,28 @@ export async function workerRuntimeRevision(kitDir) {
   return hash.digest('hex');
 }
 
-const active = status => !['completed', 'failed', 'stopped', 'accepted', 'blocked', 'planned'].includes(status);
+// Paused runs have durable checkpoints but no live model/worker execution;
+// they are safe to restart and must not pin an old runtime forever.
+const active = status => !['completed', 'failed', 'stopped', 'accepted', 'blocked', 'planned', 'paused'].includes(status);
+
+// This directory also stores verification evidence and checkpoints. Only run
+// records have a lifecycle: ordinary JSON evidence must not pin an idle process.
+// Preserve conservative handling of partial/corrupt runs, including a missing
+// status in a UUID-named run file or a record with a run ID/jobs field.
+const runIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const runRecord = (filename, value) => runIdPattern.test(filename.slice(0, -5)) ||
+  (value && typeof value === 'object' && (Object.hasOwn(value, 'status') ||
+    Object.hasOwn(value, 'jobs') || (typeof value.id === 'string' && runIdPattern.test(value.id))));
 
 // Older servers have no runtime stamp. Before replacing their process, establish
 // project identity and inactivity; an unavailable/unknown status is not idle.
 export async function projectServiceIdle(url, projectRoot, { fetchImpl = fetch } = {}) {
   try {
-    const project = await fetchImpl(`${url}/api/project`, { signal: AbortSignal.timeout(1500) });
+    // Probes must not count as client use, or an untouched project never idles.
+    const probe = { 'x-task-tree-probe': '1' };
+    const project = await fetchImpl(`${url}/api/project`, { headers: probe, signal: AbortSignal.timeout(1500) });
     if (!project.ok || await realpath((await project.json()).root) !== await realpath(projectRoot)) return false;
-    const response = await fetchImpl(`${url}/api/codex/runs`, { signal: AbortSignal.timeout(1500) });
+    const response = await fetchImpl(`${url}/api/codex/runs?view=status`, { headers: probe, signal: AbortSignal.timeout(1500) });
     const runs = response.ok ? (await response.json()).runs : undefined;
     if (!Array.isArray(runs) || runs.some(run => active(run.status))) return false;
     // Legacy standalone planners are not included in the direct-node endpoint.
@@ -62,10 +100,11 @@ export async function projectServiceIdle(url, projectRoot, { fetchImpl = fetch }
     for (const entry of entries) if (entry.isFile() && entry.name.endsWith('.json') && entry.name !== 'context-index.json') {
       const file = path.join(dir, entry.name);
       const run = await readFile(file, 'utf8').then(JSON.parse).catch(error => {
-        if (error.code === 'ENOENT') return null;
+        if (error.code === 'ENOENT') return undefined;
         throw error;
       });
-      if (run && active(run.status)) return false;
+      if (run === undefined) continue; // A concurrently removed file is no longer a durable run.
+      if (runRecord(entry.name, run) && active(run?.status)) return false;
     }
     return true;
   } catch { return false; }

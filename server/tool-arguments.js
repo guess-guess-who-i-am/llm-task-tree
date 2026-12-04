@@ -2,7 +2,7 @@
 // A schema sent to a model is not validation: reject invalid arguments before any side effect.
 export function validateToolArguments(schema, value, at = 'arguments') {
   if (schema == null || schema === true) return;
-  const invalid = message => { throw new Error(`工具参数错误：${at} ${message}`); };
+  const invalid = (message,argumentPath=at) => { throw Object.assign(new Error(`工具参数错误：${at} ${message}`),{argumentPath}); };
   if (schema === false) invalid('不被允许');
   const type = schema.type;
   const matches = t => t === 'object' ? value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -23,7 +23,7 @@ export function validateToolArguments(schema, value, at = 'arguments') {
     if (schema.minItems != null && value.length < schema.minItems) invalid(`至少 ${schema.minItems} 项`);
     for (let i=0;i<value.length;i++) validateToolArguments(schema.items,value[i],`${at}[${i}]`);
   } else if (value && typeof value === 'object') {
-    for (const key of schema.required || []) if (!Object.hasOwn(value,key)) invalid(`缺少 ${key}`);
+    for (const key of schema.required || []) if (!Object.hasOwn(value,key)) invalid(`缺少 ${key}`,`${at}.${key}`);
     if (schema.minProperties != null && Object.keys(value).length < schema.minProperties) invalid(`至少 ${schema.minProperties} 个字段`);
     for (const [key,item] of Object.entries(value)) {
       const child = schema.properties?.[key];

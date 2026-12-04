@@ -9566,15 +9566,15 @@ document.getElementById('exportTreeHtmlBtn')?.addEventListener('click',async()=>
         return {...parseMarkdown(data.markdown),markdown:data.markdown};
       },{title,rootPath:exportRootFile}),
       read('/api/graph-export-assets','IDE 导出资源'),
-      read('/api/tree-reading?tree='+encodeURIComponent(exportTreeId),'整页讲解'),
+      read('/api/tree-reading?tree='+encodeURIComponent(exportTreeId)+'&all=1','整页讲解'),
       read('/api/model-conversations','讨论历史')
     ]);
     if(viewTreeId!==exportTreeId||(activeSubtreePath||'')!==exportPath)throw Error('导出期间已切换任务树，请在目标树重新导出');
-    Object.assign(book,mod.collectExportReading({treeId:exportTreeId,document:readingResponse.document,discussions:historyResponse.nodes,localDiscussions:serializeModelNodeConversationsForStorage()}));
+    Object.assign(book,mod.collectExportReading({treeId:exportTreeId,document:readingResponse.document,documents:readingResponse.documents,discussions:historyResponse.nodes,localDiscussions:serializeModelNodeConversationsForStorage()}));
     for(const page of book.pages)page.markdown=page.graph.markdown;
     const html=mod.buildTreeGraphHtml(book,{assets:assetResponse.assets});
     mod.downloadHtml(html,`task-tree-interactive-${new Date().toISOString().slice(0,10)}.html`);
-    setSaveState(`已导出交互 HTML：${book.pages.length} 个树页面、${book.reading.sections.length} 节讲解，含本树讨论历史，可离线阅读`);
+    setSaveState(`已导出交互 HTML：${book.pages.length} 个树页面、${book.readingDocuments.length} 份讲解，含本树讨论历史，可离线阅读`);
   }catch(error){setSaveState(`导出失败：${error.message}`);}
   finally{controller.abort();button.disabled=false;}
 });
@@ -9736,7 +9736,7 @@ els.directRunDialog?.addEventListener('close',()=>window.chatQueue?.leave?.(docu
 // Node discussions use a dialog; reading discussions live beside their text.
 const deletedAnnotationThreads=new Set();
 let readingAnnotationsAvailable=false;
-const annotationSelection=snapshot=>Object.fromEntries(["treeId","path","nodeId","field","title","threadId","sectionId","prefix","suffix","start","end","sourceHash"].map(key=>[key,String(snapshot[key]??'')]));
+const annotationSelection=snapshot=>Object.fromEntries(["treeId","path","nodeId","field","title","threadId","sectionId","reportId","prefix","suffix","start","end","sourceHash"].map(key=>[key,String(snapshot[key]??'')]));
 TaskTreeSelection.mount({
   readOnly: () => offlineMode,
   context(nodeId, field, display) {
@@ -9791,7 +9791,7 @@ TaskTreeSelection.mount({
     const historyKey=`${snapshot.treeId}::${snapshot.path}::${snapshot.nodeId}`;
     const histories=Object.fromEntries(modelIds.map(id=>[id,buildModelConversationForApi(historyKey,id)]));
     const response=await fetch('/api/model-agents/run',{method:'POST',headers:{'content-type':'application/json'},signal,
-      body:JSON.stringify({treeId:snapshot.treeId,nodeId:snapshot.nodeId,modelIds,question:request.prompt,histories,selectionMode:true,useKnowledgeSearch:false,includeWeb:false,contextNodeIds:[snapshot.nodeId],...(snapshot.field==='讲解正文'?{readingSectionId:snapshot.sectionId}:{})})});
+      body:JSON.stringify({treeId:snapshot.treeId,nodeId:snapshot.nodeId,modelIds,question:request.prompt,histories,selectionMode:true,useKnowledgeSearch:true,includeWeb:true,contextNodeIds:[snapshot.nodeId],...(snapshot.field==='讲解正文'?{readingSectionId:snapshot.sectionId,readingReportId:snapshot.reportId||'main'}:{})})});
     const data=await response.json();if(!response.ok)throw Error(data.error||'模型请求失败');
     const results=Array.isArray(data.results)?data.results:[];
     if(signal.aborted||snapshot.threadId&&deletedAnnotationThreads.has(snapshot.threadId))throw new DOMException('批注已删除或请求已取消','AbortError');

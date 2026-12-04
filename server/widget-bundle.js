@@ -15,12 +15,47 @@
  */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import {gzip} from 'node:zlib';
+import {promisify} from 'node:util';
+const compressGzip=promisify(gzip);
 
 /** Loaded up front by index.html, in this order. */
 const STYLES = ["styles.css", "flow-view.css", "scratch-blocks.css", "vendor/katex/katex.min.css"];
-const SCRIPTS = ["page-boot.js", "vendor/katex/katex.min.js", "tree-layout.js", "parallel-agents.js", "app.js"];
+const SCRIPTS = ["page-boot.js", "vendor/katex/katex.min.js", "tree-layout.js", "tree-presentation.js", "parallel-agents.js", "selection-discussion.js", "app.js"];
 /** Pulled in later by `import()`, keyed by the path the page asks for. */
-const LAZY_MODULES = ["flow-view.js", "graph-export.js"];
+const LAZY_MODULES = ["flow-view.js", "graph-export.js", "graph-html-export.js", "reading-view.js", "reading-annotations.js"];
+
+// Both HTML export and the live IDE consume these exact sources. No second renderer.
+export async function offlineUiAssets(publicDir) {
+  const names = ['index.html', ...STYLES, 'vendor/katex/katex.min.js', 'tree-layout.js', 'tree-presentation.js',
+    'parallel-agents.js', 'candidate-delivery.js', 'remote-ssh.js', 'selection-discussion.js', 'app.js',
+    'graph-export.js', 'reading-view.js', 'reading-annotations.js', 'graph-offline.js', 'graph-offline.css'];
+  const assets = Object.fromEntries(await Promise.all(names.map(async name => [name, await readPublic(publicDir, name)])));
+  const fonts = [...new Set([...assets['vendor/katex/katex.min.css'].matchAll(/url\((fonts\/[^)]+)\)/g)].map(match => match[1]))];
+  for (const font of fonts) {
+    const bytes = await readFile(path.join(publicDir, 'vendor/katex', font));
+    const type = font.endsWith('.woff2') ? 'font/woff2' : font.endsWith('.woff') ? 'font/woff' : 'font/ttf';
+    assets['vendor/katex/katex.min.css'] = assets['vendor/katex/katex.min.css'].replaceAll(`url(${font})`, `url(data:${type};base64,${bytes.toString('base64')})`);
+  }
+  return assets;
+}
+
+// One compressed resource response instead of sending megabytes of embedded
+// font and source text uncompressed through the SSH tunnel. Content is intact.
+export async function serveOfflineUiAssets(req,res,publicDir) {
+  const json=Buffer.from(JSON.stringify({assets:await offlineUiAssets(publicDir)}));
+  const gzipOffer=String(req.headers['accept-encoding']||'').split(',')
+    .map(value=>value.trim().split(';').map(part=>part.trim().toLowerCase()))
+    .find(([name])=>name==='gzip');
+  const quality=gzipOffer?.find(value=>value.startsWith('q='));
+  const compressed=Boolean(gzipOffer)&&(!quality||Number(quality.slice(2))>0);
+  const body=compressed?await compressGzip(json):json;
+  if(res.destroyed)return;
+  res.writeHead(200,{'content-type':'application/json; charset=utf-8',
+    'content-length':body.length,'cache-control':'no-store','vary':'Accept-Encoding',
+    ...(compressed?{'content-encoding':'gzip'}:{})});
+  res.end(body);
+}
 
 /** `</script>` inside a script body ends the block, whatever the language rules say. */
 function inlineSafe(source) {
@@ -47,7 +82,7 @@ function bodyOf(indexHtml) {
  *
  * Anything else, such as a data URL, is left to the real fetch.
  */
-export function embedApiShim() {
+export function embedApiShim(projectRoot) {
   return `
     const realFetch = window.fetch.bind(window);
     const bridge = window.openai;
@@ -67,6 +102,7 @@ export function embedApiShim() {
       const target = apiPath(input);
       if (!target || !bridge?.callTool) return realFetch(input, init);
       const result = await bridge.callTool("task_tree_api", {
+        ${projectRoot ? `projectRoot: ${JSON.stringify(projectRoot)},` : ''}
         method: (init.method || (typeof input === "object" ? input.method : "") || "GET").toUpperCase(),
         path: target,
         ...(init.body === undefined || init.body === null ? {} : { body: String(init.body) })
@@ -84,7 +120,7 @@ export function embedApiShim() {
 /**
  * @returns {Promise<string>} a document that needs nothing from the network to run.
  */
-export async function widgetBundle({ publicDir, lazyModules = LAZY_MODULES } = {}) {
+export async function widgetBundle({ publicDir, projectRoot, lazyModules = LAZY_MODULES } = {}) {
   const indexHtml = await readPublic(publicDir, "index.html");
   const styles = await Promise.all(STYLES.map(async name => {
     let source = await readPublic(publicDir, name);
@@ -106,7 +142,7 @@ export async function widgetBundle({ publicDir, lazyModules = LAZY_MODULES } = {
     `<style>\n${styles.join("\n")}\n</style>`,
     bodyOf(indexHtml),
     // Registered before the page loads, because the page reads its first tree during startup.
-    `<script>window.__taskTreeEmbed = true;\nwindow.__taskTreeLazyModules = ${JSON.stringify(Object.fromEntries(lazy))};\n${embedApiShim()}</script>`,
+    `<script>window.__taskTreeEmbed = true;\nwindow.__taskTreeLazyModules = ${JSON.stringify(Object.fromEntries(lazy))};\n${inlineSafe(embedApiShim(projectRoot))}</script>`,
     ...scripts.map((source) => `<script>${inlineSafe(source)}</script>`)
   ].join("\n");
 }

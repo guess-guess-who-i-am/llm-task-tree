@@ -34,7 +34,7 @@ test('progress projects before serialization; selected detail and legacy snapsho
   const saved={id:'progress-test',status:'checking',goal:{immediate:'完成',stageNodeId:'ROOT',history:[output]},
     events:[{output}],result:{patchPreview:output,cleanup:{status:'running',output}},
     jobs:Array.from({length:82},(_,i)=>({taskId:`job-${i}`,title:`任务 ${i}`,status:'completed',summary:'摘要',
-      instruction:'完整任务',activity:{label:'完成'},startedAt:'2026-01-01',output,liveOutput:output,branchContext:output,
+      instruction:'完整任务',activity:{label:'完成'},requestActivity:{model:'test-model',reasoningEffort:'high'},deliveryActivity:{status:'missing',message:'测试文件尚缺',issues:[{code:'DELIVERY_FILE_MISSING',path:'test.js',reason:'文件不存在'}]},startedAt:'2026-01-01',output,liveOutput:output,branchContext:output,
       workerPath:'private-path',commit:'private-commit',sourceCommit:'private-source'})),
     userMessages:[{taskId:'job-0',content:output},{taskId:'job-1',content:'other'}],
     peerMessages:[{fromTaskId:'job-1',toTaskId:'job-0',question:output},{fromTaskId:'job-1',toTaskId:'job-2',question:'other'}]};
@@ -45,6 +45,8 @@ test('progress projects before serialization; selected detail and legacy snapsho
   assert.equal(progress.jobs.length,82);
   assert.equal(progress.status,'checking');
   assert.equal(progress.jobs[0].summary,'摘要');
+  assert.equal(progress.jobs[0].requestActivity.reasoningEffort, 'high');
+  assert.equal(progress.jobs[0].deliveryActivity.issues[0].code,'DELIVERY_FILE_MISSING');
   assert.equal(progress.jobs[0].reportChars,output.length);
   for(const field of ['output','liveOutput','branchContext','instruction'])assert.equal(progress.jobs[0][field],undefined,field);
   assert.equal(progress.events,undefined);

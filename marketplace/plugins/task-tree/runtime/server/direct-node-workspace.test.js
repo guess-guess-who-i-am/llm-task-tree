@@ -17,16 +17,34 @@ test('a text-only correction returns to execution then rechecks the actual corre
   let reviews=0,repairs=0;
   const executor=createDirectNodeWorkspace({projectRoot:root,reviewTurn:async options=>{
     reviews++;
-    if(reviews===1){assert.match(options.prompt,/2\+2=5/);return {status:'completed',output:'{"verdict":"failed","reason":"wrong arithmetic"}'};}
-    assert.match(options.prompt,/2\+2=4/);assert.doesNotMatch(options.prompt,/执行者交付[^]*2\+2=5/);
+    if(reviews===1){assert.match(options.prompt,/2\+2=5/);return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'wrong arithmetic',issues:[{id:'arithmetic',problem:'2+2=5错误，应为4'}],evidence:['实际答案2+2=5']})};}
+    assert.match(options.prompt,/2\+2=4/);assert.doesNotMatch(options.prompt,/执行者交付[^\n]*\n2\+2=5/);
+    assert.match(options.prompt,/上次验收定位[^]*arithmetic[^]*实际答案2\+2=5/);
     return {status:'completed',output:'{"verdict":"pass","reason":"correct answer"}'};
-  },repairTurn:async()=>{repairs++;return {status:'completed',output:'2+2=4'};}});
+  },repairTurn:async()=>{repairs++;return {status:'completed',output:'2+2=4',timing:{rounds:[{attempts:[{requestId:'repair-answer'}],tokenUsage:{inputTokens:20,outputTokens:2,totalTokens:22}}]}};}});
   const state=await executor.prepare('answer-repair');
-  const receipt=await executor.finish(state,{status:'completed',nodeId:'A',objective:'只回答2+2，不修改文件',output:'2+2=5'});
+  const metrics=[];
+  const receipt=await executor.finish(state,{status:'completed',nodeId:'A',objective:'只回答2+2，不修改文件',output:'2+2=5',onTiming:m=>metrics.push(m)});
   assert.equal(reviews,2);assert.equal(repairs,1);assert.equal(receipt.delivery.output,'2+2=4');assert.deepEqual(receipt.appliedFiles,[]);
+  assert.equal(metrics.filter(m=>m.role==='repair').length,1,'actual execution repair is observable independently of its reviewers');
+  assert.equal(metrics.find(m=>m.role==='repair').timing.rounds[0].tokenUsage.totalTokens,22);
 });
 
 const exec = promisify(execFile);
+test('execution repair preserves the original storage failure code through final review',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'repair-storage-code-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await writeFile(path.join(root,'task-tree.md'),tree());
+  const executor=createDirectNodeWorkspace({projectRoot:root,
+    reviewTurn:async()=>({status:'completed',output:JSON.stringify({verdict:'failed',reason:'needs implementation',issues:[{id:'implementation',problem:'required behavior missing'}]})}),
+    repairTurn:async()=>({status:'failed',error:{message:'checkout has no space',code:'ENOSPC',stage:'workspace-checkout'}})});
+  const state=await executor.prepare('repair-space-code');
+  await assert.rejects(executor.finish(state,{status:'completed',nodeId:'A',objective:'修复已有交付'}),error=>{
+    assert.equal(error.review.causeCode,'ENOSPC');
+    assert.equal(error.review.stage,'workspace-checkout');
+    return true;
+  });
+});
 test('file repair cannot count a changed apology as progress or discard its checkpoint',async t=>{
   const root=await mkdtemp(path.join(os.tmpdir(),'direct-zero-repair-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
@@ -104,6 +122,13 @@ test('delegation checkpoint bypasses retained conflicted integration and can pub
   const bothStarted=new Promise(resolve=>{release=resolve;});
   t.after(()=>release());
   const coordinator=createParallelCodexCoordinator({projectRoot:root,workspace,startTurn:async options=>{
+    if(options.prompt.includes('Task id: source-tree-delivery')){
+      for(const name of ['preserved','left','right'])await readFile(path.join(options.cwd,`${name}.txt`));
+      const {patchNodeFields}=await import('./tree-node-patch.js');
+      const file=path.join(options.cwd,'task-tree.md');
+      await writeFile(file,patchNodeFields(await readFile(file,'utf8'),'ROOT',{CurrentResult:'保留原成果，左右分支已交付。'}).markdown);
+      return {status:'completed',output:'来源节点汇总已保存'};
+    }
     const id=options.prompt.match(/^Task id: (left|right)$/m)?.[1];assert.ok(id);
     assert.equal(await readFile(path.join(options.cwd,'preserved.txt'),'utf8'),'original retained work');
     active++;peak=Math.max(peak,active);if(active===2)release();await bothStarted;
@@ -164,7 +189,7 @@ test('execution repair preserves IDE advisory mode for an oversized subtree befo
   const executor=createDirectNodeWorkspace({projectRoot:root,reviewTurn:async options=>{
     checks++;
     const content=await readFile(path.join(options.cwd,file),'utf8');
-    if(checks===1)return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'指定节点缺少入组说明',evidence:['CurrentResult 尚未写入']})};
+    if(checks===1)return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'指定节点缺少入组说明',issues:[{id:'doctor-explanation',problem:'指定节点没有入组说明',files:[file],acceptanceCriteria:'指定节点回写入组解释'}],evidence:['CurrentResult 尚未写入']})};
     assert.match(content,/因为需要筛选适合研究的人/);
     return {status:'completed',output:JSON.stringify({verdict:'pass',reason:'指定节点说明已回写，原有事实完整保留',evidence:['MCP实际回执与候选文件一致']})};
   },repairTurn:async options=>{
@@ -269,7 +294,7 @@ test('integrated final check uses branch snapshots after branch deletion and nev
   await workspace.removeWorker(worker);
   const executor=createDirectNodeWorkspace({projectRoot:root,workspace,reviewTurn:async options=>{
     assert.equal(await readFile(path.join(options.cwd,'local-data/input.json'),'utf8'),'branch input');
-    return {status:'completed',output:JSON.stringify({verdict:await readFile(path.join(options.cwd,'result.txt'),'utf8')==='execution repaired'?'pass':'failed',reason:'分支输入可用，核对最终产物'})};
+    return {status:'completed',output:JSON.stringify((await readFile(path.join(options.cwd,'result.txt'),'utf8')==='execution repaired'?{verdict:'pass',reason:'分支输入可用，核对最终产物'}:{verdict:'failed',reason:'分支输入可用，核对最终产物',issues:[{id:'result',problem:'result.txt 尚未完成',files:['result.txt']}]}))};
   }});
   try {
     const receipt=await executor.reviewIntegrated({...state,runId:'branch-input'},{nodeId:'A',objective:'完成result.txt',reviewInputs,
@@ -402,7 +427,7 @@ test('text-only worker cannot bypass final goal checking when it changed no file
   let checks=0;
   const executor=createDirectNodeWorkspace({projectRoot:root,repairTurn:null,reviewTurn:async()=>{
     checks++;
-    return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'只有计划，没有交付指定文件',evidence:['result.txt 不存在']})};
+    return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'只有计划，没有交付指定文件',issues:[{id:'result',problem:'result.txt 未创建',files:['result.txt']}],evidence:['result.txt 不存在']})};
   }});
   const state=await executor.prepare('text-only');
   await assert.rejects(executor.finish(state,{nodeId:'A',objective:'创建 result.txt',output:'下一步可以创建 result.txt',status:'completed'}),/只有计划/);
@@ -416,7 +441,7 @@ test('no-diff worker returns missing output to execution then freshly reviews an
   let checks=0;
   const executor=createDirectNodeWorkspace({projectRoot:root,reviewTurn:async options=>{
     checks++;
-    if(checks===1)return {status:'completed',output:'{"verdict":"failed","reason":"缺失 result.txt"}'};
+    if(checks===1)return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'缺失 result.txt',issues:[{id:'result',problem:'result.txt 未创建',files:['result.txt']}]})};
     assert.equal(await readFile(path.join(options.cwd,'result.txt'),'utf8'),'实际交付');
     return {status:'completed',output:'{"verdict":"pass","reason":"已补齐缺失产物","evidence":["result.txt 已写入并读回"]}'};
   }});
@@ -504,7 +529,7 @@ test('final repairs rebase after accept input changes instead of failing or acce
   // Real tree validation uses only task-tree files; repair.txt needs no tree read.
   const executor=createDirectNodeWorkspace({projectRoot:os.tmpdir(),workspace,reviewTurn:async()=>{
     checks++;return {status:'completed',output:JSON.stringify(checks%2
-      ?{verdict:'failed',reason:'当前新基线需要执行阶段补齐修复'}
+      ?{verdict:'failed',reason:'当前新基线需要执行阶段补齐修复',issues:[{id:'repair',problem:'repair.txt 缺少本次结果',files:['repair.txt']}]}
       :{verdict:'pass',reason:'当前基线修复后验证通过'})};
   }});
   const receipt=await executor.reviewIntegrated({runId:'rebase',snapshotCommit:'original'},{nodeId:'A',objective:'交付',output:'完成',
@@ -629,7 +654,7 @@ test('malformed final review fails once instead of repeating the whole review', 
   } });
   const state = await executor.prepare('review-json');
   await writeFile(path.join(state.workerPath, 'a.txt'), '完成\n');
-  await assert.rejects(executor.finish(state, { nodeId: 'A', objective: '交付 a.txt', status: 'completed', onTiming: sample => timingSamples.push(sample) }), /检查.*格式/);
+  await assert.rejects(executor.finish(state, { nodeId: 'A', objective: '交付 a.txt', status: 'completed', onTiming: sample => timingSamples.push(sample) }), {code:'COMPLETION_REVIEW_FAILED',failureCategory:'review-format'});
   assert.equal(checks, 1);
   assert.deepEqual(timingSamples.filter(s=>s.role==='review').map(s => [s.role, s.attempt, s.timing.totalMs]), [['review', 0, 123]]);
   await assert.rejects(readFile(path.join(root, 'a.txt')), { code: 'ENOENT' });
@@ -647,12 +672,13 @@ test('direct failed review returns real Git candidate to execution and a fresh r
     assert.notDeepEqual(options.runtimeToolNames, [], 'reviewer must retain Skill and verification tools');
     assert.match(options.prompt, /只读/);
     assert.doesNotMatch(options.prompt, /有缺陷就修复并复验/);
-    assert.doesNotMatch(options.prompt, /示例|教程/);
+    assert.doesNotMatch(options.prompt, /完整教程|示例工程/);
+    assert.match(options.prompt, /原用户请求.*原接口/);
     assert.equal(options.completionReview,true);
     assert.equal(options.forceNewThread,true);
     if(turns===1){
       assert.equal(await readFile(path.join(options.cwd,'result.mjs'),'utf8'),'export default () => 0;\n');
-      return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'实际返回0，不满足42',evidence:['result.mjs 返回0'],solution:'执行阶段修复返回值为42'})};
+      return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'实际返回0，不满足42',issues:[{id:'value',problem:'result.mjs 应返回42，实际返回0',files:['result.mjs']}],evidence:['result.mjs 返回0'],solution:'执行阶段修复返回值为42'})};
     }
     assert.equal((await exec(process.execPath, ['--input-type=module', '-e', "import f from './result.mjs'; if(f()!==42)process.exit(1)"], { cwd: options.cwd })).stderr, '');
     return { status: 'completed', output: '{"verdict":"pass","reason":"已修复并验证返回42","evidence":["实际执行返回值验证通过"]}' };
@@ -708,6 +734,13 @@ test('execution handback can delegate concurrent repairs with a custom method tr
       assert.equal(result.ok,true,result.error);
       return {status:'completed',output:'两个原成果已并行修复，交回验收'};
     }
+    if(/^Task id: source-tree-delivery$/m.test(options.prompt)){
+      assert.deepEqual(await Promise.all(['a','b'].map(id=>readFile(path.join(options.cwd,`${id}.txt`),'utf8'))),['fixed','fixed']);
+      const {patchNodeFields}=await import('./tree-node-patch.js');
+      const file=path.join(options.cwd,'task-tree.md');
+      await writeFile(file,patchNodeFields(await readFile(file,'utf8'),'A',{CurrentResult:'两个独立缺陷已修复，原有成果保留。'}).markdown);
+      return {status:'completed',output:'自定义来源节点A已实际回写'};
+    }
     const id=options.prompt.match(/^Task id: ([ab])$/m)?.[1];
     assert.ok(id,'repair children execute scoped branch tasks');
     active++;peak=Math.max(peak,active);if(active===2)release();await ready;
@@ -720,6 +753,7 @@ test('execution handback can delegate concurrent repairs with a custom method tr
   const receipt=await executor.finish(state,{nodeId:'A',treeId,treeFile:'task-tree.md',objective:'保留成果并修复两个独立问题',status:'completed',threadId:'original-custom-owner'});
   assert.equal(receipt.status,'completed');assert.equal(reviews,2);assert.equal(repairs,1);assert.equal(peak,2);
   assert.deepEqual(await Promise.all(['a','b'].map(id=>readFile(path.join(root,`${id}.txt`),'utf8'))),['fixed','fixed']);
+  assert.match(await readFile(path.join(root,'task-tree.md'),'utf8'),/两个独立缺陷已修复/);
 });
 
 test('resuming final acceptance merges retained repair candidate with current live output before read-only review and applies only afterwards', {timeout:30000}, async t=>{
@@ -733,6 +767,9 @@ test('resuming final acceptance merges retained repair candidate with current li
   await writeFile(path.join(retainedPath,'review-recovery.txt'),'旧验收阶段补全的珍贵成果');
   await writeFile(path.join(root,'worker-output.txt'),'前阶段已完成的运行产物');
   await writeFile(path.join(root,'live-concurrent.txt'),'候选建立后的用户修改');
+  assert.equal((await workspace.compactWorkspace(retainedPath)).removed,true,
+    'an idle retained candidate can be cold-stored before explicit resume');
+  await assert.rejects(readFile(path.join(retainedPath,'review-recovery.txt')),{code:'ENOENT'});
   let checks=0;
   const executor=createDirectNodeWorkspace({projectRoot:root,workspace,repairTurn:null,reviewTurn:async options=>{
     checks++;
@@ -752,6 +789,30 @@ test('resuming final acceptance merges retained repair candidate with current li
   assert.equal(await readFile(path.join(root,'review-recovery.txt'),'utf8'),'旧验收阶段补全的珍贵成果');
   assert.equal(await readFile(path.join(root,'live-concurrent.txt'),'utf8'),'候选建立后的用户修改');
   assert.equal(await readFile(path.join(retainedPath,'review-recovery.txt'),'utf8'),'旧验收阶段补全的珍贵成果','successful resume must not delete the retained source');
+});
+
+test('invalidated review carries committed repair into the next candidate and updates the recoverable path', {timeout:30000}, async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'review-invalidated-repair-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await writeFile(path.join(root,'task-tree.md'),tree());
+  await writeFile(path.join(root,'result.txt'),'broken');
+  const workspace=createGitWorkspaceManager({projectRoot:root});
+  const state={...await workspace.prepare('invalidated-review'),runId:'invalidated-review'};
+  let count=0;const candidates=[];
+  const executor=createDirectNodeWorkspace({projectRoot:root,workspace,reviewTurn:async ({cwd})=>{
+    count++;
+    if(count===1)return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'needs repair',issues:[{id:'fix',problem:'fix result',files:['result.txt']}]})};
+    assert.equal(await readFile(path.join(cwd,'result.txt'),'utf8'),'fixed');
+    if(count===2)throw Object.assign(new Error('fixture input changed'),{code:'REVIEW_INPUT_CHANGED',file:'input.txt'});
+    throw Object.assign(new Error('fixture review interruption'),{code:'FIXTURE_INTERRUPTION'});
+  }});
+  let failure;
+  try{await executor.reviewIntegrated(state,{nodeId:'A',objective:'修复结果',onReviewCandidate:async candidate=>candidates.push(candidate),
+    repairCandidate:async ({candidatePath})=>{await writeFile(path.join(candidatePath,'result.txt'),'fixed');}});}catch(error){failure=error;}
+  assert.ok(failure);assert.equal(count,3);assert.equal(candidates.length,2);
+  assert.equal(failure.workspacePath,candidates.at(-1).workspacePath);
+  assert.equal(await readFile(path.join(failure.workspacePath,'result.txt'),'utf8'),'fixed');
+  assert.equal(await readFile(path.join(root,'result.txt'),'utf8'),'broken');
 });
 
 test('review runtime failure is final, preserves candidate and cannot fall back to parent repair', async t => {
@@ -798,7 +859,7 @@ test('failed review hands malformed tree back to execution before the post-repai
   let reviews = 0;
   const executor = createDirectNodeWorkspace({ projectRoot: root, reviewTurn: async options => {
     reviews++;
-    if(reviews===1)return {status:'completed',output:'{"verdict":"failed","reason":"节点A缺失，图结构需要修复"}'};
+    if(reviews===1)return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'节点A缺失，图结构需要修复',issues:[{id:'node',problem:'节点A不存在',files:['task-tree.md']}]})};
     assert.equal(await readFile(path.join(options.cwd,'task-tree.md'),'utf8'),tree('已修复并验证'));
     return { status: 'completed', output: '{"verdict":"pass","reason":"修复图结构"}' };
   } });
@@ -818,7 +879,7 @@ test('failed reviewer reports its case study and stops without another repair or
   const executor = createDirectNodeWorkspace({ projectRoot: root,repairTurn:null, reviewTurn: async options => {
     reviews++;
     assert.equal(await readFile(path.join(options.cwd,'draft.txt'),'utf8'),'原草稿');
-    return { status: 'completed', output: JSON.stringify({ verdict: 'failed', reason: '修复后仍失败', rootCause: '本地依赖缺失', caseStudy: '复现调用失败，定位模块加载而非任务拆分', sources: [{ url: 'https://nodejs.org/api/modules.html', finding: '模块解析规则' }], solution: '安装正确依赖再重试', evidence: ['MODULE_NOT_FOUND'] }) };
+    return { status: 'completed', output: JSON.stringify({ verdict: 'failed', reason: '修复后仍失败', issues:[{id:'dependency',problem:'必需模块未声明依赖',files:['package.json']}], rootCause: '本地依赖缺失', caseStudy: '复现调用失败，定位模块加载而非任务拆分', sources: [{ url: 'https://nodejs.org/api/modules.html', finding: '模块解析规则' }], solution: '安装正确依赖再重试', evidence: ['MODULE_NOT_FOUND'] }) };
   }, startTurn: async () => { repairs++; throw new Error('unexpected repair'); } });
   const state = await executor.prepare('failed-final');
   await writeFile(path.join(state.workerPath, 'draft.txt'), '原草稿');
@@ -856,7 +917,7 @@ test('cancelling execution repair retains the repaired candidate and original wo
   let checks=0,repairPath;
   const executor=createDirectNodeWorkspace({projectRoot:root,reviewTurn:async()=>{
     checks++;
-    return {status:'completed',output:'{"verdict":"failed","reason":"缺少补充产物"}'};
+    return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'缺少补充产物',issues:[{id:'artifact',problem:'缺少补充产物'}]})};
   },repairTurn:null});
   const state=await executor.prepare('cancel-repair');
   await writeFile(path.join(state.workerPath,'original.txt'),'已有运行成果');
@@ -887,7 +948,7 @@ for(const changed of [true,false])test(`stopped execution repair exposes newest 
   if(!changed)await writeFile(path.join(root,'original.txt'),'上一阶段产物');
   let repairPath,checks=0;
   const executor=createDirectNodeWorkspace({projectRoot:root,reviewTurn:async()=>{
-    checks++;return {status:'completed',output:'{"verdict":"failed","reason":"缺少修复文件"}'};
+    checks++;return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'缺少修复文件',issues:[{id:'repair',problem:'修复文件缺失'}]})};
   },repairTurn:async options=>{
     repairPath=options.cwd;
     await writeFile(path.join(repairPath,'repair-draft.txt'),'执行阶段已保存的新成果');
@@ -1007,7 +1068,7 @@ test('reviewer runtime cache and execution repair preserve host cache and need o
     checks++;
     await writeFile(path.join(options.cwd, '.task-tree-port'), '5194\n');
     if (checks === 1) await writeFile(path.join(options.cwd, '.task-tree-threads.json'), JSON.stringify({ fetchedAt: 2, threads: [] }));
-    if(checks===1)return {status:'completed',output:'{"verdict":"failed","reason":"缺少修复产物与节点汇报"}'};
+    if(checks===1)return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'缺少修复产物与节点汇报',issues:[{id:'repair',problem:'repair.txt 与节点A结果缺失',files:['repair.txt','task-tree.md']}]})};
     assert.equal(await readFile(path.join(options.cwd,'repair.txt'),'utf8'),'necessary repair');
     assert.equal(await readFile(path.join(options.cwd,'task-tree.md'),'utf8'),tree('A完成'));
     return { status: 'completed', output: '{"verdict":"pass","reason":"实际修复并验证"}' };
@@ -1093,7 +1154,7 @@ test('a rejected integrated candidate never reaches the live project and remains
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFile(path.join(root, 'task-tree.md'), tree());
   const executor = createDirectNodeWorkspace({ projectRoot: root,repairTurn:null, startTurn: async () => ({
-    status: 'completed', output: '{"verdict":"failed","reason":"成果尚未满足目标，修复无法实施"}'
+    status: 'completed', output: JSON.stringify({verdict:'failed',reason:'成果尚未满足目标，修复无法实施',issues:[{id:'node',problem:'节点A没有交付所要求结果',files:['task-tree.md']}]})
   }) });
   const state = await executor.prepare('rejected');
   await writeFile(path.join(state.workerPath, 'task-tree.md'), tree('尚未完成'));
@@ -1111,7 +1172,7 @@ test('a direct candidate retains original output through execution handback and 
   const executor = createDirectNodeWorkspace({ projectRoot: root, startTurn: async options => {
     if (options.prompt.includes('【功能验收】')) {
       checks++;
-      if(checks===1)return {status:'completed',output:'{"verdict":"failed","reason":"缺少repair.txt"}'};
+      if(checks===1)return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'缺少repair.txt',issues:[{id:'repair',problem:'repair.txt 缺失',files:['repair.txt']}]})};
       assert.equal(await readFile(path.join(options.cwd,'repair.txt'),'utf8'),'补齐\n');
       return { status: 'completed', output: '{"verdict":"pass","reason":"已经补齐并复验"}' };
     }
@@ -1215,6 +1276,23 @@ test('direct repair does not start a model or fabricate delivery when the exact 
   await assert.rejects(readFile(path.join(root,'analysis.md')),{code:'ENOENT'});
 });
 
+test('a missing code file in an existing implementation directory is repaired as a deliverable, not a source input',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'direct-review-missing-artifact-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await writeFile(path.join(root,'task-tree.md'),tree());
+  await mkdir(path.join(root,'codex-memory-preview/app'),{recursive:true});
+  await writeFile(path.join(root,'codex-memory-preview/app/cli.js'),'export const cli=true;');
+  let repairs=0,reviews=0;
+  const executor=createDirectNodeWorkspace({projectRoot:root,reviewTurn:async()=>({status:'completed',output:JSON.stringify(++reviews===1?{
+    verdict:'failed',reason:'缺少应用入口',issues:[{id:'F1',problem:'应用入口未实现',inputPaths:['codex-memory-preview/app/app.js'],acceptanceCriteria:'入口可启动'}]
+  }:{verdict:'pass',reason:'入口存在且验收通过'})}),repairTurn:async options=>{repairs++;assert.match(options.prompt,/codex-memory-preview\/app\/app\.js/);await writeFile(path.join(options.cwd,'codex-memory-preview/app/app.js'),'export const app=true;');return {status:'completed',output:'已创建应用入口'};}});
+  const state=await executor.prepare('missing-artifact');
+  const result=await executor.finish(state,{nodeId:'A',objective:'完成应用入口',status:'completed'});
+  assert.equal(repairs,1);
+  assert.deepEqual(result.appliedFiles,['codex-memory-preview/app/app.js']);
+  assert.equal(await readFile(path.join(root,'codex-memory-preview/app/app.js'),'utf8'),'export const app=true;');
+});
+
 test('an actual node tree-tool write stays isolated until the direct run is accepted', { timeout: 30000 }, async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'direct-tree-tool-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -1238,4 +1316,54 @@ test('an actual node tree-tool write stays isolated until the direct run is acce
   const result = await executor.finish(state, { nodeId: 'A', objective: '完成A并回写树', status: 'completed' });
   assert.ok(result.appliedFiles.includes('task-tree.md'));
   assert.match(await readFile(path.join(root, 'task-tree.md'), 'utf8'), /已由节点执行者完成/);
+});
+
+
+test('review repair uses already updated candidate code instead of overlaying an older source copy',async t=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'review-existing-code-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ await writeFile(path.join(root,'task-tree.md'),tree());
+ await mkdir(path.join(root,'.codex/hooks'),{recursive:true});
+ await writeFile(path.join(root,'.codex/hooks/turn-start.mjs'),'source old hook');
+ let checks=0,repairs=0;
+ const executor=createDirectNodeWorkspace({projectRoot:root,reviewTurn:async options=>{
+   if(++checks===1)return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'需要补充验证结果',
+     issues:[{id:'verify',problem:'使用 .codex/hooks/turn-start.mjs 完成验证',inputPaths:['.codex/hooks/turn-start.mjs']}]})};
+   assert.equal(await readFile(path.join(options.cwd,'.codex/hooks/turn-start.mjs'),'utf8'),'candidate new hook');
+   assert.equal(await readFile(path.join(options.cwd,'proof.txt'),'utf8'),'verified candidate new hook');
+   return {status:'completed',output:JSON.stringify({verdict:'pass',reason:'候选实现与证据均已验证'})};
+ },repairTurn:async options=>{
+   repairs++;
+   const actual=await readFile(path.join(options.cwd,'.codex/hooks/turn-start.mjs'),'utf8');
+   assert.equal(actual,'candidate new hook');
+   await writeFile(path.join(options.cwd,'proof.txt'),'verified '+actual);
+   return {status:'completed',output:'候选验证完成'};
+ }});
+ const state=await executor.prepare('existing-code');
+ await writeFile(path.join(state.workerPath,'.codex/hooks/turn-start.mjs'),'candidate new hook');
+ const result=await executor.finish(state,{nodeId:'ROOT',objective:'更新Hook并完成验证',status:'completed'});
+ assert.equal(checks,2);assert.equal(repairs,1);
+ assert.ok(result.appliedFiles.includes('proof.txt'));
+ assert.equal(await readFile(path.join(root,'.codex/hooks/turn-start.mjs'),'utf8'),'candidate new hook');
+});
+
+test('blocked final verification keeps the actual candidate without starting repair or publishing',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'direct-blocked-review-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await writeFile(path.join(root,'task-tree.md'),tree());
+  await writeFile(path.join(root,'result.txt'),'original');
+  let repairs=0;
+  const executor=createDirectNodeWorkspace({projectRoot:root,reviewTurn:async()=>({status:'completed',output:JSON.stringify({verdict:'blocked',reason:'必要外部数据库未上线，恢复后续接验收',evidence:['连接被拒绝']})}),
+    repairTurn:async()=>{repairs++;assert.fail('外部阻碍不能启动业务返修');}});
+  const state=await executor.prepare('external-blocked');
+  await writeFile(path.join(state.workerPath,'result.txt'),'candidate');
+  let retained;
+  await assert.rejects(executor.finish(state,{status:'completed',nodeId:'A',objective:'更新结果并验证数据库行为'}),error=>{
+    assert.equal(error.review.verdict,'blocked');assert.equal(error.review.repairStatus,'blocked');
+    assert.equal(error.failureCategory,'review-blocked');
+    retained=error.workspacePath;
+    return true;
+  });
+  assert.equal(await readFile(path.join(retained,'result.txt'),'utf8'),'candidate');
+  assert.equal(repairs,0);assert.equal(await readFile(path.join(root,'result.txt'),'utf8'),'original');
 });

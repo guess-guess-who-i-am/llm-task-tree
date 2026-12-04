@@ -78,8 +78,8 @@ function newestCodexInBinDir(binDir) {
   return candidates[0]?.candidate || "";
 }
 
-export function findCodexBinary() {
-  const explicit = process.env.TASK_TREE_CODEX;
+export function findCodexBinary(environment = process.env) {
+  const explicit = environment.TASK_TREE_CODEX || environment.CODEX_CLI_PATH;
   if (explicit && existsSync(explicit)) return explicit;
 
   if (process.platform === "win32") {
@@ -96,6 +96,8 @@ export function findCodexBinary() {
     }
     if (process.platform === "darwin") {
       const appBundles = [
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+        ...(home ? [path.join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex")] : []),
         "/Applications/ChatGPT.app/Contents/Resources/codex",
         ...(home ? [path.join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex")] : [])
       ];
@@ -111,6 +113,18 @@ export function findCodexBinary() {
 export const spawnAppServer = () => {
   throw new Error("Codex app-server 已停用；生产执行统一使用 DeepSeek API");
 };
+
+// Read-only conversation indexing is separate from IDE execution. It may start
+// Codex's app-server to enumerate the user's threads, but it never starts a
+// model turn and never changes the IDE's provider-native DeepSeek path.
+export function spawnCodexReadOnlyServer(environment = {}) {
+  const executable = findCodexBinary(environment);
+  return spawn(executable, ["app-server"], {
+    cwd: environment.TASK_TREE_PROJECT_ROOT || process.cwd(),
+    env: { ...process.env, ...environment },
+    stdio: ["pipe", "pipe", "pipe"]
+  });
+}
 
 class AppServerSession {
   constructor(child, { trustedServer = "task_tree" } = {}) {
@@ -252,7 +266,7 @@ export async function withSession(spawnCodex, run) {
  * The conversations this project can be sent to. Codex stores every thread with the cwd it was
  * started in, so filtering on that keeps another project's history out of the picker.
  */
-export async function listProjectThreads({ cwd, limit = 12, spawnCodex = null, maxPages = 6, pageSize = 60 } = {}) {
+export async function listProjectThreads({ cwd, limit = Number.POSITIVE_INFINITY, spawnCodex = spawnCodexReadOnlyServer, maxPages = Number.POSITIVE_INFINITY, pageSize = 100, allProjects = false } = {}) {
   if (typeof spawnCodex !== "function") return [];
   const mine = path.resolve(cwd).toLowerCase();
 
@@ -272,13 +286,18 @@ export async function listProjectThreads({ cwd, limit = 12, spawnCodex = null, m
 
       for (const thread of listed?.data || []) {
         if (!thread?.id || thread.ephemeral) continue;
-        if (!thread.cwd || path.resolve(thread.cwd).toLowerCase() !== mine) continue;
+        if (!allProjects && (!thread.cwd || path.resolve(thread.cwd).toLowerCase() !== mine)) continue;
+        const rawStatus = thread.status || thread.state || (thread.active ? "running" : "completed");
+        const status = typeof rawStatus === "string" ? rawStatus : String(rawStatus?.type || "unknown");
         found.push({
           id: thread.id,
           name: thread.name || "",
           // Collapsed: a preview carrying newlines turns one menu row into a paragraph.
           preview: String(thread.preview || ""),
-          updatedAt: thread.updatedAt || thread.recencyAt || thread.createdAt || 0
+          updatedAt: thread.updatedAt || thread.recencyAt || thread.createdAt || 0,
+          cwd: thread.cwd || "",
+          status,
+          active: thread.active === true || /^(running|in_progress|active)$/i.test(status)
         });
       }
 

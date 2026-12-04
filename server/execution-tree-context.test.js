@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,symlink,rm} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {resolveExecutionTree} from './execution-tree-context.js';
+test('execution tree paths fail closed; registered folded nodes still resolve',async t=>{
+  const projectRoot=await mkdtemp(path.join(os.tmpdir(),'execution-tree-'));
+  t.after(()=>rm(projectRoot,{recursive:true,force:true}));
+  await mkdir(path.join(projectRoot,'subtrees'));
+  await writeFile(path.join(projectRoot,'task-tree.md'),'# LLM Task Graph\n## ROOT - 根\n- Folded: true\n- SubtreeFile: subtrees/branch.md\n# GraphState\n- Current: ROOT\n- Next: ROOT\n# Edges\n');
+  await writeFile(path.join(projectRoot,'subtrees/branch.md'),'## ROOT - 根\n## N1 - 子节点\n- Problem: 验证\n');
+  await writeFile(path.join(projectRoot,'task-trees.json'),JSON.stringify({activeMethod:'method',trees:[{id:'method',role:'method',path:'task-tree.md'}]}));
+  const resolve=(file,node='N1')=>resolveExecutionTree({projectRoot,executionTreeFile:file,executionNodeId:node});
+  for(const file of ['../other.md','subtrees/missing.md'])await assert.rejects(resolve(file));
+  await assert.rejects(resolve('subtrees/branch.md','WRONG'),/缺少指定节点/);
+  await symlink('branch.md',path.join(projectRoot,'subtrees/link.md'));
+  await assert.rejects(resolve('subtrees/link.md'),/符号链接/);
+  assert.equal((await resolve('subtrees/branch.md')).path,'subtrees/branch.md');
+  assert.equal((await resolve('task-tree.md')).id,'method');
+});

@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import path from 'node:path';
+import os from 'node:os';
+const exec=promisify(execFile);
+const turn=(model='glm-5.3',ms=500)=>({totalMs:ms,startedAt:'2026-10-12T00:00:00Z',rounds:[{model,totalMs:ms,tokenUsage:{inputTokens:100,outputTokens:10,totalTokens:110}}]});
+test('report pairs only same-model complete outputs, adding token cost but retaining measured wall time',async t=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'hookfix-report-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'evidence.json');
+  const sample=(width,model='glm-5.3')=>({id:`small-w${width}-r0`,family:'small',width,repeat:0,status:'completed',finishedAt:'done',wallMs:width===1?1000:750,actualWorkers:width,eligible:true,quality:{ok:true,passed:8,total:8},run:{timing:turn(model)},parallelRun:width===1?null:{events:Array.from({length:width},(_,i)=>({type:'worker_turn_timing',taskId:`p${i}`,timing:turn(model)}))}});
+  await writeFile(file,JSON.stringify({design:{model:'glm-5.3',families:['small'],widths:[1,4,8],repeats:1,contextWindowTokens:131072},cases:[sample(1),sample(4),sample(8,'deepseek-v4.1-flash')]}));
+  await exec(process.execPath,[path.join(import.meta.dirname,'report-hookfix-retest.mjs'),file]);
+  const report=JSON.parse(await readFile(path.join(dir,'evidence-analysis.json')));
+  assert.equal(report.pairs.length,1);
+  assert.equal(report.pairs[0].speedup,1000/750);
+  assert.equal(report.pairs[0].tokenRatio,5);
+  assert.equal(report.samples[1].wallMs,750);
+  assert.equal(report.samples[1].tokens.totalTokens,550);
+  assert.equal(report.samples[2].eligible,false);
+});
+test('unfinished run and missing usage cannot produce a zero-token success or speed pair',async t=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'hookfix-report-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'evidence.json');
+  await writeFile(file,JSON.stringify({design:{model:'glm-5.3',families:['small'],widths:[1],repeats:1},cases:[{id:'small-w1-r0',family:'small',width:1,repeat:0,status:'running',startedAt:new Date().toISOString(),run:{timing:{rounds:[{model:'glm-5.3'}]}}}]}));
+  await exec(process.execPath,[path.join(import.meta.dirname,'report-hookfix-retest.mjs'),file]);
+  const report=JSON.parse(await readFile(path.join(dir,'evidence-analysis.json')));
+  assert.equal(report.finished,0);assert.equal(report.pairs.length,0);
+  assert.equal(report.samples[0].tokens.complete,false);assert.equal(report.samples[0].tokens.missingUsage,1);
+  assert.equal(report.samples[0].wallMs,null);
+});

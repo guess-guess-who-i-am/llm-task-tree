@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFile} from 'node:fs/promises';
+
+const source=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+const declarations=[...source.matchAll(/^(?:async )?function (\w+)\(/gm)];
+const ui={escapeHtml:String,renderMarkdownLite:String,Date,Map,Set,encodeURIComponent};
+vm.createContext(ui);
+for(const name of ['directRunStatusLabel','directRunDurationLabel','directRunProgressText','directRunVisibleError','directRunEventsHtml','directRunTypingLabel','directRunTranscriptHtml','stopDirectRunPolling','pollDirectRun']){
+  const i=declarations.findIndex(item=>item[1]===name);
+  assert.ok(i>=0,`${name} must provide observable progress behavior`);
+  vm.runInContext(source.slice(declarations[i].index,declarations[i+1]?.index??source.length),ui);
+}
+assert.match(ui.directRunStatusLabel('completed'),/本轮已结束/);
+assert.match(ui.directRunStatusLabel('failed'),/本轮已结束.*失败/);
+assert.match(ui.directRunProgressText({status:'running',progress:{phase:'model',label:'模型正在生成',elapsedMs:61000,estimatedRemainingMs:null,sampleCount:0}}),/模型正在生成.*已用时 1 分 1 秒.*暂无法可靠预估/);
+assert.match(ui.directRunProgressText({status:'running',progress:{label:'调用工具',elapsedMs:60000,estimatedRemainingMs:30000,sampleCount:4,estimateBasis:'同节点历史'}}),/约 30 秒.*4 次/);
+assert.match(ui.directRunProgressText({status:'running',progress:{label:'模型正在生成',elapsedMs:200000,estimatedRemainingMs:0,sampleCount:3,estimateBasis:'同节点历史'}}),/超过历史参考时长.*仍在执行/);
+assert.doesNotMatch(ui.directRunProgressText({status:'completed',progress:{elapsedMs:62000,estimatedRemainingMs:30000}}),/预计|仍在执行/);
+const failed=ui.directRunTranscriptHtml({status:'failed',error:'gate: main tree 17.5KB > 12KB budget',messages:[],events:[]});
+assert.doesNotMatch(failed,/等待模型输出|正在生成/);
+assert.match(ui.directRunTypingLabel({status:'failed'}),/本轮已结束/);
+assert.match(ui.directRunVisibleError({status:'failed',error:'gate: main tree 17.5KB > 12KB budget'}),/任务树.*容量/);
+const completed=ui.directRunTranscriptHtml({status:'completed',messages:[],events:[]});
+assert.doesNotMatch(completed,/等待模型输出/);
+const streaming=ui.directRunTranscriptHtml({status:'running',output:"I'll inspect the tree.",events:[{type:'tool/started',text:'调用 task_tree_read'}]});
+assert.match(streaming,/<details class="directRunToolLog">/);
+assert.doesNotMatch(streaming,/<details class="directRunToolLog" open/);
+assert.match(streaming,/I'll inspect the tree\./,'Never hide or fake-translate model output');
+assert.match(ui.directRunVisibleError({status:'running',progressReadError:'HTTP 503'}),/暂时无法读取.*不代表.*结束/);
+assert.match(ui.directRunEventsHtml({events:[{type:'tool/completed',toolName:'task_tree_write',result:{ok:false}}]}),/工具执行失败.*task_tree_write/);
+assert.match(source,/directRunProgress: document.querySelector\("#directRunProgress"\)/);
+assert.match(source,/directRunError: document.querySelector\("#directRunError"\)/);
+ui.directRunStates=new Map([['active',{id:'active',status:'running'}]]);
+ui.directRunPollers=new Map();ui.deletedDirectRunIds=new Set();
+ui.scheduleDirectRunDialogRender=()=>{};
+ui.clearTimeout=()=>{};ui.setTimeout=(_fn,delay)=>({delay});
+ui.fetch=async()=>{throw new Error('network unavailable');};
+await ui.pollDirectRun('active');
+assert.equal(ui.directRunStates.get('active').status,'running','Network error cannot claim backend failure');
+assert.equal(ui.directRunPollers.get('active').delay,1000,'Network failure retries progress retrieval');
+ui.fetch=async()=>({ok:true,json:async()=>({run:{id:'active',status:'completed',output:'完成'}})});
+await ui.pollDirectRun('active');
+assert.equal(ui.directRunStates.get('active').progressReadError,undefined,'Recovered response clears connection warning');
+assert.equal(ui.directRunPollers.size,0,'Terminal run stops polling');
+console.log(JSON.stringify({ok:true,chineseProgress:true,terminalStatus:true,historicalEstimate:true,unknownEstimateExplicit:true,overdueEstimate:true,errorsVisible:true,toolLogsCollapsed:true,modelOriginalPreserved:true}));

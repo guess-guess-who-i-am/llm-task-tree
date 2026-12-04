@@ -1,0 +1,182 @@
+{
+  "fixture": "/var/folders/q1/fjylgh7x6cx04ljtdp550ls40000gn/T/gateway-recovery-live-W950jp",
+  "status": "failed",
+  "timing": {
+    "startedAt": "2026-10-08T13:14:37.424Z",
+    "requestMs": null,
+    "totalMs": 135920,
+    "provider": "deepseek",
+    "rounds": [
+      {
+        "round": 1,
+        "startedAt": "2026-10-08T13:14:46.066Z",
+        "requestMs": null,
+        "streamMs": null,
+        "totalMs": 127278,
+        "toolCalls": 0,
+        "requestBytes": 40826,
+        "model": "deepseek-v4.1-flash",
+        "attempts": [
+          {
+            "attempt": 1,
+            "startedAt": "2026-10-08T13:14:46.066Z",
+            "status": 524,
+            "requestMs": 127275,
+            "responseHeaders": {
+              "server": "cloudflare",
+              "cf-ray": "a475691ebdb6e4ec-LAX",
+              "retry-after": "120"
+            },
+            "totalMs": 127278
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "round": 0,
+        "toolCallId": "host-task_tree_read",
+        "toolName": "task_tree_read",
+        "startedAt": "2026-10-08T13:14:46.059Z",
+        "preHookMs": 0,
+        "executeMs": 0,
+        "postHookMs": 0,
+        "durationMs": 1,
+        "endedAt": "2026-10-08T13:14:46.060Z"
+      },
+      {
+        "round": 0,
+        "toolCallId": "host-task_tree_focus",
+        "toolName": "task_tree_focus",
+        "startedAt": "2026-10-08T13:14:46.059Z",
+        "preHookMs": 1,
+        "executeMs": 4,
+        "postHookMs": 1,
+        "durationMs": 6,
+        "endedAt": "2026-10-08T13:14:46.065Z"
+      }
+    ],
+    "runtimeMs": 66,
+    "workerPid": 58630,
+    "hooks": [
+      {
+        "event": "SessionStart",
+        "toolCallId": null,
+        "durationMs": 116
+      },
+      {
+        "event": "UserPromptSubmit",
+        "toolCallId": null,
+        "durationMs": 8450
+      },
+      {
+        "event": "PreToolUse",
+        "toolCallId": "host-task_tree_focus",
+        "durationMs": 1
+      },
+      {
+        "event": "PostToolUse",
+        "toolCallId": "host-task_tree_focus",
+        "durationMs": 1
+      }
+    ],
+    "readWaves": [
+      {
+        "round": 0,
+        "wave": 1,
+        "width": 2,
+        "itemIds": [
+          "host-task_tree_focus",
+          "host-task_tree_read"
+        ],
+        "startedAt": "2026-10-08T13:14:46.059Z",
+        "endedAt": "2026-10-08T13:14:46.066Z",
+        "durationMs": 6.437417000001005,
+        "failed": 1,
+        "executions": [
+          {
+            "itemId": "host-task_tree_focus",
+            "index": 0,
+            "startedAt": "2026-10-08T13:14:46.059Z",
+            "endedAt": "2026-10-08T13:14:46.065Z",
+            "durationMs": 6.333209000000352,
+            "failed": false,
+            "status": "fulfilled"
+          },
+          {
+            "itemId": "host-task_tree_read",
+            "index": 1,
+            "startedAt": "2026-10-08T13:14:46.059Z",
+            "endedAt": "2026-10-08T13:14:46.060Z",
+            "durationMs": 0.07462500000110595,
+            "failed": true,
+            "status": "fulfilled"
+          }
+        ]
+      }
+    ]
+  },
+  "notifications": [
+    {
+      "type": "tool/completed",
+      "name": "task_tree_read",
+      "ok": false
+    },
+    {
+      "type": "tool/completed",
+      "name": "task_tree_focus",
+      "ok": true
+    }
+  ],
+  "assertions": {},
+  "failure": "live provider did not complete\n+ actual - expected\n\n+ 'failed'\n- 'completed'\n",
+  "providerStatus": "524",
+  "minimalProbe": {
+    "status": "failed",
+    "timing": {
+      "startedAt": "2026-10-08T13:19:25.101Z",
+      "requestMs": null,
+      "totalMs": 20005,
+      "provider": "deepseek",
+      "rounds": [
+        {
+          "round": 1,
+          "startedAt": "2026-10-08T13:19:25.102Z",
+          "requestMs": null,
+          "streamMs": null,
+          "totalMs": 20004,
+          "toolCalls": 0,
+          "requestBytes": 236,
+          "model": "deepseek-v4.1-flash",
+          "attempts": [
+            {
+              "attempt": 1,
+              "startedAt": "2026-10-08T13:19:25.102Z",
+              "status": null,
+              "requestMs": 20004,
+              "responseHeaders": {}
+            }
+          ]
+        }
+      ],
+      "tools": [],
+      "runtimeMs": 0,
+      "workerPid": null,
+      "hooks": [
+        {
+          "event": "SessionStart",
+          "toolCallId": null,
+          "durationMs": 0
+        },
+        {
+          "event": "UserPromptSubmit",
+          "toolCallId": null,
+          "durationMs": 0
+        }
+      ]
+    },
+    "providerStatus": null,
+    "errorCategory": "local deadline",
+    "shortAnswer": false
+  }
+}

@@ -1,7 +1,8 @@
+import {textWindow} from './text-window.js';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, stat, link, rename, unlink } from 'node:fs/promises';
+import { mkdir, readFile, stat, link, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -110,8 +111,18 @@ export function createAgentWebTools({cwd,env,signal,search}) {
     read_document: async args=>{
       const file=path.resolve(cwd,args.path),extension=path.extname(file).toLowerCase();
       if(!['.pdf','.docx','.doc','.rtf','.txt','.md'].includes(extension))throw new Error('read_document 支持 PDF、Word 和文本文件');
-      const content=await run(process.execPath,[fileURLToPath(new URL('./chat-attachments.js',import.meta.url)),'--parse',file,extension],{cwd,env,signal});
-      return {path:file,content,truncated:false};
+      // Content-addressed extraction cache: paging does not launch a parser
+      // again; changed document bytes select another complete source artifact.
+      const digest=await fingerprint(file),textPath=path.join(cwd,'.task-tree-document-text',`${digest}.txt`);
+      let content;
+      try {content=await readFile(textPath,'utf8');}catch(error){
+        if(error.code!=='ENOENT')throw error;
+        content=await run(process.execPath,[fileURLToPath(new URL('./chat-attachments.js',import.meta.url)),'--parse',file,extension],{cwd,env,signal});
+        await mkdir(path.dirname(textPath),{recursive:true});
+        const temporary=`${textPath}.${randomUUID()}.tmp`;
+        try{await writeFile(temporary,content);await rename(temporary,textPath);}finally{await unlink(temporary).catch(()=>{});}
+      }
+      return {...textWindow(content,{...args,path:file}),textPath};
     }
   };
 }

@@ -1,0 +1,35 @@
+{
+  "sourceTree": {
+    "id": "method",
+    "title": "方法迭代",
+    "path": "task-tree.md"
+  },
+  "taskId": "source-tree-delivery",
+  "sourceNodeId": "N1",
+  "title": "汇总并回写来源树",
+  "instruction": "等待并读取全部分支已合入的真实成果，为本轮目标“立即并行完成全部目标”写回指定来源树 task-tree.md · N1。只更新这个节点的 CurrentResult、NextIdea、Notes 等与事实相符的字段；总结验证证据和未解决缺口，不能把未完成事项标成已完成，也不复制长报告。",
+  "branchContext": "",
+  "dependsOn": [
+    "worker-1",
+    "worker-2",
+    "worker-3",
+    "worker-4",
+    "worker-5",
+    "worker-6",
+    "worker-7",
+    "worker-8"
+  ],
+  "inputPaths": [],
+  "deliverables": [
+    {
+      "path": "task-tree.md",
+      "mode": "update",
+      "nodeIds": [
+        "N1"
+      ]
+    }
+  ],
+  "acceptanceCriteria": [
+    "来源树 task-tree.md · N1 已按合入后的真实成果更新，保留未解决缺口与原有完成状态。"
+  ]
+}

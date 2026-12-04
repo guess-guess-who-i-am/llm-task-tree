@@ -1,6 +1,7 @@
 const nodeFields = ["problem", "approach", "input", "output", "metrics", "notes"];
+const offlineMode = Boolean(window.__taskTreeOffline);
 
-// Global connection settings are deliberately separate from node/task-tree state.
+// API credentials stay outside tree Markdown; each tree can inherit or opt in.
 function installApiConnectionsDialog() {
   const trigger = document.getElementById('apiConnectionsBtn');
   if (!trigger) return;
@@ -12,8 +13,10 @@ function installApiConnectionsDialog() {
   style.textContent = `.apiConnectionsDialog{width:min(760px,calc(100vw - 32px));max-height:85vh;overflow:auto;border:1px solid #cbd5ce;border-radius:14px;padding:24px;background:#fafcf9;color:#25322b;font:14px/1.6 system-ui}.apiConnectionsDialog::backdrop{background:#14251c70}.apiConnectionsDialog header{display:flex;align-items:center;justify-content:space-between}.apiConnectionsDialog h2{margin:0}.apiConnectionsDialog fieldset{border:1px solid #d1dbd4;border-radius:10px;margin:18px 0;padding:16px}.apiConnectionsDialog legend{font-weight:600}.apiConnectionsDialog label{display:block;margin:10px 0}.apiConnectionsDialog input:not([type=checkbox]),.apiConnectionsDialog select{display:block;width:100%;box-sizing:border-box;padding:9px;border:1px solid #bbc9bf;border-radius:6px;background:white;color:#25322b}.apiConnectionsDialog input[type=checkbox]{margin-right:8px}.apiConnectionsDialog button{padding:8px 12px;cursor:pointer;border:1px solid #bbc9bf;border-radius:6px}.apiConnectionsDialog .apiStatus{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px}.apiConnectionsDialog [data-api-error]{color:#a32b2b}.apiConnectionsDialog .apiActions{display:flex;gap:8px;flex-wrap:wrap}.apiConnectionsDialog small{display:block;color:#51665a}`;
   document.head.append(style);
   style.textContent += `.apiConnectionsDialog label:has(input[type=checkbox]){display:flex;align-items:center;gap:8px}.apiConnectionsDialog input[type=checkbox]{display:inline-block;width:auto;flex:0 0 auto;margin:0}.apiConnectionsDialog header{position:sticky;top:-24px;background:#fafcf9;padding:12px 0;z-index:1}#apiConnectionsBtn{min-width:82px;white-space:nowrap}.apiConnectionsDialog select[multiple]{min-height:100px}`;
-  let settings, busy = false;
-  const labels = { execution: '节点执行 / Planner', collaboration: '节点内“大模型一起想”', knowledge: '知识库' };
+  let settings, busy = false, scope, editing = 'tree', targetTree;
+  const settingsUrl = route => `${route}?tree=${encodeURIComponent(targetTree)}&scope=${editing}`;
+  const inherited = () => editing === 'tree' && scope?.mode === 'inherit';
+  const labels = { execution: '节点执行 / Planner', collaboration: '选文讨论 / 改写', knowledge: '知识库' };
   async function request(url, options) {
     const response = await fetch(url, options);
     const result = await response.json();
@@ -24,12 +27,23 @@ function installApiConnectionsDialog() {
     const items = [...new Set([selected, ...models].filter(Boolean))];
     return `<option value="">${empty}</option>` + items.map(m => `<option value="${attr(m)}" ${m === selected ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('');
   };
+  const reasoningSelect = (own, field, label, inherit = false) => {
+    if (!Array.isArray(own.reasoningOptions) || !own.reasoningOptions.length || !Object.hasOwn(own, field)) {
+      return `<label>${label}<select data-field="${field}" data-api-unsupported disabled><option value="">需更新项目服务才能设置</option></select></label>`;
+    }
+    const selected = own[field] || (inherit ? 'inherit' : 'auto');
+    const options = [...(inherit ? [{ value: 'inherit', label: '跟随执行 Worker 的设置' }] : []), ...(own.reasoningOptions || [])];
+    return `<label>${label}<select data-field="${field}">${options.map(option => `<option value="${attr(option.value)}" ${option.value === selected ? 'selected' : ''}>${escapeHtml(option.label)}</option>`).join('')}</select></label>`;
+  };
   function render() {
     dialog.innerHTML = `<header><h2>API 配置</h2><button type="button" data-api-close aria-label="关闭 API 配置">×</button></header>
-      <p>配置保存在公共根目录，所有工作目录共用。填写 API 地址（如 https://example.com/v1）和密钥；保存后自动加载模型列表。密钥留空保留旧值。</p>
+      <label>编辑范围<select data-api-scope><option value="tree" ${editing === 'tree' ? 'selected' : ''}>当前树：${escapeHtml(scope?.title || targetTree)}</option><option value="global" ${editing === 'global' ? 'selected' : ''}>统一配置（供跟随它的树共用）</option></select></label>
+      ${editing === 'tree' ? `<label>当前树使用<select data-api-mode><option value="inherit" ${scope?.mode === 'inherit' ? 'selected' : ''}>跟随统一 API 配置</option><option value="tree" ${scope?.mode === 'tree' ? 'selected' : ''}>本树专用 API 配置</option></select></label><p>${inherited() ? '下方显示统一配置；编辑统一配置请切换编辑范围。' : '仅本树使用下方配置；执行、子 agent、Planner 和验收均沿用本树选择。'}切回统一会保留本树已保存的专用设置。</p>` : '<p>修改后对跟随统一配置的树生效，本树专用配置不受影响。</p>'}
+      <p>填写 API 地址和密钥；保存后自动加载模型列表。密钥留空保留旧值。下次请求生效，正在进行的请求不改变。</p>
+      ${Object.values(settings).some(own => !Array.isArray(own.reasoningOptions) || !own.reasoningOptions.length || !Object.hasOwn(own, 'reasoningEffort')) ? '<p role="alert" data-api-version-warning>当前项目仍在运行旧版后端，暂时不能保存推理强度。已有任务和结果不受影响。任务结束后，用原来的启动入口重新打开本项目以更新服务，再重新打开 API 配置；刷新页面本身不会更新后端。地址、密钥和模型仍可正常配置。</p>' : ''}
       <div role="status" data-api-notice></div>` + Object.entries(labels).map(([kind, label]) => {
       const own = settings[kind], effective = own.effective;
-      return `<fieldset data-api-kind="${kind}"><legend>${label}</legend>
+      return `<fieldset data-api-kind="${kind}" ${inherited() ? 'disabled' : ''}><legend>${label}</legend>
         ${kind !== 'execution' ? `<label><input type="checkbox" data-field="reuseExecution" ${own.reuseExecution ? 'checked' : ''}>复用节点执行的地址和密钥（模型可单独选择）</label>` : ''}
         <div data-api-credentials ${own.reuseExecution ? 'hidden' : ''}>
           <label>Base URL<input type="url" data-field="baseUrl" value="${attr(own.baseUrl || '')}" placeholder="https://example.com/v1" autocomplete="off"></label>
@@ -39,6 +53,9 @@ function installApiConnectionsDialog() {
         ${own.reuseExecution ? `<small>当前共用：${escapeHtml(effective.baseUrl || '尚未配置')}</small>` : ''}
         ${kind !== 'collaboration' ? `<label>${kind === 'knowledge' ? '问答模型' : '模型'}<select data-field="model">${optionsFor(effective.models, own.model)}</select></label>` : ''}
         ${kind === 'collaboration' ? `<label>一起想的模型（按住 ⌘ / Ctrl 可多选）<select multiple size="4" data-field="selectedModels">${[...new Set([...(own.selectedModels || []), own.model, ...effective.models].filter(Boolean))].map(m => `<option value="${attr(m)}" ${(own.selectedModels || [own.model]).includes(m) ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}</select></label>` : ''}
+        ${reasoningSelect(own, 'reasoningEffort', kind === 'execution' ? '执行 Worker 推理强度' : '推理强度')}
+        ${kind === 'execution' ? `<details><summary>Planner / 检查 Agent 单独设置</summary>${reasoningSelect(own, 'plannerReasoningEffort', 'Planner 推理强度', true)}${reasoningSelect(own, 'reviewReasoningEffort', '检查 Agent 推理强度', true)}</details>` : ''}
+        <small>强度选择后自动保存，下次执行生效。默认不发送 reasoning_effort；其他值原样发送。支持哪些强度取决于模型和网关，模型列表不能确认支持范围；不支持会明确报错，不会静默降级。${kind === 'knowledge' ? '推理强度仅用于问答和检索处理，不用于 Embedding。' : ''}</small>
         ${kind === 'knowledge' ? `<label>向量模型（Embedding）<select data-field="embeddingModel">${optionsFor(effective.models, own.embeddingModel, '请选择支持 /embeddings 的模型')}</select></label><small>列表本身不保证模型支持向量接口；更换向量模型后需重建知识库索引。</small>` : ''}
         <div class="apiActions"><button type="button" data-api-save="${kind}">保存并加载模型</button><button type="button" data-api-models="${kind}">刷新模型列表</button></div>
         <div class="apiStatus" ${effective.error ? 'data-api-error' : ''}>${escapeHtml(effective.error || (effective.checkedAt ? `${effective.models.length} 个模型 · 检测于 ${new Date(effective.checkedAt).toLocaleString()}` : '尚未获取模型列表'))}</div>
@@ -48,13 +65,7 @@ function installApiConnectionsDialog() {
   async function refreshConsumers() {
     await Promise.all([loadModelAgents({ force: true }), loadKnowledgeConfig({ force: true })]);
     renderKnowledgePanel();
-    const panel = document.querySelector('.modelPanel');
-    const node = nodes.find(item => item.id === modelPanelNodeId);
-    if (panel && node) {
-      panel.innerHTML = renderModelPanelContent(node);
-      wireModelPanel(panel, node, node.x || 0, node.y || 0);
-      wireModelHistoryPanel(panel, node);
-    }
+
   }
   async function update(kind, discover) {
     if (busy) return;
@@ -66,15 +77,15 @@ function installApiConnectionsDialog() {
     notice.textContent = discover ? '正在保存并获取模型列表…' : '正在保存模型选择…';
     try {
       const fields = {};
-      section.querySelectorAll('[data-field]').forEach(input => {
+      section.querySelectorAll('[data-field]:not([data-api-unsupported])').forEach(input => {
         fields[input.dataset.field] = input.multiple ? [...input.selectedOptions].map(o => o.value) : input.type === 'checkbox' ? input.checked : input.value;
       });
       if (kind === 'collaboration') fields.model = fields.selectedModels[0] || '';
-      const saved = await request('/api/api-connections', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ connections: { [kind]: fields } }) });
+      const saved = await request(settingsUrl('/api/api-connections'), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ connections: { [kind]: fields } }) });
       settings = saved.connections;
       let result;
       if (discover) {
-        result = await request('/api/api-connections/models', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind }) });
+        result = await request(settingsUrl('/api/api-connections/models'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind }) });
         settings = result.connections;
       }
       render();
@@ -85,7 +96,7 @@ function installApiConnectionsDialog() {
       dialog.querySelector('[data-api-notice]').textContent = '配置失败：' + error.message;
     } finally {
       busy = false;
-      controls().forEach(input => input.disabled = false);
+      controls().forEach(input => input.disabled = input.hasAttribute('data-api-unsupported'));
     }
   }
   dialog.addEventListener('click', event => {
@@ -93,19 +104,36 @@ function installApiConnectionsDialog() {
     const button = event.target.closest('[data-api-save], [data-api-models]');
     if (button) void update(button.dataset.apiSave || button.dataset.apiModels, true);
   });
-  dialog.addEventListener('change', event => {
+  dialog.addEventListener('change', async event => {
+    if(event.target.matches('[data-api-scope], [data-api-mode]')) {
+      if(busy)return;
+      const changingMode=event.target.matches('[data-api-mode]');
+      const requested=event.target.value;
+      busy=true;
+      try {
+        if(!changingMode)editing=requested;
+        const result=await request(settingsUrl('/api/api-connections'),changingMode?{
+          method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({mode:requested})}:undefined);
+        settings=result.connections;scope=result.scope;render();
+        await refreshConsumers();
+        dialog.querySelector('[data-api-notice]').textContent=changingMode?'当前树 API 模式已保存，下次请求生效。':'';
+      }catch(error){render();dialog.querySelector('[data-api-notice]').textContent='配置失败：'+error.message;}
+      finally{busy=false;}
+      return;
+    }
     const kind = event.target.closest('[data-api-kind]')?.dataset.apiKind;
     if (!kind) return;
     if (event.target.dataset.field === 'reuseExecution') {
       event.target.closest('fieldset').querySelector('[data-api-credentials]').hidden = event.target.checked;
     }
-    if (['model', 'embeddingModel', 'selectedModels'].includes(event.target.dataset.field)) void update(kind, false);
+    if (['model', 'embeddingModel', 'selectedModels', 'reasoningEffort', 'plannerReasoningEffort', 'reviewReasoningEffort'].includes(event.target.dataset.field)) void update(kind, false);
   });
   trigger.addEventListener('click', async () => {
+    targetTree = viewTreeId; editing = 'tree';
     dialog.innerHTML = '<p>正在读取 API 配置…</p>';
     if (!dialog.open) dialog.showModal();
     try {
-      settings = (await request('/api/api-connections')).connections;
+      const result = await request(settingsUrl('/api/api-connections')); settings=result.connections;scope=result.scope;
       render();
     } catch (error) { dialog.textContent = '无法读取配置：' + error.message + '（按 Esc 关闭）'; }
   });
@@ -171,7 +199,7 @@ function moduleUrl(publicPath) {
   const inlined = window.__taskTreeLazyModules?.[publicPath];
   if (!inlined) return publicPath;
   if (!lazyModuleUrls.has(publicPath)) {
-    lazyModuleUrls.set(publicPath, URL.createObjectURL(new Blob([inlined], { type: "text/javascript" })));
+    lazyModuleUrls.set(publicPath, URL.createObjectURL(new Blob([inlined.replace(/(from\s*['"])(\.[^'"]+)(['"])/g,(_,before,relative,after)=>before+moduleUrl(new URL(relative,'https://inline.invalid'+publicPath).pathname)+after)], { type: "text/javascript" })));
   }
   return lazyModuleUrls.get(publicPath);
 }
@@ -294,6 +322,9 @@ let editEdgeId = null;
 const expandedEdgeLabelIds = new Set();
 let lastLoadedMarkdown = "";
 let lastSavedMarkdown = "";
+// Validator returned by /api/tree. Polling with it lets an unchanged tree
+// answer 304 instead of re-sending the whole markdown every 1.4 s.
+let polledTreeEtag = "";
 let reloadTimer = null;
 let versions = [];
 let pendingSaveReason = "";
@@ -305,17 +336,12 @@ let skillPanelLoading = false;
 let skillPanelError = "";
 let skillApplyNotice = "";
 let modelAgents = [];
-let modelPanelNodeId = null;
-let modelPanelLoading = false;
 let modelPanelError = "";
-let modelPanelNotice = "";
-let modelRunQuestion = "";
 let modelNodeTurns = {};
 const ioFilePreviewCache = new Map();
 const ioFilePreviewRequests = new Set();
 let modelNodeConversationsSaveTimer = null;
-let modelNodeConversationsSaveInFlight = false;
-let modelNodeConversationsSaveAgain = false;
+let modelNodeConversationsSavePromise = Promise.resolve();
 const MODEL_NODE_CONVERSATIONS_STORAGE_KEY = "taskTree.modelNodeTurns";
 let knowledgeConfig = null;
 let knowledgeIndex = null;
@@ -340,13 +366,14 @@ const floatingPanelSizes = { io: {} };
 const neighborHintOffsets = {};
 const neighborGuideVisibleIds = new Set();
 let edgeDimOpacity = 0.35;
+let zoomSensitivity = 1.5;
 const graphView = { x: 40, y: 34, scale: 0.88 };
 let shouldAutoFitView = true;
 let workspaceMode = "main";
 let workspaceSwitchInFlight = false;
 let activeSubtreePath = "";
 let activeSubtreeFoldRoot = "";
-let mainWorkspaceSnapshot = null;
+const workspaceSnapshots = [];
 let treeRegistry = { trees: [], activeMethod: "method" };
 let viewTreeId = "";
 let activeMethodTreeId = "method";
@@ -363,6 +390,8 @@ let focusLensId = "";
 let focusLensOpen = false;
 const directRunPollers = new Map();
 const directRunStates = new Map();
+const directRunEtags = new Map();
+const directRunPollRequests = new Map();
 const deletedDirectRunIds = new Set();
 const directRunDeletingNodes = new Set();
 let activeDirectRunId = "";
@@ -389,6 +418,7 @@ const PROJECT_OVERVIEW_SEEN_KEY = "taskTree.projectOverviewSeen";
 const GRAPH_MAX_SCALE = 2.4;
 const nodeDetailsOpenIds = new Set();
 const renderedCompactNodeSizes = new Map();
+const renderedCompactNodeKeys = new WeakMap();
 let compactNodeMeasureFrame = 0;
 let nodeCardCompact = (() => {
   try {
@@ -426,6 +456,8 @@ const els = {
   directRunDialogStatus: document.querySelector("#directRunDialogStatus"),
   directRunProgress: document.querySelector("#directRunProgress"),
   directRunError: document.querySelector("#directRunError"),
+  directRunErrorDetails: document.querySelector("#directRunErrorDetails"),
+  directRunErrorSummary: document.querySelector("#directRunErrorSummary"),
   directRunDialogClose: document.querySelector("#directRunDialogClose"),
   directRunExpandBtn: document.querySelector("#directRunExpandBtn"),
   directRunPrevBtn: document.querySelector("#directRunPrevBtn"),
@@ -444,7 +476,6 @@ const els = {
   directRunFileInput: document.querySelector("#directRunFileInput"),
   directRunAttachments: document.querySelector("#directRunAttachments"),
   directRunSendBtn: document.querySelector("#directRunSendBtn"),
-  directRunConversationMeta: document.querySelector("#directRunConversationMeta"),
   nodeCount: document.querySelector("#nodeCount"),
   linkState: document.querySelector("#linkState"),
   saveState: document.querySelector("#saveState"),
@@ -453,6 +484,8 @@ const els = {
   versionList: document.querySelector("#versionList"),
   addChildBtn: document.querySelector("#addChildBtn"),
   edgeDimOpacityInput: document.querySelector("#edgeDimOpacity"),
+  zoomSensitivityInput: document.querySelector("#zoomSensitivity"),
+  zoomSensitivityValue: document.querySelector("#zoomSensitivityValue"),
   nodeCardCompactBtn: document.querySelector("#nodeCardCompactBtn"),
   projectOverviewBtn: document.querySelector("#projectOverviewBtn"),
   focusLensOpenBtn: document.querySelector("#focusLensOpenBtn"),
@@ -483,11 +516,17 @@ const els = {
   codexParallelGoalText: document.querySelector("#codexParallelGoalText"),
   codexParallelGoalStatus: document.querySelector("#codexParallelGoalStatus"),
   codexParallelGoalResult: document.querySelector("#codexParallelGoalResult"),
+  codexParallelDeliveryTarget: document.querySelector("#codexParallelDeliveryTarget"),
+  parallelOpenSourceTree: document.querySelector("#parallelOpenSourceTree"),
   codexParallelPlanTools: document.querySelector("#codexParallelPlanTools"),
   codexParallelAppendNode: document.querySelector("#codexParallelAppendNode"),
   codexParallelAddBranch: document.querySelector("#codexParallelAddBranch"),
   codexParallelTableWrap: document.querySelector("#codexParallelTableWrap"),
   codexParallelResume: document.querySelector("#codexParallelResume"),
+  codexParallelEvidenceControls: document.querySelector("#codexParallelEvidenceControls"),
+  codexParallelEvidenceReview: document.querySelector("#codexParallelEvidenceReview"),
+  codexParallelEvidenceFile: document.querySelector("#codexParallelEvidenceFile"),
+  codexParallelEvidenceResult: document.querySelector("#codexParallelEvidenceResult"),
   codexParallelRegenerate: document.querySelector("#codexParallelRegenerate"),
   shutdownBtn: document.querySelector("#shutdownBtn"),
   knowledgeState: document.querySelector("#knowledgeState"),
@@ -537,6 +576,7 @@ const els = {
   projectSwitchName: document.querySelector("#projectSwitchName"),
   projectMenu: document.querySelector("#projectMenu"),
   workspaceBanner: document.querySelector("#workspaceBanner"),
+  workspaceTopic: document.querySelector("#workspaceTopic"),
   workspaceBannerExitBtn: document.querySelector("#workspaceBannerExitBtn"),
   workspaceBannerEnterBtn: document.querySelector("#workspaceBannerEnterBtn"),
   workspaceSwitchStatus: document.querySelector("#workspaceSwitchStatus"),
@@ -858,10 +898,11 @@ function formatSelectedSkillsForMarkdown(value) {
   return skills.size ? [...skills].join(", ") : "";
 }
 
-function renderTree() {
+function renderTree({ repairWideRow = false } = {}) {
+  subtreePresentationRenderPending = false;
   els.nodeCount.textContent = `${nodes.length} nodes · ${edges.length} edges`;
   els.linkState.textContent = draftLink ? " · 正在拖动连接线" : "";
-  const positionsChanged = ensureNodePositions();
+  const positionsChanged = ensureNodePositions({ repairWideRow });
   for (const node of nodes) ensureNodeSize(node);
   const highlights = getFocusHighlights();
   const { canvasWidth, canvasHeight } = updateGraphCanvasSize();
@@ -896,7 +937,6 @@ function renderTree() {
   updateGraphCanvasSize();
   renderIoPreview(highlights);
   renderSkillPanel(highlights);
-  renderModelPanel(highlights);
   renderNeighborGuides();
   renderChainDock();
   renderWorkspaceBanner();
@@ -905,13 +945,16 @@ function renderTree() {
   rerenderEdges();
   if (focusLensOpen) renderFocusLens();
   refreshVisibleNodeMaterials();
-  if (positionsChanged && !dirty && !saveInFlight) markDirty("将补齐节点位置避免图谱重叠");
+  if (offlineMode) {
+    for (const input of els.nodesLayer.querySelectorAll('input,textarea')) input.readOnly = true;
+  }
+  if (positionsChanged && !dirty && !saveInFlight) markDirty("将整理节点位置并按编号顺序排列");
 }
 
 // Subtree controls are delegated from the stable layer because node cards are
 // rebuilt after every selection, save, zoom and focus-lens update.
 els.nodesLayer?.addEventListener("click", (event) => {
-  const action = event.target.closest?.("[data-action='toggle-fold'], [data-action='edit-subtree']");
+  const action = event.target.closest?.("[data-action='toggle-fold'], [data-action='edit-subtree'], [data-action='manage-subtree']");
   const card = action?.closest?.("[data-node-id]");
   if (!action || !card || !els.nodesLayer.contains(action)) return;
   event.preventDefault();
@@ -920,11 +963,74 @@ els.nodesLayer?.addEventListener("click", (event) => {
     .catch((error) => setSaveState(`子树操作失败：${error.message}`));
 });
 
+const subtreePresentations = new Map();
+let presentationGeneration = 0;
+let subtreePresentationRenderPending = false;
+let treeInputComposing = false;
+
+document.addEventListener('compositionstart', () => { treeInputComposing = true; }, true);
+document.addEventListener('compositionend', () => { treeInputComposing = false; }, true);
+
+function backgroundTreeRenderBlocked() {
+  // Autosave can clear dirty while the user is still typing. Keep the actual
+  // editor (and its selection/IME state) alive until editing has ended.
+  const active = document.activeElement;
+  return treeInputComposing || !!active?.matches('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
+    || !!active?.isContentEditable;
+}
+
+function flushSubtreePresentationRender() {
+  if (subtreePresentationRenderPending && !backgroundTreeRenderBlocked()) renderTree();
+}
+
+function presentedNode(node) {
+  const child = subtreePresentations.get(node.subtreeFile);
+  const rootNode = child?.nodes.find(item => item.id === node.id);
+  const view = TaskTreePresentation.overview(node, {children: child?.nodes || [], rootNode});
+  return {...node, title: view.title, problem: node.problem || view.problem,
+    currentResult: (!node.currentResult || /^本轮已交付/.test(node.currentResult)) && rootNode?.currentResult ? rootNode.currentResult : node.currentResult || '',
+    approach: node.approach || rootNode?.approach || '', output: node.output || rootNode?.output || '',
+    metrics: node.metrics || rootNode?.metrics || ''};
+}
+
+async function refreshSubtreePresentations() {
+  const generation = ++presentationGeneration;
+  const links = [...new Set(nodes.map(node => node.subtreeFile).filter(Boolean))];
+  let cursor = 0;
+  await Promise.all(Array.from({length: Math.min(6, links.length)}, async () => {
+    while (cursor < links.length) {
+      const path = links[cursor++];
+      try {
+        let markdown;
+        if (offlineMode) markdown = window.__taskTreeOffline.subtrees[path];
+        else {
+          const response = await fetch(`/api/subtree-file?path=${encodeURIComponent(path)}`);
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          markdown = (await response.json()).markdown;
+        }
+        if (generation !== presentationGeneration) return;
+        subtreePresentations.set(path, parseMarkdown(markdown));
+      } catch (error) {
+        if (generation !== presentationGeneration) return;
+        subtreePresentations.delete(path);
+        console.warn('子树摘要读取失败', path, error.message);
+      }
+    }
+  }));
+  if (generation === presentationGeneration && links.length) {
+    subtreePresentationRenderPending = true;
+    flushSubtreePresentationRender();
+  }
+}
+
 function renderMacroNodeSummary(node) {
-  const title = node.title || node.id;
+  const child = subtreePresentations.get(node.subtreeFile);
+  const view = TaskTreePresentation.overview(node, {children: child?.nodes || [], rootNode: child?.nodes.find(item => item.id === node.id)});
+  const meta = [node.completion, node.subtreeFile ? `${Math.max(0, (Number(node.subtreeCount) || 1) - 1)} 个子主题` : ''].filter(Boolean).join(' · ');
   return `
-    <span class="nodeMacroSummary" aria-label="${attr(title)}">
-      <strong class="nodeMacroTitle">${escapeHtml(title)}</strong>
+    <span class="nodeMacroSummary" aria-label="${attr(view.title)}">
+      <strong class="nodeMacroTitle" data-node-text-field="title" title="${attr(view.title)}">${escapeHtml(view.title)}</strong>
+      <small class="nodeMacroMeta">${escapeHtml(meta)}</small>
     </span>
   `;
 }
@@ -985,7 +1091,7 @@ function renderFocusLensDetail(label, value) {
   if (!String(value || "").trim()) return "";
   return `<section class="focusLensDetailRow">
     <h4>${escapeHtml(label)}</h4>
-    <p>${focusLensFullText(value)}</p>
+    <p${selectionFieldAttr(label)}>${focusLensFullText(value)}</p>
   </section>`;
 }
 
@@ -1028,7 +1134,7 @@ function renderFocusLensRelation(label, ids, direction) {
       <strong>${escapeHtml(node.title || "未命名节点")}</strong>
     </button>`;
   }).join("");
-  return `<section class="focusLensRelations focusLensRelations--${direction}">
+  return `<section class="focusLensRelations focusLensRelations--${direction}" tabindex="0" aria-label="${attr(label)}">
     <h3>${escapeHtml(label)}</h3>
     <div class="focusLensRelationList">${items || `<p class="focusLensRelationEmpty">${direction === "before" ? "这里是起点" : "这里暂时没有下游节点"}</p>`}</div>
   </section>`;
@@ -1036,7 +1142,8 @@ function renderFocusLensRelation(label, ids, direction) {
 
 function renderFocusLens() {
   if (!els.focusLens || !els.focusLensBody || !focusLensOpen) return;
-  const node = nodes.find((item) => item.id === focusLensId);
+  const rawNode = nodes.find((item) => item.id === focusLensId);
+  const node = rawNode ? presentedNode(rawNode) : null;
   if (!node) {
     closeFocusLens({ locate: false });
     return;
@@ -1053,9 +1160,13 @@ function renderFocusLens() {
   const inChain = parseChainIds(chainText).includes(node.id);
   const activeMethod = isViewingActiveMethodTree();
   const actionsOpen = Boolean(els.focusLensBody.querySelector(".focusLensActionsMenu")?.open);
+  const sameNode = els.focusLensBody.querySelector(".focusLensCenter")?.dataset.nodeEditorId === node.id;
+  const scrollPositions = sameNode ? Array.from(els.focusLensBody.children, (pane) => pane.scrollTop) : [];
+  const bodyScrollTop = sameNode ? els.focusLensBody.scrollTop : 0;
+  const detailsOpen = sameNode && Boolean(els.focusLensBody.querySelector(".focusLensDetails")?.open);
   els.focusLensBody.innerHTML = `
     ${renderFocusLensRelation("从哪里来", relations.parents, "before")}
-    <article class="focusLensCenter" data-node-editor-id="${attr(node.id)}">
+    <article class="focusLensCenter" data-node-editor-id="${attr(node.id)}" tabindex="0" aria-label="当前节点详情">
       <header class="focusLensCenterHeader">
         <div class="focusLensCenterIdentity">
           <span class="focusLensNodeId">${escapeHtml(node.id)}</span>
@@ -1078,40 +1189,40 @@ function renderFocusLens() {
           <button type="button" data-focus-lens-action="edit-node">✎ 编辑完整节点</button>
         </div>
       </details>
+      <div class="focusLensFields">
+        ${nodeTaskDetailBox(node)}
+        ${renderFocusLensDetail("背景", node.notes)}
+        <section class="focusLensField focusLensField--problem">
+          <h3>问题</h3>
+          <p data-node-text-field="problem">${focusLensFullText(node.problem, "尚未记录要解决的问题。")}</p>
+        </section>
+        <section class="focusLensField focusLensField--approach">
+          <h3>思路</h3>
+          <p data-node-text-field="approach">${focusLensFullText(node.approach, "尚未记录解决思路。")}</p>
+        </section>
+        <section class="focusLensField focusLensField--result">
+          <h3>结果</h3>
+          <p data-node-text-field="currentResult">${focusLensFullText(node.currentResult, "尚未记录验证结果。")}</p>
+        </section>
+        ${renderFocusLensDetail("评价标准", node.metrics)}
+      </div>
       <section class="focusLensNextWork">
         <header>
           <h3>下一步</h3>
         </header>
-        <textarea class="focusLensNextIdeaInput" data-focus-lens-next-idea="${attr(node.id)}" placeholder="写一句可执行的话，并说明服务的方向和完成判据">${escapeHtml(node.nextIdea || "")}</textarea>
+        <textarea class="focusLensNextIdeaInput" ${offlineMode ? 'readonly aria-label="下一步（离线只读）"' : ''} data-focus-lens-next-idea="${attr(node.id)}" placeholder="${offlineMode ? '未填写' : '写一句可执行的话，并说明服务的方向和完成判据'}">${escapeHtml(node.nextIdea || "")}</textarea>
         ${nodeEditorMaterialBox(node.id)}
       </section>
-      <div class="focusLensFields">
-        ${nodeTaskDetailBox(node)}
-        <section class="focusLensField focusLensField--problem">
-          <h3>问题</h3>
-          <p>${escapeHtml(focusLensText(node.problem, "尚未记录要解决的问题。", 140))}</p>
-        </section>
-        <section class="focusLensField focusLensField--approach">
-          <h3>思路</h3>
-          <p>${focusLensFullText(node.approach, "尚未记录解决思路。")}</p>
-        </section>
-        <section class="focusLensField focusLensField--result">
-          <h3>结果</h3>
-          <p>${escapeHtml(focusLensText(node.currentResult, "尚未记录验证结果。", 180))}</p>
-        </section>
-      </div>
-      <details class="focusLensDetails">
+      <details class="focusLensDetails"${detailsOpen ? " open" : ""}>
         <summary>更多详情</summary>
         <div class="focusLensDetailsBody">
           ${renderFocusLensDetail("输入", node.input)}
           ${renderFocusLensDetail("输出", node.output)}
-          ${renderFocusLensDetail("评价标准", node.metrics)}
-          ${renderFocusLensDetail("备注", node.notes)}
           ${renderFocusLensDetail("根因", node.rootCauseAnalysis)}
           ${renderFocusLensDetail("案例", node.caseStudy)}
           ${renderFocusLensDetail("代码与证据", node.codeLoc)}
           ${renderFocusLensDetail("已选能力", node.selectedSkills)}
-          ${![node.input, node.output, node.metrics, node.notes, node.rootCauseAnalysis, node.caseStudy, node.codeLoc, node.selectedSkills].some((value) => String(value || "").trim())
+          ${![node.input, node.output, node.rootCauseAnalysis, node.caseStudy, node.codeLoc, node.selectedSkills].some((value) => String(value || "").trim())
             ? '<p class="focusLensDetailsEmpty">这个节点还没有更多详情。</p>'
             : ""}
         </div>
@@ -1119,6 +1230,8 @@ function renderFocusLens() {
     </article>
     ${renderFocusLensRelation("接下来通向", relations.children, "after")}
   `;
+  Array.from(els.focusLensBody.children).forEach((pane, index) => { pane.scrollTop = scrollPositions[index] || 0; });
+  els.focusLensBody.scrollTop = bodyScrollTop;
   refreshVisibleNodeMaterials();
 }
 
@@ -1220,6 +1333,7 @@ function overviewDailyStorageKey() {
 }
 
 function maybeOpenDailyProjectOverview() {
+  if (offlineMode) return;
   if (snapshotMode || embedMode || workspaceMode !== "main" || !isViewingActiveMethodTree() || nodes.length < 2) return;
   const anotherModalIsOpen = [...document.querySelectorAll("dialog[open]")]
     .some((dialog) => dialog !== els.projectOverviewDialog);
@@ -1246,11 +1360,11 @@ function renderIoPreview(highlights) {
   const width = savedSize?.width ?? 360;
   const height = savedSize?.height ?? nodeHeight(node);
   const gap = 14;
-  const baseX = Math.max(0, (node.x || 0) - width - gap);
+  const baseX = (node.x || 0) - width - gap;
   const baseY = node.y || 0;
   const offset = floatingPanelOffsets.io[node.id] || { x: 0, y: 0 };
-  preview.style.left = `${Math.max(0, baseX + offset.x)}px`;
-  preview.style.top = `${Math.max(0, baseY + offset.y)}px`;
+  preview.style.left = `${baseX + offset.x}px`;
+  preview.style.top = `${baseY + offset.y}px`;
   preview.style.width = `${width}px`;
   preview.style.height = `${height}px`;
   const isEditing = node.id === editNodeId;
@@ -1339,8 +1453,8 @@ function renderSkillPanel(highlights) {
   const baseX = (node.x || 0) + nodeWidth(node) + gap;
   const baseY = node.y || 0;
   const offset = floatingPanelOffsets.skill[node.id] || { x: 0, y: 0 };
-  panel.style.left = `${Math.max(0, baseX + offset.x)}px`;
-  panel.style.top = `${Math.max(0, baseY + offset.y)}px`;
+  panel.style.left = `${baseX + offset.x}px`;
+  panel.style.top = `${baseY + offset.y}px`;
   panel.style.width = `${width}px`;
   panel.style.height = `${nodeHeight(node)}px`;
   panel.innerHTML = renderSkillPanelContent(node);
@@ -1489,20 +1603,6 @@ function wireSkillPanel(panel, node, baseX, baseY) {
   });
 }
 
-function modelCollabBar(node) {
-  const configured = modelAgents.filter((agent) => agent.enabled && agent.model && agent.baseUrl && agent.hasApiKey).length;
-  const turnCount = (modelNodeTurns[node.id] || []).length;
-  const label = configured ? `${configured} 个模型可用` : "未配置模型";
-  const historyLabel = turnCount ? ` · ${turnCount} 轮对话已保存` : "";
-  return `
-    <span class="modelCollabBar">
-      <span class="modelCollabLabel">模型协作</span>
-      <span class="modelCollabText">${escapeHtml(label)}${escapeHtml(historyLabel)}</span>
-      <button type="button" class="modelCollabBtn" data-action="model-panel" title="打开多模型协作面板">打开</button>
-    </span>
-  `;
-}
-
 function buildModelTurnSummary(turn) {
   const source = stripMarkdownPlain(turn.question || "");
   if (!source) return "模型对话";
@@ -1516,6 +1616,7 @@ function normalizeModelNodeTurn(turn) {
   for (const [modelId, entry] of Object.entries(rawModels)) {
     if (!modelId || !entry || typeof entry !== "object") continue;
     models[modelId] = {
+      name: String(entry.name || modelId),
       answer: String(entry.answer || ""),
       ok: entry.ok !== false,
       error: String(entry.error || ""),
@@ -1527,6 +1628,8 @@ function normalizeModelNodeTurn(turn) {
     id: String(turn?.id || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`),
     createdAt: String(turn?.createdAt || new Date().toISOString()),
     question: String(turn?.question || ""),
+    pendingSave: turn?.pendingSave === true,
+    ...(turn?.selection ? {selection: turn.selection} : {}),
     collapsed: turn?.collapsed === true,
     includeWeb: turn?.includeWeb === true,
     useKnowledgeSearch: turn?.useKnowledgeSearch !== false,
@@ -1551,11 +1654,14 @@ function serializeModelNodeConversationsForStorage() {
       id: turn.id,
       createdAt: turn.createdAt,
       question: turn.question,
+      pendingSave: turn.pendingSave === true,
+      ...(turn.selection ? {selection: turn.selection} : {}),
       collapsed: turn.collapsed === true,
       includeWeb: turn.includeWeb === true,
       useKnowledgeSearch: turn.useKnowledgeSearch !== false,
       summary: turn.summary || buildModelTurnSummary(turn),
       models: Object.fromEntries(Object.entries(turn.models || {}).map(([modelId, entry]) => [modelId, {
+        name: String(entry.name || modelId),
         answer: String(entry.answer || ""),
         ok: entry.ok !== false,
         error: String(entry.error || ""),
@@ -1574,79 +1680,67 @@ function persistModelNodeConversationsToLocalStorage() {
   }
 }
 
-async function flushModelNodeConversationsToServer() {
-  if (modelNodeConversationsSaveInFlight) {
-    modelNodeConversationsSaveAgain = true;
-    return;
-  }
-  modelNodeConversationsSaveInFlight = true;
-  try {
-    const response = await fetch("/api/model-conversations", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ nodes: serializeModelNodeConversationsForStorage() })
+function flushModelNodeConversationsToServer() {
+  if(offlineMode)return Promise.resolve();
+  clearTimeout(modelNodeConversationsSaveTimer);
+  modelNodeConversationsSaveTimer = null;
+  const operation = modelNodeConversationsSavePromise.catch(()=>{}).then(async()=>{
+    const snapshot=Object.fromEntries(Object.entries(serializeModelNodeConversationsForStorage()).map(([key,turns])=>[key,turns.filter(turn=>turn.pendingSave)]).filter(([,turns])=>turns.length));
+    if(!Object.keys(snapshot).length)return;
+    const response = await fetch('/api/model-conversations',{
+      method:'PUT', headers:{'content-type':'application/json'},signal:AbortSignal.timeout(10000),
+      body:JSON.stringify({nodes:snapshot})
     });
-    if (!response.ok) throw new Error("save failed");
-  } catch {
-    // localStorage still holds a copy
-  } finally {
-    modelNodeConversationsSaveInFlight = false;
-    if (modelNodeConversationsSaveAgain) {
-      modelNodeConversationsSaveAgain = false;
-      flushModelNodeConversationsToServer();
+    if(!response.ok)throw Error(`讨论历史未保存到服务器（${response.status}）；回答已留在本机，请点击重试保存。`);
+    for(const [key,turns] of Object.entries(snapshot)){
+      const saved=new Map(turns.map(turn=>[turn.id,JSON.stringify(turn)]));
+      const current=serializeModelNodeConversationsForStorage()[key]||[];
+      for(const turn of modelNodeTurns[key]||[])if(saved.get(turn.id)===JSON.stringify(current.find(item=>item.id===turn.id)))turn.pendingSave=false;
     }
-  }
+    persistModelNodeConversationsToLocalStorage();
+  });
+  modelNodeConversationsSavePromise = operation;
+  return operation;
 }
 
 function persistModelNodeConversations() {
   persistModelNodeConversationsToLocalStorage();
   clearTimeout(modelNodeConversationsSaveTimer);
-  modelNodeConversationsSaveTimer = setTimeout(() => {
-    modelNodeConversationsSaveTimer = null;
-    flushModelNodeConversationsToServer();
-  }, 350);
+  modelNodeConversationsSaveTimer=setTimeout(()=>{
+    modelNodeConversationsSaveTimer=null;
+    flushModelNodeConversationsToServer().catch(error=>setSaveState(error.message));
+  },350);
 }
 
 async function loadModelNodeConversations() {
-  let loadedFromServer = false;
-  try {
-    const response = await fetch(`/api/model-conversations?t=${Date.now()}`);
-    const data = await response.json();
-    if (response.ok && data.nodes && typeof data.nodes === "object") {
-      modelNodeTurns = {};
-      for (const [nodeId, turns] of Object.entries(data.nodes)) {
-        if (!Array.isArray(turns) || !turns.length) continue;
-        modelNodeTurns[nodeId] = turns.map((turn) => normalizeModelNodeTurn(turn));
-      }
-      loadedFromServer = true;
+  if(offlineMode)return;
+  let cached={};
+  try{cached=JSON.parse(localStorage.getItem(MODEL_NODE_CONVERSATIONS_STORAGE_KEY)||'{}');}catch{}
+  try{
+    const response=await fetch(`/api/model-conversations?t=${Date.now()}`);
+    if(!response.ok)throw Error(`读取讨论历史失败（${response.status}）`);
+    const data=await response.json();readingAnnotationsAvailable=data.capabilities?.readingAnnotations===true;
+    // Preserve replies produced while the initial load was in flight as well.
+    let recovered=false;
+    for(const source of [cached,modelNodeTurns])for(const [key,turns] of Object.entries(source||{})){
+      if(!Array.isArray(turns))continue;
+      const merged=new Map((data.nodes[key]||[]).map(turn=>[turn.id,turn]));
+      for(const turn of turns)if(!merged.has(turn.id) && (!data.updatedAt || turn.pendingSave)){merged.set(turn.id,{...turn,pendingSave:true});recovered=true;}
+      data.nodes[key]=[...merged.values()];
     }
-  } catch {
-    // fall through
+    modelNodeTurns=Object.fromEntries(Object.entries(data.nodes).filter(([,turns])=>Array.isArray(turns)).map(([key,turns])=>[key,turns.map(normalizeModelNodeTurn)]));
+    persistModelNodeConversationsToLocalStorage();
+    if(recovered)await flushModelNodeConversationsToServer();
+  }catch(error){
+    for(const [key,turns] of Object.entries(cached||{}))if(Array.isArray(turns)&&!modelNodeTurns[key])modelNodeTurns[key]=turns.map(normalizeModelNodeTurn);
+    setSaveState(error.message+'；本机记录仍可查看。');
+    throw error;
   }
-  if (!loadedFromServer) {
-    try {
-      const raw = localStorage.getItem(MODEL_NODE_CONVERSATIONS_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object") {
-          modelNodeTurns = {};
-          for (const [nodeId, turns] of Object.entries(parsed)) {
-            if (!Array.isArray(turns) || !turns.length) continue;
-            modelNodeTurns[nodeId] = turns.map((turn) => normalizeModelNodeTurn(turn));
-          }
-          await flushModelNodeConversationsToServer();
-        }
-      }
-    } catch {
-      modelNodeTurns = {};
-    }
-  }
-  if (!modelNodeTurns || typeof modelNodeTurns !== "object") modelNodeTurns = {};
 }
 
 function appendModelNodeTurn(nodeId, turn) {
   modelNodeTurns[nodeId] = modelNodeTurns[nodeId] || [];
-  modelNodeTurns[nodeId].push(normalizeModelNodeTurn(turn));
+  modelNodeTurns[nodeId].push(normalizeModelNodeTurn({...turn,pendingSave:true}));
   persistModelNodeConversations();
 }
 
@@ -1675,259 +1769,6 @@ function renderModelToolSummary(toolEvents) {
   }).join("<br>")}</div>`;
 }
 
-function renderModelHistoryTurn(turn, turnIndex) {
-  const summary = turn.summary || buildModelTurnSummary(turn);
-  const collapsed = turn.collapsed === true;
-  const toggleLabel = collapsed ? "展开" : "折叠";
-  const autoLine = turn.autoRetrieval?.executedQuery
-    ? `<div class="modelHistoryAutoQuery">自动检索：${escapeHtml(turn.autoRetrieval.executedQuery)}${turn.autoRetrieval.rewriteSource === "llm" ? " · 大模型提取" : ""} · ${turn.autoRetrieval.resultCount || 0} 条${turn.autoRetrieval.includeWeb ? " · 联网" : ""}</div>`
-    : turn.useKnowledgeSearch === false
-      ? `<div class="modelHistoryAutoQuery muted">未启用检索（侧栏「送入模型协作」未勾选）</div>`
-      : "";
-  const modelBlocks = Object.entries(turn.models || {}).map(([modelId, entry]) => {
-    const agent = modelAgents.find((item) => item.id === modelId);
-    const name = agent?.name || modelId;
-    return `
-      <article class="modelResult ${entry.ok ? "ok" : "bad"}">
-        <header>
-          <strong>${escapeHtml(name)}</strong>
-          <span>${escapeHtml(agent?.model || "")}${entry.elapsedMs ? ` · ${Math.round(entry.elapsedMs / 1000)}s` : ""}</span>
-        </header>
-        ${renderModelToolSummary(entry.toolEvents)}
-        <div class="modelResultBody">${entry.ok ? renderMarkdownLite(entry.answer || "") : `<span class="modelPanelError">${escapeHtml(entry.error || "运行失败")}</span>`}</div>
-      </article>
-    `;
-  }).join("");
-  return `
-    <article class="modelHistoryTurn${collapsed ? " is-collapsed" : ""}" data-model-turn-id="${attr(turn.id)}">
-      <header>
-        <div class="modelHistoryTurnTitle">
-          <strong>第 ${turnIndex + 1} 轮</strong>
-          <div class="modelTurnSummary">${escapeHtml(summary)}</div>
-          <div class="modelHistoryTurnMeta">${escapeHtml(new Date(turn.createdAt || Date.now()).toLocaleString())}${turn.includeWeb ? " · 联网" : ""}</div>
-        </div>
-        <div class="modelHistoryTurnActions">
-          <button type="button" data-model-toggle-turn title="${collapsed ? "展开本轮" : "折叠后只显示摘要"}">${toggleLabel}</button>
-          <button type="button" class="danger" data-model-delete-turn title="删除本轮">删除</button>
-        </div>
-      </header>
-      <div class="modelHistoryBody">
-        <div class="modelHistoryQuestion">${escapeHtml(turn.question)}</div>
-        ${autoLine}
-        <div class="modelResults">${modelBlocks || `<div class="modelPanelEmpty">本轮没有模型回答。</div>`}</div>
-      </div>
-    </article>
-  `;
-}
-
-function renderModelPanel(highlights) {
-  const node = nodes.find((item) => item.id === modelPanelNodeId);
-  if (!node) return;
-  const panel = document.createElement("aside");
-  panel.className = "modelPanel";
-  if (highlights.currentNodes.has(node.id)) panel.classList.add("currentPath");
-  if (highlights.nextNodes.has(node.id)) panel.classList.add("nextPath");
-  const width = 480;
-  const gap = 14;
-  const baseX = (node.x || 0) + nodeWidth(node) + gap;
-  const baseY = node.y || 0;
-  const offset = floatingPanelOffsets.model[node.id] || { x: 0, y: 0 };
-  panel.style.left = `${Math.max(0, baseX + offset.x)}px`;
-  panel.style.top = `${Math.max(0, baseY + offset.y)}px`;
-  panel.style.width = `${width}px`;
-  panel.style.height = `${nodeHeight(node)}px`;
-  panel.innerHTML = renderModelPanelContent(node);
-  wireModelPanel(panel, node, baseX, baseY);
-  wireModelHistoryPanel(panel, node);
-  els.nodesLayer.appendChild(panel);
-}
-
-function renderModelPanelContent(node) {
-  const configured = modelAgents.length ? modelAgents : [];
-  const turns = modelNodeTurns[node.id] || [];
-  const runItems = configured.map((agent) => `
-    <label class="modelRunOption">
-      <input type="checkbox" value="${attr(agent.id)}" ${agent.enabled !== false ? "checked" : ""}>
-      <span>
-        <strong>${escapeHtml(agent.name || agent.id)}</strong>
-        <small>${escapeHtml(agent.model || "未填写 model")} · ${agent.hasApiKey ? "已保存 key" : "未保存 key"}</small>
-      </span>
-    </label>
-  `).join("");
-  const historyItems = turns.map((turn, turnIndex) => renderModelHistoryTurn(turn, turnIndex)).join("");
-  const historySummary = turns.length
-    ? `${turns.length} 轮 · 已保存到 model-node-conversations.json（不写 task-tree）`
-    : "尚无对话历史；运行后会在这里累积并写入项目文件。";
-  return `
-    <div class="modelPanelHeader floatingPanelHeader" data-panel-drag="model">
-      <strong>多模型协作</strong>
-      <button type="button" data-model-close title="关闭">×</button>
-    </div>
-    <section class="modelPanelBody">
-      <div class="modelPanelSection">
-        <div class="modelPanelTitle">当前节点</div>
-        <div class="modelPanelNode">${escapeHtml(node.id)} · ${escapeHtml(node.title)}</div>
-        <textarea class="modelQuestionInput" placeholder="写给多个模型的问题">${escapeHtml(modelRunQuestion || node.nextIdea || node.problem || "")}</textarea>
-        <div class="modelRunList">${runItems || `<div class="modelPanelEmpty">还没有模型配置。</div>`}</div>
-        <div class="modelPanelActions">
-          <button type="button" data-model-run ${modelPanelLoading ? "disabled" : ""}>${modelPanelLoading ? "运行中..." : "让勾选模型一起想"}</button>
-          <button type="button" data-model-clear ${modelPanelLoading ? "disabled" : ""}>清空本节点历史</button>
-        </div>
-        <div class="modelPanelEmpty">勾选侧栏「送入模型协作」= 运行前自动检索；仍可用 search JSON 追加检索。对话保存在 model-node-conversations.json，不写入 task-tree。</div>
-        ${modelPanelError ? `<div class="modelPanelError">${escapeHtml(modelPanelError)}</div>` : ""}
-        ${modelPanelNotice ? `<div class="modelPanelNotice">${escapeHtml(modelPanelNotice)}</div>` : ""}
-      </div>
-      <div class="modelPanelSection modelNodeHistorySection">
-        <div class="modelNodeHistorySummary">${escapeHtml(historySummary)}</div>
-        <div class="modelNodeHistory" data-model-history-root>
-          ${historyItems || `<div class="modelPanelEmpty">运行后会在这里看到每轮完整输出。折叠后只显示约 30 字摘要。</div>`}
-        </div>
-      </div>
-    </section>
-  `;
-}
-
-function wireModelHistoryPanel(panel, node) {
-  const root = panel.querySelector("[data-model-history-root]");
-  if (!root || root.dataset.wired === "1") return;
-  root.dataset.wired = "1";
-  root.addEventListener("click", (event) => {
-    const toggleBtn = event.target.closest("[data-model-toggle-turn]");
-    if (toggleBtn) {
-      const turnId = toggleBtn.closest("[data-model-turn-id]")?.getAttribute("data-model-turn-id");
-      const turn = (modelNodeTurns[node.id] || []).find((item) => item.id === turnId);
-      if (!turn) return;
-      turn.collapsed = !turn.collapsed;
-      persistModelNodeConversations();
-      renderTree();
-      return;
-    }
-    const deleteBtn = event.target.closest("[data-model-delete-turn]");
-    if (deleteBtn) {
-      const turnId = deleteBtn.closest("[data-model-turn-id]")?.getAttribute("data-model-turn-id");
-      modelNodeTurns[node.id] = (modelNodeTurns[node.id] || []).filter((item) => item.id !== turnId);
-      if (!modelNodeTurns[node.id]?.length) delete modelNodeTurns[node.id];
-      persistModelNodeConversations();
-      renderTree();
-    }
-  });
-}
-
-function wireModelPanel(panel, node, baseX, baseY) {
-  panel.querySelector("[data-panel-drag='model']")?.addEventListener("pointerdown", (event) => {
-    startFloatingPanelDrag(event, panel, "model", node.id, baseX, baseY);
-  });
-  panel.querySelector("[data-model-close]")?.addEventListener("click", () => {
-    modelPanelNodeId = null;
-    renderTree();
-  });
-  panel.querySelector("[data-model-run]")?.addEventListener("click", async () => {
-    await runModelAgentsForNode(panel, node);
-  });
-  panel.querySelector("[data-model-clear]")?.addEventListener("click", async () => {
-    delete modelNodeTurns[node.id];
-    persistModelNodeConversations();
-    try {
-      await fetch("/api/model-conversations", {
-        method: "DELETE",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ nodeId: node.id })
-      });
-    } catch {
-      // local copy already cleared
-    }
-    modelPanelNotice = "已清空当前节点的模型对话历史。";
-    renderTree();
-  });
-}
-
-async function runModelAgentsForNode(panel, node) {
-  modelRunQuestion = panel.querySelector(".modelQuestionInput")?.value.trim() || "";
-  const modelIds = [...panel.querySelectorAll(".modelRunOption input:checked")].map((input) => input.value);
-  if (!modelRunQuestion || !modelIds.length) {
-    modelPanelError = "需要填写问题并至少勾选一个模型。";
-    renderTree();
-    return;
-  }
-  modelPanelLoading = true;
-  modelPanelError = "";
-  modelPanelNotice = "";
-  renderTree();
-  const useKnowledgeSearch = els.kbUseForModels?.checked === true;
-  const includeWeb = els.kbUseWebSearch?.checked === true;
-  try {
-    const histories = {};
-    const sharedHistories = {};
-    const sharedContext = buildSharedModelContext(node.id);
-    for (const modelId of modelIds) {
-      histories[modelId] = buildModelConversationForApi(node.id, modelId);
-      sharedHistories[modelId] = sharedContext.filter((item) => item.modelId !== modelId);
-    }
-    const response = await fetch("/api/model-agents/run", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        nodeId: node.id,
-        treeId: viewTreeId,
-        modelIds,
-        question: modelRunQuestion,
-        useKnowledgeSearch,
-        includeWeb,
-        topK: KB_TOP_K,
-        webTopK: KB_WEB_TOP_K,
-        knowledgeContext: currentKnowledgeContextForModels(),
-        histories,
-        sharedHistories,
-        ...knowledgeRetrievalScope()
-      })
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "模型运行失败");
-    const runResults = Array.isArray(data.results) ? data.results : [];
-    const models = {};
-    for (const result of runResults) {
-      models[result.id] = {
-        answer: result.ok ? result.answer : "",
-        ok: result.ok === true,
-        error: result.ok ? "" : (result.error || "未知错误"),
-        elapsedMs: result.elapsedMs || 0,
-        toolEvents: Array.isArray(result.toolEvents) ? result.toolEvents : []
-      };
-    }
-    appendModelNodeTurn(node.id, {
-      question: modelRunQuestion,
-      includeWeb,
-      useKnowledgeSearch,
-      autoRetrieval: data.autoRetrieval || null,
-      models
-    });
-    const okCount = runResults.filter((item) => item.ok).length;
-    const toolCount = runResults.reduce((sum, item) => sum + (Array.isArray(item.toolEvents) ? item.toolEvents.length : 0), 0);
-    const autoCount = data.autoRetrieval?.resultCount || 0;
-    const knowledgeNote = useKnowledgeSearch
-      ? `，自动检索 ${autoCount} 条${toolCount ? `，模型追加检索 ${toolCount} 次` : ""}`
-      : "（未勾选侧栏「送入模型协作」，未自动检索）";
-    if (data.apiUnreachable) {
-      modelPanelError = "所选模型的 API 均不可达。请检查 .env 里 MODEL_AGENT_*_BASE_URL 对应的服务是否在线。";
-    }
-    const failureNote = okCount < runResults.length
-      ? `失败原因：${runResults.filter((item) => !item.ok).map((item) => `${item.name || item.id}: ${item.error || "未知错误"}`).join("；")}`
-      : "";
-    const snapshotNote = data.treeChangedDuringRun
-      ? `（运行期间 ${data.treePath || "当前任务树"} 有外部改动，不影响本轮回答；用的是开始快照 ${data.treeSnapshotHash || ""}）`
-      : "";
-    const parts = [`完成：${okCount}/${runResults.length} 个模型返回${knowledgeNote}`];
-    if (failureNote) parts.push(failureNote);
-    if (snapshotNote) parts.push(snapshotNote);
-    modelPanelNotice = parts.join("。");
-  } catch (error) {
-    modelPanelError = error.message;
-  } finally {
-    modelPanelLoading = false;
-    renderTree();
-  }
-}
-
 function startFloatingPanelDrag(event, panel, kind, nodeId, baseX, baseY) {
   if (event.button !== 0 || event.target.closest("button, input, textarea, select, a")) return;
   event.preventDefault();
@@ -1941,8 +1782,8 @@ function startFloatingPanelDrag(event, panel, kind, nodeId, baseX, baseY) {
   };
 
   function move(moveEvent) {
-    const left = Math.max(0, start.left + (moveEvent.clientX - start.pointerX) / graphView.scale);
-    const top = Math.max(0, start.top + (moveEvent.clientY - start.pointerY) / graphView.scale);
+    const left = start.left + (moveEvent.clientX - start.pointerX) / graphView.scale;
+    const top = start.top + (moveEvent.clientY - start.pointerY) / graphView.scale;
     panel.style.left = `${left}px`;
     panel.style.top = `${top}px`;
     floatingPanelOffsets[kind][nodeId] = { x: left - baseX, y: top - baseY };
@@ -1997,7 +1838,7 @@ function renderVersions() {
   if (!els.versionList) return;
   syncPaneSummaryBar();
   if (!versions.length) {
-    els.versionList.innerHTML = `<div class="versionEmpty">还没有历史版本。编辑时会自动维护顶部的「当前版本」快照。</div>`;
+    els.versionList.innerHTML = `<div class="versionEmpty">还没有历史版本。保存修改后，会保留可回看的不同版本。</div>`;
     return;
   }
   els.versionList.innerHTML = versions.map((item) => {
@@ -2007,8 +1848,8 @@ function renderVersions() {
       ? (item.mtimeMs ? formatVersionTimeFromMs(item.mtimeMs) : "编辑中")
       : formatVersionTime(item.createdAt);
     const title = isCurrent
-      ? "恢复到当前工作版本（误点历史版本时可点这里）"
-      : "点击回退到这个版本（会先保存当前版本快照）";
+      ? "只读查看当前版本"
+      : "只读回看；确认恢复后才会修改当前树";
     return `
     <button type="button" class="versionNode${isCurrent ? " isCurrent" : ""}" data-version="${attr(item.name)}" title="${title}">
       <span class="versionReason">${escapeHtml(reason)}</span>
@@ -2017,8 +1858,49 @@ function renderVersions() {
   `;
   }).join("");
   for (const button of els.versionList.querySelectorAll("[data-version]")) {
-    button.addEventListener("click", () => restoreVersion(button.dataset.version));
+    button.addEventListener("click", () => previewVersion(button.dataset.version));
   }
+}
+
+function versionViewContext() {
+  return {treeId:viewTreeId,sequence:treeLoadSequence,mode:workspaceMode,path:activeSubtreePath||''};
+}
+
+function isVersionViewCurrent(context) {
+  return context.treeId===viewTreeId && context.sequence===treeLoadSequence && context.mode===workspaceMode && context.path===(activeSubtreePath||'');
+}
+
+async function previewVersion(name) {
+  if (!name) return;
+  const context=versionViewContext();
+  let dialog=document.getElementById('versionPreviewDialog');
+  if (!dialog) {
+    dialog=document.createElement('dialog');dialog.id='versionPreviewDialog';dialog.className='versionPreviewDialog';
+    dialog.innerHTML=`<header><div><h2>版本回看</h2><p class="versionPreviewScope"></p></div><button type="button" class="versionPreviewClose" aria-label="关闭版本回看">×</button></header><div class="versionPreviewContent"></div><footer><span class="versionPreviewStatus" role="status"></span><button type="button" class="versionPreviewRestore">恢复此版本</button></footer>`;
+    document.body.append(dialog);dialog.querySelector('.versionPreviewClose').onclick=()=>dialog.close();
+  }
+  const request=(dialog.previewRequest||0)+1;dialog.previewRequest=request;
+  const content=dialog.querySelector('.versionPreviewContent'),restore=dialog.querySelector('.versionPreviewRestore'),status=dialog.querySelector('.versionPreviewStatus');
+  content.textContent='正在读取…';restore.disabled=true;status.textContent='只读预览，不会修改当前树';
+  dialog.querySelector('.versionPreviewScope').textContent=`${context.treeId} · ${context.mode==='subtree'?context.path:'主树'} · 仅此树文件的快照`;
+  if(!dialog.open)dialog.showModal();
+  try {
+    const query=new URLSearchParams({tree:context.treeId,name});
+    if(context.mode==='subtree')query.set('path',context.path);
+    const response=await fetch('/api/version?'+query);
+    if(!response.ok)throw new Error('无法读取此版本');
+    const data=await response.json();
+    if(dialog.previewRequest!==request||!dialog.open)return;
+    if(!isVersionViewCurrent(context)){dialog.close();return;}
+    content.innerHTML=renderMarkdownLite(data.markdown);
+    restore.disabled=name==='_current.md';
+    restore.onclick=async()=>{
+      if(!isVersionViewCurrent(context)){dialog.close();return;}
+      restore.disabled=true;
+      const restored=await restoreVersion(name,context);
+      if(restored)dialog.close();else {restore.disabled=false;status.textContent='恢复未完成，请查看保存状态';}
+    };
+  }catch(error){if(dialog.previewRequest===request){content.textContent=error.message;status.textContent='当前树未改动';}}
 }
 
 function formatVersionReason(reason) {
@@ -2045,6 +1927,7 @@ function formatVersionTimeFromMs(ms) {
 }
 
 async function writeCurrentVersionSnapshot(markdown) {
+  const context=versionViewContext();
   const response = await fetch(treeApiUrl("/api/current-version"), {
     method: "PUT",
     headers: { "content-type": "application/json" },
@@ -2052,6 +1935,7 @@ async function writeCurrentVersionSnapshot(markdown) {
   });
   if (!response.ok) throw new Error("Current version snapshot failed");
   const data = await response.json().catch(() => ({}));
+  if(!isVersionViewCurrent(context))return;
   if (Array.isArray(data.versions)) {
     versions = data.versions;
     renderVersions();
@@ -2067,7 +1951,7 @@ function scheduleCurrentVersionSnapshot() {
   }, 1200);
 }
 
-function ensureNodePositions() {
+function ensureNodePositions({ repairWideRow = false } = {}) {
   let index = 0;
   let changed = false;
   for (const node of nodes) {
@@ -2081,6 +1965,22 @@ function ensureNodePositions() {
     changed = true;
   }
   if (changed) repelOverlappingNodes();
+  const rootId = getTreeRootId();
+  if (rootId && (changed || repairWideRow)) {
+    const adjacency = buildSpanningTreeAdjacency(rootId);
+    const wideRow = [...adjacency.values()].some(ids => ids.length > 6 &&
+      new Set(ids.map(id => Math.round((nodes.find(n => n.id === id)?.y || 0) / 20))).size === 1);
+    if (wideRow || (changed && (TaskTreeLayout.hasNumberedOrderConflict({ nodes, adjacency })
+      || TaskTreeLayout.hasOverlappingPositions({nodes, widthOf:nodeWidthById, heightOf:nodeHeightById})))) {
+      const placements = TaskTreeLayout.layoutContourTree({
+        rootId, adjacency, widthOf: nodeWidthById, heightOf: layoutNodeHeightById,
+        aspectRatio: (els.graphViewport.clientWidth || 1000) / (els.graphViewport.clientHeight || 700),
+        defaults: { width: card.width, height: card.height }
+      });
+      for (const node of nodes) Object.assign(node, placements.get(node.id));
+      changed = true;
+    }
+  }
   return changed;
 }
 
@@ -2188,18 +2088,6 @@ async function persistTreeNow(reason, { backup = true } = {}) {
   setSaveState(data.flowSync?.changed ? `已保存 · 自动同步 ${data.flowSync.changed} 个 flow 状态` : "已保存");
 }
 
-async function saveSubtreeFile(relativePath, markdown, reason) {
-  const response = await fetch("/api/subtree-file", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ path: relativePath, markdown, reason, backup: true })
-  });
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
-    throw new Error(data.error || "保存子树文件失败");
-  }
-}
-
 async function deleteSubtreeFile(relativePath, reason) {
   const response = await fetch(`/api/subtree-file?path=${encodeURIComponent(relativePath)}&reason=${encodeURIComponent(reason || "将展开子树")}`, {
     method: "DELETE"
@@ -2208,64 +2096,6 @@ async function deleteSubtreeFile(relativePath, reason) {
     const data = await response.json().catch(() => ({}));
     throw new Error(data.error || "删除子树文件失败");
   }
-}
-
-async function foldSubtree(nodeId) {
-  const node = nodes.find((item) => item.id === nodeId);
-  if (!node || isNodeFolded(node)) return;
-  const subtreeIds = collectSubtreeNodeIds(nodeId);
-  const descendantCount = [...subtreeIds].filter((id) => id !== nodeId).length;
-  if (descendantCount <= 0) {
-    window.alert("该节点没有可折叠的后代子树（从根节点到其它节点不必经过此节点）。");
-    return;
-  }
-  if (!window.confirm(`折叠「${node.title}」及其 ${descendantCount} 个后代节点？\n子树将移到 subtrees/ 下的独立 md 文件，task-tree.md 只保留索引。`)) {
-    return;
-  }
-
-  const subtreeNodes = nodes.filter((item) => subtreeIds.has(item.id)).map((item) => ({ ...item, folded: false }));
-  const subtreeEdges = edges.filter((edge) => {
-    const endpoints = edge.endpoints.filter((id) => nodes.some((n) => n.id === id));
-    return endpoints.length === 2 && subtreeIds.has(endpoints[0]) && subtreeIds.has(endpoints[1]);
-  });
-  const subtreeFile = `subtrees/${nodeId}-subtree.md`;
-  const subtreeMarkdown = toSubtreeMarkdown(subtreeNodes, subtreeEdges, nodeId);
-  await saveSubtreeFile(subtreeFile, subtreeMarkdown, `将折叠子树${node.title}`);
-
-  nodes = nodes.filter((item) => !subtreeIds.has(item.id) || item.id === nodeId);
-  edges = edges.filter((edge) => {
-    const endpoints = edge.endpoints.filter((id) => nodes.some((n) => n.id === id) || subtreeIds.has(id));
-    if (endpoints.length !== 2) return true;
-    return !(subtreeIds.has(endpoints[0]) && subtreeIds.has(endpoints[1]));
-  });
-
-  const stub = nodes.find((item) => item.id === nodeId);
-  if (stub) {
-    stub.folded = true;
-    stub.subtreeFile = subtreeFile;
-    stub.subtreeCount = subtreeIds.size;
-    stub.approach = "";
-    stub.input = "";
-    stub.output = "";
-    stub.metrics = "";
-    stub.currentResult = "";
-    stub.rootCauseAnalysis = "";
-    stub.caseStudy = "";
-    stub.nextIdea = "";
-    stub.selectedSkills = "";
-    stub.problem = `[子树已折叠] 共 ${subtreeIds.size} 个节点（含本节点）→ ${subtreeFile}`;
-    stub.notes = `折叠索引：${subtreeFile}。Codex/Agent 只读 task-tree.md，不会读取子树文件。点击 ⊞ 可展开恢复。`;
-  }
-
-  for (const id of subtreeIds) {
-    if (currentFocusId === id) currentFocusId = nodeId;
-    if (nextFocusId === id) nextFocusId = nodeId;
-    neighborGuideVisibleIds.delete(id);
-    delete neighborHintOffsets[id];
-  }
-
-  await persistTreeNow(`将折叠子树${node.title}`);
-  renderTree();
 }
 
 async function unfoldSubtree(nodeId) {
@@ -2281,6 +2111,8 @@ async function unfoldSubtree(nodeId) {
 
   const parsed = parseMarkdown(data.markdown);
   const parsedIds = new Set(parsed.nodes.map((item) => item.id));
+  const previousNodes = nodes;
+  const previousEdges = edges;
 
   nodes = nodes.filter((item) => item.id !== nodeId);
   nodes.push(...parsed.nodes);
@@ -2294,9 +2126,73 @@ async function unfoldSubtree(nodeId) {
   edges.push(...parsed.edges);
   edges = normalizeEdges(edges, nodes);
 
-  await deleteSubtreeFile(node.subtreeFile, `将展开子树${node.title}`);
-  await persistTreeNow(`将展开子树${node.title}`);
+  try {
+    await persistTreeNow(`将展开子树${node.title}`);
+  } catch (error) {
+    nodes = previousNodes;
+    edges = previousEdges;
+    throw error;
+  }
   renderTree();
+  try {
+    await deleteSubtreeFile(node.subtreeFile, `将展开子树${node.title}`);
+  } catch (error) {
+    setSaveState(`子树已展开并保存；旧子树文件未清理：${error.message}`);
+  }
+}
+
+async function openSubtreeMembership(nodeId) {
+  if (offlineMode) throw new Error('离线快照不能改变子树归属，请打开项目后操作');
+  if(dirty||saveInFlightPromise)await saveTree();
+  const node=nodes.find(n=>n.id===nodeId);
+  if(!node)throw Error('所选节点已不存在');
+  const context={treeId:viewTreeId,foldRoot:nodeId,...(workspaceMode==='subtree'?{parentPath:activeSubtreePath}:{})};
+  const dialog=document.createElement('dialog');
+  dialog.className='subtreeMembershipDialog';dialog.setAttribute('aria-label','管理子树范围');
+  dialog.innerHTML=`<header><h2>管理子树范围</h2><button type="button" data-membership-close aria-label="关闭范围选择">×</button></header><p>勾选的节点放进「${escapeHtml(node.title||nodeId)}」子树；取消勾选则留在或移回当前画布。折叠分支连同内部内容一起移动，关系和文字保留。</p><input type="search" aria-label="搜索范围中的节点" placeholder="搜索节点名称或编号"><div class="subtreeMembershipList"></div><div role="status" aria-live="polite">正在读取当前范围…</div><footer><button type="button" data-membership-cancel>取消</button><button type="button" data-membership-preview>预览调整</button><button type="button" data-membership-save disabled>保存范围</button></footer>`;
+  document.body.append(dialog);dialog.showModal();
+  const list=dialog.querySelector('.subtreeMembershipList'),status=dialog.querySelector('[role=status]');
+  const previewButton=dialog.querySelector('[data-membership-preview]'),save=dialog.querySelector('[data-membership-save]');
+  let view,preview,busy=false,selection=new Set();
+  const close=()=>{if(!busy)dialog.close();};
+  dialog.querySelector('[data-membership-close]').onclick=close;dialog.querySelector('[data-membership-cancel]').onclick=close;
+  dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  const request=async(action,extra={})=>{
+    const response=await fetch('/api/subtree-file/membership',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...context,action,...extra})});
+    const data=await response.json();if(!response.ok)throw Error(data.error||`HTTP ${response.status}`);return data;
+  };
+  const notice=(text,invalid=false)=>{status.textContent=text;status.dataset.invalid=String(invalid);};
+  const setBusy=value=>{busy=value;for(const input of dialog.querySelectorAll('button,input'))input.disabled=value||input.dataset.membershipLocked==='true';save.disabled=value||!preview?.ok;};
+  const render=()=>{
+    const query=dialog.querySelector('input[type=search]').value.toLowerCase();list.replaceChildren();
+    for(const item of view.nodes){
+      if(query&&!`${item.title} ${item.id}`.toLowerCase().includes(query))continue;
+      const row=document.createElement('label');row.className='subtreeMembershipRow';
+      const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.checked=selection.has(item.id);checkbox.disabled=item.locked;checkbox.dataset.membershipLocked=String(item.locked);checkbox.dataset.membershipNode=item.id;
+      const content=document.createElement('span'),title=document.createElement('strong'),detail=document.createElement('small');
+      title.textContent=`${item.title} · ${item.id}`;detail.textContent=`${item.location==='child'?'当前在子树内':'当前在外层画布'}${item.folded?' · 包含折叠子树':''}${item.locked?' · 画布根不能移入':''}${item.problem?' — '+item.problem:''}`;
+      content.append(title,detail);row.append(checkbox,content);list.append(row);
+      checkbox.onchange=()=>{if(checkbox.checked)selection.add(item.id);else selection.delete(item.id);preview=null;save.disabled=true;notice(`已选择 ${selection.size} 个内部节点，请预览后保存。`);};
+    }
+  };
+  dialog.querySelector('input[type=search]').oninput=()=>{if(view)render();};
+  previewButton.onclick=async()=>{
+    if(busy||!view)return;setBusy(true);
+    try {preview=await request('preview',{childNodeIds:[...selection]});notice(preview.ok?`将移入 ${preview.movedIn.length} 个、移出 ${preview.movedOut.length} 个；保存后子树包含 ${preview.childCount} 个内部节点。\n移入：${preview.movedIn.join('、')||'无'}\n移出：${preview.movedOut.join('、')||'无'}`:preview.blockers.join('\n'),!preview.ok);}
+    catch(error){preview=null;notice(error.message,true);}finally{setBusy(false);render();}
+  };
+  save.onclick=async()=>{
+    if(busy||!preview?.ok)return;setBusy(true);
+    try {
+      if(context.treeId!==viewTreeId||(context.parentPath||'')!==(activeSubtreePath||''))throw Error('画布已切换，请重新打开范围选择');
+      const result=await request('apply',{childNodeIds:[...selection],revision:preview.revision});
+      dialog.close();treeMarkdownCache.delete(context.treeId);await loadTree();
+      setSaveState(`子树范围已保存 · 移入 ${result.movedIn.length} 个，移出 ${result.movedOut.length} 个`);
+    }catch(error){preview=null;notice(error.message+'；可关闭后重新打开读取最新范围。',true);}finally{setBusy(false);}
+  };
+  try {view=await request('read');if(!dialog.isConnected)return;selection=new Set(view.nodes.filter(item=>item.selected&&!item.locked).map(item=>item.id));render();notice(`当前子树 ${view.nodes.filter(item=>item.location==='child').length} 个内部节点；勾选后预览调整。`);}
+  catch(error){notice(error.message,true);previewButton.disabled=true;}
 }
 
 function buildSubtreeWorkerPrompt(node) {
@@ -2326,11 +2222,24 @@ function workspaceEntryNode() {
     || (foldedNodes.length === 1 ? foldedNodes[0] : null);
 }
 
+function workspaceTopicTitle(snapshot) {
+  const list=snapshot?.nodes || nodes;
+  const rootId=snapshot?snapshot.activeSubtreeFoldRoot:activeSubtreeFoldRoot;
+  const root=list.find(node=>node.id===rootId)||list.find(node=>node.id==='ROOT')||list[0];
+  const title=String(root?.title||'').trim();
+  return title&&!/^(?:子树|分支|新节点|未命名)$/i.test(title)?title:String(root?.problem||'').trim()||root?.id||'当前主题';
+}
+
 function renderWorkspaceBanner() {
   if (!els.workspaceBanner) return;
   const inSubtree = workspaceMode === "subtree" && activeSubtreePath;
   const entry = inSubtree ? null : workspaceEntryNode();
   els.workspaceBanner.setAttribute('aria-busy', String(workspaceSwitchInFlight));
+  if(els.workspaceTopic){
+    els.workspaceTopic.hidden=!inSubtree;
+    els.workspaceTopic.textContent=inSubtree?workspaceTopicTitle():'';
+    els.workspaceTopic.title=inSubtree?workspaceTopicTitle():'';
+  }
   if (els.workspaceBannerEnterBtn) {
     els.workspaceBannerEnterBtn.hidden = Boolean(inSubtree);
     els.workspaceBannerEnterBtn.disabled = workspaceSwitchInFlight || !entry;
@@ -2339,11 +2248,13 @@ function renderWorkspaceBanner() {
   if (els.workspaceBannerExitBtn) {
     els.workspaceBannerExitBtn.hidden = !inSubtree;
     els.workspaceBannerExitBtn.disabled = workspaceSwitchInFlight;
-    els.workspaceBannerExitBtn.title = `返回主树（当前子树：${activeSubtreePath}）`;
+    const parent = workspaceSnapshots.at(-1);
+    els.workspaceBannerExitBtn.textContent = '← 返回上一层';
+    els.workspaceBannerExitBtn.title = `返回上一层：${parent?.activeSubtreePath ? workspaceTopicTitle(parent) : currentTreeEntry()?.title || '主树'}`;
   }
   if (els.subtitle) {
     els.subtitle.textContent = inSubtree
-      ? `子树工作区 · ${activeSubtreePath}`
+      ? `当前主题 · ${workspaceTopicTitle()}`
       : "Markdown-backed shared task memory";
   }
   if (els.versionState && inSubtree) {
@@ -2354,8 +2265,8 @@ function renderWorkspaceBanner() {
     if (inSubtree) els.workspaceBannerOpenBtn.href = window.location.href;
   }
   if (els.activeMethodBadge && inSubtree) {
-    els.activeMethodBadge.textContent = '子树 · 独立编辑';
-    els.activeMethodBadge.title = '编辑、透镜、排版和节点执行使用当前子树；保存不展开主树';
+    els.activeMethodBadge.textContent = workspaceTopicTitle();
+    els.activeMethodBadge.title = `当前主题：${workspaceTopicTitle()}；保存到 ${activeSubtreePath}`;
   }
   if (els.saveBtn) els.saveBtn.title = inSubtree ? `保存到 ${activeSubtreePath}` : '保存当前任务树';
 }
@@ -2385,10 +2296,14 @@ async function animateWorkspaceChange(direction, update) {
 async function switchWorkspace(direction, operation) {
   if (workspaceSwitchInFlight) return false;
   workspaceSwitchInFlight = true;
+  // Invalidate reads before awaiting the child or its transition animation.
+  // Aborting saves work; the generation and workspace guards own correctness.
+  treeLoadSequence++;
+  treeLoadController?.abort();
   els.graphPane.inert = true;
   els.graphPane.setAttribute('aria-busy', 'true');
   els.workspaceSwitchStatus.hidden = false;
-  els.workspaceSwitchStatus.textContent = direction === 'enter' ? '正在进入子树…' : '正在返回主树…';
+  els.workspaceSwitchStatus.textContent = direction === 'enter' ? '正在进入子树…' : '正在返回上一层…';
   renderWorkspaceBanner();
   try {
     await operation();
@@ -2402,15 +2317,41 @@ async function switchWorkspace(direction, operation) {
   }
 }
 
-async function enterSubtreeWorkspace(node) {
+async function resolveSubtreeWorkspace(node, markdown) {
+  const seen = new Set([node.subtreeFile]);
+  let destination = node;
+  let skipped = 0;
+  while (true) {
+    const parsed = parseMarkdown(markdown);
+    const child = TaskTreePresentation.transparentChild(parsed, destination.id);
+    if (!child || seen.has(child.subtreeFile)) break;
+    let nextMarkdown;
+    if (offlineMode) nextMarkdown = window.__taskTreeOffline.subtrees[child.subtreeFile];
+    else {
+      const response = await fetch(`/api/subtree-file?path=${encodeURIComponent(child.subtreeFile)}`);
+      if (!response.ok) break; // Keep the reachable shell if its destination is unavailable.
+      nextMarkdown = (await response.json()).markdown;
+    }
+    if (typeof nextMarkdown !== 'string') break;
+    seen.add(child.subtreeFile);
+    destination = child;
+    markdown = nextMarkdown;
+    skipped++;
+  }
+  return {node: destination, markdown, skipped};
+}
+
+async function enterSubtreeWorkspace(node, { prefetchedMarkdown } = {}) {
   if (!node) throw new Error("请先选择一个折叠子树节点");
   if (!node.subtreeFile) throw new Error(`节点「${node.title || node.id}」没有子树文件`);
   if (!isNodeFolded(node)) throw new Error(`节点「${node.title || node.id}」不是折叠子树`);
   const switched = await switchWorkspace('enter', async () => {
     if (dirty) await saveTree();
     const lensWasOpen = focusLensOpen;
-    if (workspaceMode === "main") {
-      mainWorkspaceSnapshot = {
+    const snapshot = {
+        workspaceMode,
+        activeSubtreePath,
+        activeSubtreeFoldRoot,
         markdown: toMarkdown(nodes, edges),
         nodes: structuredClone(nodes),
         edges: structuredClone(edges),
@@ -2428,20 +2369,25 @@ async function enterSubtreeWorkspace(node) {
         focusLensOpen,
         focusLensId
       };
+    let markdown = prefetchedMarkdown;
+    if (typeof markdown !== "string") {
+      const response = await fetch(`/api/subtree-file?path=${encodeURIComponent(node.subtreeFile)}`);
+      const data = await response.json();
+      if (response.status === 404) throw new Error(`子树文件不存在：${node.subtreeFile}；请恢复文件后重试`);
+      if (!response.ok) throw new Error(data.error || "读取子树失败");
+      markdown = data.markdown;
     }
-    const response = await fetch(`/api/subtree-file?path=${encodeURIComponent(node.subtreeFile)}`);
-    const data = await response.json();
-    if (response.status === 404) throw new Error(`子树文件不存在：${node.subtreeFile}；请恢复文件后重试`);
-    if (!response.ok) throw new Error(data.error || "读取子树失败");
+    const resolved = await resolveSubtreeWorkspace(node, markdown);
     await animateWorkspaceChange('enter', () => {
+      // Commit a parent only after the child has loaded successfully.
+      workspaceSnapshots.push(snapshot);
       workspaceMode = "subtree";
-      activeSubtreePath = node.subtreeFile;
-      activeSubtreeFoldRoot = node.id;
-      modelPanelNodeId = null;
+      activeSubtreePath = resolved.node.subtreeFile;
+      activeSubtreeFoldRoot = resolved.node.id;
       skillPanelNodeId = null;
       editNodeId = null;
       ioPreviewNodeId = null;
-      loadFromMarkdown(data.markdown, { skipUserGraphStateLock: true, skipRestoreSave: true, markSaved: true });
+      loadFromMarkdown(resolved.markdown, { skipUserGraphStateLock: true, skipRestoreSave: true, markSaved: true });
       const url = new URL(window.location.href);
       url.searchParams.set("subtree", activeSubtreePath);
       window.history.replaceState({}, "", url);
@@ -2449,7 +2395,7 @@ async function enterSubtreeWorkspace(node) {
       renderTreeSwitcher();
       renderTree();
       fitGraphToViewport();
-      if (lensWasOpen) openFocusLens(node.id);
+      if (lensWasOpen) openFocusLens(resolved.node.id);
     });
     await loadVersions();
     setSaveState(`已进入子树：${activeSubtreePath}`);
@@ -2461,15 +2407,17 @@ async function enterSubtreeWorkspace(node) {
 async function exitSubtreeWorkspace() {
   if (workspaceMode !== "subtree") return;
   const sourceNodeId = activeSubtreeFoldRoot;
+  let refreshError = '';
   const switched = await switchWorkspace('exit', async () => {
     if (dirty) await saveTree();
-    const snapshot = mainWorkspaceSnapshot;
+    const snapshot = workspaceSnapshots.at(-1);
     await animateWorkspaceChange('exit', async () => {
-      workspaceMode = "main";
-      activeSubtreePath = "";
-      activeSubtreeFoldRoot = "";
+      workspaceMode = snapshot?.workspaceMode || "main";
+      activeSubtreePath = snapshot?.activeSubtreePath || "";
+      activeSubtreeFoldRoot = snapshot?.activeSubtreeFoldRoot || "";
       const url = new URL(window.location.href);
-      url.searchParams.delete("subtree");
+      if (activeSubtreePath) url.searchParams.set("subtree", activeSubtreePath);
+      else url.searchParams.delete("subtree");
       window.history.replaceState({}, "", url);
       if (snapshot) {
         closeFocusLens({ locate: false });
@@ -2489,22 +2437,74 @@ async function exitSubtreeWorkspace() {
         Object.assign(graphView, snapshot.graphView);
         selectedId = snapshot.selectedId;
         dirty = false;
+        if (!offlineMode) {
+          try {
+            const url = workspaceMode === 'subtree'
+              ? `/api/subtree-file?path=${encodeURIComponent(activeSubtreePath)}` : treeApiUrl('/api/tree');
+            const response = await fetch(url, {cache:'no-store'});
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const latest = await response.json();
+            loadFromMarkdown(latest.markdown, {skipUserGraphStateLock:true, skipRestoreSave:true, markSaved:true});
+            if (workspaceMode === 'main') treeMarkdownCache.set(viewTreeId, {markdown: latest.markdown, loadedAt: Date.now()});
+            Object.assign(graphView, snapshot.graphView);
+            selectedId = nodes.some(node => node.id === snapshot.selectedId) ? snapshot.selectedId : nodes[0]?.id;
+          } catch (error) {
+            refreshError = error.message;
+            console.warn('返回上一层时刷新失败，保留原视图', error);
+          }
+        }
       } else {
         await loadTree();
       }
-      mainWorkspaceSnapshot = null;
+      workspaceSnapshots.pop();
       renderWorkspaceBanner();
       renderTreeSwitcher();
       renderTree();
       if (snapshot?.focusLensOpen) openFocusLens(snapshot.focusLensId);
     });
     await loadVersions();
-    setSaveState("已返回主树");
+    setSaveState(`已返回上一层：${activeSubtreePath || '主树'}${refreshError ? `；同步失败，保留原视图（${refreshError}）` : ''}`);
   });
   if (switched) {
     const sourceCard = els.nodesLayer.querySelector(`[data-node-id="${CSS.escape(sourceNodeId)}"]`);
-    (sourceCard?.querySelector('[data-action="edit-subtree"]') || els.workspaceBannerEnterBtn).focus({ preventScroll: true });
+    (sourceCard?.querySelector('[data-action="edit-subtree"]')
+      || (workspaceMode === 'subtree' ? els.workspaceBannerExitBtn : els.workspaceBannerEnterBtn)).focus({ preventScroll: true });
   }
+}
+
+async function findSubtreeWorkspaceRoute(mainMarkdown, targetPath, targetMarkdown) {
+  // Direct links have no in-memory return stack. Recover actual SubtreeFile
+  // ownership rather than guessing parents from filenames or node IDs.
+  const visited = new Set();
+  const failures = [];
+  async function visit(markdown) {
+    const links = parseMarkdown(markdown).nodes.filter(node => isNodeFolded(node) && node.subtreeFile);
+    for (const node of links) {
+      const path = node.subtreeFile.replace(/\\/g, '/');
+      if (path === targetPath) return [{node, markdown: targetMarkdown}];
+    }
+    for (const node of links) {
+      const path = node.subtreeFile.replace(/\\/g, '/');
+      if (visited.has(path)) continue;
+      visited.add(path);
+      let childMarkdown;
+      try {
+        const response = await fetch(`/api/subtree-file?path=${encodeURIComponent(path)}`, {cache:'no-store'});
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || '读取子树失败');
+        childMarkdown = data.markdown;
+      } catch (error) {
+        failures.push(`${path}：${error.message}`);
+        continue;
+      }
+      const route = await visit(childMarkdown);
+      if (route) return [{node, markdown:childMarkdown}, ...route];
+    }
+    return null;
+  }
+  const route = await visit(mainMarkdown);
+  if (!route && failures.length) throw new Error(`无法确认子树的上一层：${failures.join('；')}`);
+  return route;
 }
 
 async function persistSubtreeNow(reason, { backup = true } = {}) {
@@ -2512,12 +2512,13 @@ async function persistSubtreeNow(reason, { backup = true } = {}) {
   const response = await fetch("/api/subtree-file", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ path: activeSubtreePath, markdown, reason, backup })
+    body: JSON.stringify({ path: activeSubtreePath, markdown, reason, backup, treeId: viewTreeId })
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     throw new Error(data.error || "保存子树失败");
   }
+  subtreePresentations.set(activeSubtreePath, parseMarkdown(markdown));
   lastSavedMarkdown = markdown;
   lastLoadedMarkdown = markdown;
   dirty = false;
@@ -2537,7 +2538,7 @@ function workspaceMarkdown() {
 
 function workspaceSaveRequest(markdown, reason, backup = false) {
   return workspaceMode === 'subtree'
-    ? { url: '/api/subtree-file', method: 'POST', body: { path: activeSubtreePath, markdown, reason, backup } }
+    ? { url: '/api/subtree-file', method: 'POST', body: { path: activeSubtreePath, markdown, reason, backup, treeId: viewTreeId } }
     : { url: treeApiUrl('/api/tree'), method: 'PUT', body: { markdown, reason, backup, source: 'ui', treeId: viewTreeId } };
 }
 
@@ -2565,6 +2566,11 @@ function coreNodeSummary(node, { compact = true } = {}) {
   `;
 }
 
+function selectionFieldAttr(label) {
+  const field = ({问题:"problem",思路:"approach",结果:"currentResult",评价:"metrics",评价标准:"metrics",批注:"notes",说明:"notes",背景:"notes",输入:"input",输出:"output",根因:"rootCauseAnalysis",案例:"caseStudy",代码与证据:"codeLoc"})[label];
+  return field ? ` data-node-text-field="${field}"` : "";
+}
+
 function coreSummaryRow(label, value, maxChars = null) {
   const raw = String(value || "").replace(/\s+/g, " ").trim();
   const text = maxChars ? clipCardText(raw, maxChars) : raw;
@@ -2573,23 +2579,24 @@ function coreSummaryRow(label, value, maxChars = null) {
   return `
     <span class="coreSummaryRow">
       <span class="coreSummaryLabel">${label}</span>
-      <span class="coreSummaryText${missing ? " muted" : ""}"${fullTitle}>${escapeHtml(text || "未填写")}</span>
+      <span class="coreSummaryText${missing ? " muted" : ""}"${missing ? "" : selectionFieldAttr(label)}${fullTitle}>${escapeHtml(text || "未填写")}</span>
     </span>
   `;
 }
 
 function renderNodeCard(node) {
+  if (node.id !== editNodeId) node = presentedNode(node);
   const isEditing = node.id === editNodeId;
   const folded = isNodeFolded(node);
-  const foldBtn = !isViewingActiveMethodTree() ? "" : folded
+  const foldBtn = folded
     ? `<button type="button" data-action="toggle-fold" class="foldBtn active" title="展开子树">⊞</button>`
-    : `<button type="button" data-action="toggle-fold" class="foldBtn" title="折叠子树到独立 md">⊟</button>`;
+    : `<button type="button" data-action="toggle-fold" class="foldBtn" title="选择子树范围并折叠" aria-label="管理子树范围">⊟</button>`;
   if (!isEditing && folded) {
     const workerPrompt = buildSubtreeWorkerPrompt(node);
     return `
       <span class="nodeCardHeader">
         <span class="headerFields">
-          <span class="nodeTitle">${escapeHtml(node.title)}</span>
+          <span class="nodeTitle" data-node-text-field="title">${escapeHtml(node.title)}</span>
           ${completionBadge(node)}
           <span class="foldBadge">折叠 · ${Number(node.subtreeCount) || 0} 节点</span>
           <span class="connector" data-connector="${attr(node.id)}" title="从这里拖到另一个节点连接点"></span>
@@ -2607,6 +2614,7 @@ function renderNodeCard(node) {
         </span>
       </span>
       <div class="subtreeNavigation">
+        <button type="button" data-action="manage-subtree" class="subtreeToggleButton">管理范围</button>
         <button type="button" data-action="toggle-fold" class="subtreeToggleButton" title="展开子树">展开子树</button>
         <button type="button" data-action="edit-subtree" class="subtreeEnterButton" title="直接切换到这棵子树，不展开主树">去到子树 →</button>
       </div>
@@ -2629,7 +2637,7 @@ function renderNodeCard(node) {
       return `
         <span class="nodeCardHeader">
           <span class="headerFields">
-            <span class="nodeTitle">${escapeHtml(node.title)}</span>
+            <span class="nodeTitle" data-node-text-field="title">${escapeHtml(node.title)}</span>
             ${completionBadge(node)}
             <span class="connector" data-connector="${attr(node.id)}" title="从这里拖到另一个节点连接点"></span>
           </span>
@@ -2646,7 +2654,7 @@ function renderNodeCard(node) {
             <button type="button" data-action="delete" title="删除节点">×</button>
           </span>
         </span>
-        ${modelCollabBar(node)}
+
         ${coreNodeSummary(node)}
         ${compactNodeDetails(node)}
         ${nodeTaskDetailBox(node)}
@@ -2658,7 +2666,7 @@ function renderNodeCard(node) {
     return `
       <span class="nodeCardHeader">
         <span class="headerFields">
-          <span class="nodeTitle">${escapeHtml(node.title)}</span>
+          <span class="nodeTitle" data-node-text-field="title">${escapeHtml(node.title)}</span>
           ${completionBadge(node)}
           <span class="connector" data-connector="${attr(node.id)}" title="从这里拖到另一个节点连接点"></span>
         </span>
@@ -2675,7 +2683,7 @@ function renderNodeCard(node) {
           <button type="button" data-action="delete" title="删除节点">×</button>
         </span>
       </span>
-      ${modelCollabBar(node)}
+
       ${coreNodeSummary(node, { compact: false })}
       ${readRow("评价", node.metrics)}
       ${readRow("批注", node.notes)}
@@ -2708,7 +2716,8 @@ function renderNodeCard(node) {
         <button type="button" data-action="delete" title="删除节点">×</button>
       </span>
     </span>
-    ${modelCollabBar(node)}
+    <button type="button" class="finishNodeEdit" data-action="finish-edit">完成编辑</button>
+
     ${editRow("问题", "problem", node.problem)}
     ${editRow("思路", "approach", node.approach)}
     ${editRow("评价", "metrics", node.metrics)}
@@ -2832,15 +2841,43 @@ async function handleSubtreeAction(action, nodeId) {
     await enterSubtreeWorkspace(node);
     return;
   }
+  if (action === "manage-subtree") return openSubtreeMembership(nodeId);
   if (action !== "toggle-fold") return;
-  if (workspaceMode === "subtree") {
-    setSaveState("子树工作区内请先「返回主树」再展开/折叠");
+  if (offlineMode) {
+    const key=`${activeSubtreePath||'main'}:${nodeId}`;
+    const saved=offlineFoldViews.get(key);
+    if (saved) {
+      nodes=saved.nodes;edges=saved.edges;offlineFoldViews.delete(key);
+    } else if (isNodeFolded(node)) {
+      const markdown=window.__taskTreeOffline.subtrees[node.subtreeFile];
+      if(typeof markdown!=='string')throw Error('此子树未包含在快照内');
+      const parsed=parseMarkdown(markdown);
+      offlineFoldViews.set(key,structuredClone({nodes,edges}));
+      const ids=new Set(parsed.nodes.map(n=>n.id));
+      for(const root of parsed.nodes)if(root.id===nodeId){root.folded=false;root.subtreeFile='';}
+      nodes=[...nodes.filter(n=>!ids.has(n.id)),...parsed.nodes];
+      edges=normalizeEdges([...edges,...parsed.edges],nodes);
+    } else {
+      const ids=collectSubtreeNodeIds(nodeId);
+      if(ids.size<2){setSaveState('这个节点没有可折叠的分支');return;}
+      const snapshot=structuredClone({nodes,edges});offlineFoldViews.set(key,snapshot);
+      const file=`offline/${encodeURIComponent(key)}.md`;
+      window.__taskTreeOffline.subtrees[file]=toSubtreeMarkdown(nodes.filter(n=>ids.has(n.id)),edges.filter(e=>e.endpoints.every(id=>ids.has(id))),nodeId);
+      nodes=nodes.filter(n=>n.id===nodeId||!ids.has(n.id));
+      edges=edges.filter(e=>e.endpoints.every(id=>nodes.some(n=>n.id===id)));
+      const stub=nodes.find(n=>n.id===nodeId);stub.folded=true;stub.subtreeFile=file;
+    }
+    renderTree();return;
+  }
+  if (workspaceMode === "subtree" && isNodeFolded(node)) {
+    setSaveState("调整归属请使用管理范围；完整展开请先返回上一层");
     return;
   }
   if (!node) throw new Error(`找不到节点：${nodeId}`);
   if (isNodeFolded(node)) await unfoldSubtree(nodeId);
-  else await foldSubtree(nodeId);
+  else await openSubtreeMembership(nodeId);
 }
+const offlineFoldViews=new Map();
 
 function nextIdeaBox(node) {
   return `
@@ -3012,14 +3049,80 @@ async function probeServerFeatures() {
   }
 }
 
+function projectRuntimeUrl(payload) {
+  const url = new URL(payload.url, window.location.href);
+  if (payload.updatePending && payload.desiredRevision) {
+    url.searchParams.set('expectedRuntimeRevision', payload.desiredRevision);
+  } else if (payload.updatePending) {
+    url.searchParams.set('runtimeUpdatePending', '1');
+  }
+  return url.href;
+}
+
+function renderRuntimeUpdateStatus(project) {
+  const url = new URL(window.location.href);
+  const expected = url.searchParams.get('expectedRuntimeRevision');
+  const unknownTarget = url.searchParams.get('runtimeUpdatePending') === '1';
+  const verifiedCurrent = project.updatePending === false && project.desiredRevision && project.runtimeRevision === project.desiredRevision;
+  const pending = project.updatePending === true || !project.runtimeRevision || (expected && project.runtimeRevision !== expected) || (unknownTarget && !verifiedCurrent);
+  let banner = document.getElementById('runtimeUpdateWarning');
+  if (!pending) {
+    banner?.remove();
+    if (expected || unknownTarget) {
+      url.searchParams.delete('expectedRuntimeRevision');
+      url.searchParams.delete('runtimeUpdatePending');
+      history.replaceState(null, '', url.href);
+    }
+    return;
+  }
+  if (!banner) {
+    banner = document.createElement('aside');
+    banner.id = 'runtimeUpdateWarning';
+    banner.className = 'runtimeUpdateWarning';
+    banner.setAttribute('role', 'status');
+    document.body.append(banner);
+  }
+  banner.textContent = project.runtimeRevision && !unknownTarget
+    ? '后台更新尚未生效：现有任务与成果保留，新版并发修复还未加载。空闲后重新打开项目核对更新。'
+    : '后台版本无法核对：现有任务与成果保留，不能确认新版并发修复已生效。空闲后重新打开项目核对更新。';
+}
+
+let backendProbePromise = null;
+let backendProbeFailures = 0;
+
+function renderBackendConnectionState(error) {
+  let status = document.getElementById('backendConnectionState');
+  if (!error) {
+    backendProbeFailures = 0;
+    if (status) { status.hidden = true; status.textContent = ''; status.title = ''; }
+    return;
+  }
+  if (!status) {
+    status = document.createElement('span');
+    status.id = 'backendConnectionState';
+    status.setAttribute('role', 'status');
+    els.saveState.insertAdjacentElement('afterend', status);
+  }
+  backendProbeFailures++;
+  status.hidden = false;
+  status.textContent = backendProbeFailures > 1 ? '后台连接中断，正在重连' : '连接重试中';
+  status.title = `/api/project · ${error.name === 'TimeoutError' ? '4 秒内未完成连接检查' : error.message}`;
+}
+
 async function probeBackendConnection() {
+  if (document.hidden) return false;
+  if (backendProbePromise) return backendProbePromise;
+  backendProbePromise = probeBackendConnectionOnce().finally(() => { backendProbePromise = null; });
+  return backendProbePromise;
+}
+
+async function probeBackendConnectionOnce() {
   try {
     const response = await fetch("/api/project", { cache: "no-store", signal: AbortSignal.timeout(4000) });
-    if (!response.ok) {
-      setSaveState(formatApiFetchError(null, response, "后台连接"));
-      return false;
-    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const project = await response.json();
+    renderBackendConnectionState(null);
+    renderRuntimeUpdateStatus(project);
     if (els.projectSwitchName && project.name) {
       els.projectSwitchName.textContent = project.name;
       els.projectSwitchBtn?.setAttribute("title", `${project.root} · 切换使用本 IDE 的项目与对话`);
@@ -3027,11 +3130,9 @@ async function probeBackendConnection() {
     window.taskTreeRemote?.setProject(project);
     return true;
   } catch (error) {
-    setSaveState(formatApiFetchError(error, null, "后台连接"));
-    if (els.knowledgeState) {
-      knowledgeError = formatApiFetchError(error, null, "知识库");
-      renderKnowledgePanel();
-    }
+    // A liveness probe does not say whether a tree save or knowledge query failed.
+    // Keep their state intact; the next scheduled probe clears this warning.
+    renderBackendConnectionState(error);
     return false;
   }
 }
@@ -3073,7 +3174,7 @@ function readRow(label, value) {
   return `
     <span class="cardRow">
       <span class="cardLabel">${label}</span>
-      <span class="readText">${escapeHtml(value || "未填写")}</span>
+      <span class="readText"${value ? selectionFieldAttr(label) : ""}>${escapeHtml(value || "未填写")}</span>
     </span>
   `;
 }
@@ -3107,6 +3208,7 @@ function syncNodeCardCompactButton() {
 }
 
 function toggleNodeCardCompact() {
+  editNodeId = null;
   nodeCardCompact = !nodeCardCompact;
   try {
     localStorage.setItem(NODE_CARD_COMPACT_STORAGE_KEY, nodeCardCompact ? "1" : "0");
@@ -3134,7 +3236,7 @@ async function loadNodeTaskDetail(file) {
   entry.pending=(async()=>{
     try {
       // Unlike file previews, this endpoint returns the entire file, no maxChars.
-      const response=await fetch(`/api/file?path=${encodeURIComponent(file)}`);
+      const response=await fetch(`/api/file?path=${encodeURIComponent(file)}&raw=1`);
       const text=await response.text();
       if(!response.ok)throw new Error(text||`HTTP ${response.status}`);
       const data=JSON.parse(text);
@@ -3287,6 +3389,7 @@ function wireIoPreviewLinks(container) {
 }
 
 function loadIoFileSnapshots(container) {
+  if (offlineMode) return;
   const filePaths = unique([...container.querySelectorAll(".ioFileSnapshot[data-file-path]")]
     .map((item) => item.getAttribute("data-file-path"))
     .filter(Boolean));
@@ -3317,9 +3420,13 @@ async function loadIoFilePreview(filePath) {
 
 async function openWorkspaceFile(filePath) {
   if (!filePath) return;
+  if(/\.(?:html?|png|jpe?g|gif|webp|avif|svg)$/i.test(filePath)){
+    window.open(`/api/file?path=${encodeURIComponent(filePath)}`,'_blank','noopener');
+    setSaveState(`已打开 ${filePath}`);return;
+  }
   setSaveState(`正在打开 ${filePath}...`);
   try {
-    const response = await fetch(`/api/file?path=${encodeURIComponent(filePath)}`);
+    const response = await fetch(`/api/file?path=${encodeURIComponent(filePath)}&raw=1`);
     const body = await response.text();
     if (!response.ok) {
       setSaveState(`无法打开 ${filePath}`);
@@ -3397,27 +3504,6 @@ function detectFilePath(value) {
   return detectFilePaths(value)[0] || "";
 }
 
-function buildSharedModelContext(nodeId) {
-  const items = [];
-  for (const turn of modelNodeTurns[nodeId] || []) {
-    items.push({
-      modelId: "user",
-      modelName: "用户",
-      role: "user",
-      content: turn.question
-    });
-    for (const [modelId, entry] of Object.entries(turn.models || {})) {
-      const agent = modelAgents.find((item) => item.id === modelId);
-      items.push({
-        modelId,
-        modelName: agent?.name || modelId,
-        role: "assistant",
-        content: entry.ok ? entry.answer : `运行失败：${entry.error || "未知错误"}`
-      });
-    }
-  }
-  return items;
-}
 
 function editRow(label, field, value, kind = "textarea") {
   const control = kind === "input"
@@ -3583,6 +3669,11 @@ function startEdgeLabelDrag(event, edgeId, label) {
 }
 
 function wireNodeCard(nodeCard, nodeId) {
+  nodeCard.querySelector("[data-action='finish-edit']")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    editNodeId = null;
+    renderTree();
+  });
   nodeCard.querySelector('[data-action="materials"]')?.addEventListener('click', event => {
     event.stopPropagation(); void openNodeMaterials(nodeId);
   });
@@ -3605,7 +3696,10 @@ function wireNodeCard(nodeCard, nodeId) {
   });
 
   nodeCard.addEventListener("dblclick", (event) => {
-    if (event.target.closest("button, .connector")) return;
+    // Double-clicking the title is how a node enters edit; other text fields
+    // keep their own editing surface and must not be swallowed by this handler.
+    if (event.target.closest("button, .connector, [data-node-text-field]:not(.nodeTitle)")) return;
+    if (offlineMode) { openFocusLens(nodeId); return; }
     editNodeId = nodeId;
     selectedId = nodeId;
     ioPreviewNodeId = nodeId;
@@ -3615,15 +3709,6 @@ function wireNodeCard(nodeCard, nodeId) {
   nodeCard.querySelector("[data-action='add-node']").addEventListener("click", (event) => {
     event.stopPropagation();
     addNodeNear(nodeId);
-  });
-
-  nodeCard.querySelector("[data-action='model-panel']")?.addEventListener("click", (event) => {
-    event.stopPropagation();
-    modelPanelNodeId = nodeId;
-    modelRunQuestion = "";
-    modelPanelError = "";
-    modelPanelNotice = "";
-    loadModelAgents().finally(() => renderTree());
   });
 
   nodeCard.querySelector("[data-action='copy-subtree-prompt']")?.addEventListener("click", async (event) => {
@@ -3821,6 +3906,7 @@ function drawDraftLink() {
 }
 
 function startNodeDrag(event, nodeId, nodeCard, onClickWithoutDrag) {
+  if (offlineMode) { onClickWithoutDrag?.();return; }
   if (isInteractive(event.target) || event.button !== 0) return;
   const node = nodes.find((item) => item.id === nodeId);
   if (!node) return;
@@ -3838,8 +3924,8 @@ function startNodeDrag(event, nodeId, nodeCard, onClickWithoutDrag) {
     const dx = (moveEvent.clientX - start.pointerX) / graphView.scale;
     const dy = (moveEvent.clientY - start.pointerY) / graphView.scale;
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
-    node.x = Math.max(0, start.nodeX + dx);
-    node.y = Math.max(0, start.nodeY + dy);
+    node.x = start.nodeX + dx;
+    node.y = start.nodeY + dy;
     nodeCard.style.left = `${node.x}px`;
     nodeCard.style.top = `${node.y}px`;
     rerenderEdges();
@@ -3944,7 +4030,6 @@ function layoutAsTree(options = {}) {
     ? "ROOT"
     : selectedId || nodes[0].id;
   const adjacency = buildSpanningTreeAdjacency(rootId);
-  prioritizeFocusSpine(adjacency);
   const top = 70;
   const left = 70;
   const skippedHyperedges = edges.filter((edge) => isLayoutHyperedge(edge)).length;
@@ -3952,6 +4037,7 @@ function layoutAsTree(options = {}) {
   const placements = TaskTreeLayout.layoutContourTree({
     rootId,
     adjacency,
+    aspectRatio: Math.max(.5, (els.graphViewport.clientWidth || 1000) / (els.graphViewport.clientHeight || 700)),
     widthOf: nodeWidthById,
     heightOf: layoutNodeHeightById,
     left,
@@ -3980,33 +4066,12 @@ function layoutAsTree(options = {}) {
   }
 }
 
-function prioritizeFocusSpine(adjacency) {
-  const nextPath = getPathToNode(nextFocusId).nodes;
-  const currentPath = getPathToNode(currentFocusId).nodes;
-  const preferredChild = new Map();
-  for (const path of [currentPath, nextPath]) {
-    for (let index = 0; index < path.length - 1; index += 1) {
-      const parentId = path[index];
-      const childId = path[index + 1];
-      const list = preferredChild.get(parentId) || [];
-      if (!list.includes(childId)) list.push(childId);
-      preferredChild.set(parentId, list);
-    }
-  }
-  for (const [parentId, children] of adjacency) {
-    const preferred = (preferredChild.get(parentId) || []).filter((id) => children.includes(id));
-    if (!preferred.length) continue;
-    const others = children.filter((id) => !preferred.includes(id));
-    const middle = Math.floor(others.length / 2);
-    adjacency.set(parentId, [...others.slice(0, middle), ...preferred, ...others.slice(middle)]);
-  }
-}
-
 function workspaceFocusStorageKey() {
   return `${USER_GRAPH_STATE_STORAGE_KEY}.${viewTreeId}${workspaceMode === 'subtree' ? `.subtree.${activeSubtreePath}` : ''}`;
 }
 
 function saveUserGraphStateFocus() {
+  if (offlineMode) return;
   try {
     if (!viewTreeId) return;
     localStorage.setItem(workspaceFocusStorageKey(), JSON.stringify({
@@ -4020,6 +4085,7 @@ function saveUserGraphStateFocus() {
 }
 
 function readUserGraphStateFocus() {
+  if (offlineMode) return null;
   try {
     if (!viewTreeId) return null;
     const key = workspaceFocusStorageKey();
@@ -4043,7 +4109,7 @@ function isViewingActiveMethodTree() {
 }
 
 function treeApiUrl(pathname, extra = {}) {
-  const url = new URL(pathname, window.location.origin);
+  const url = new URL(pathname, offlineMode ? 'https://offline.invalid' : window.location.origin);
   if (viewTreeId) url.searchParams.set("tree", viewTreeId);
   for (const [key, value] of Object.entries(extra)) {
     if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, String(value));
@@ -4054,7 +4120,11 @@ function treeApiUrl(pathname, extra = {}) {
 function renderTreeSwitcher() {
   const current = currentTreeEntry();
   if (els.treeSelect) {
-    els.treeSelect.innerHTML = treeRegistry.trees.map((tree) => {
+    // Branch trees are retained for recovery and reached from their owning
+    // parallel-run dialog. They are not independent project trees and would
+    // otherwise drown the selector with stale "并行：…" entries.
+    const pickerTrees=treeRegistry.trees.filter(tree=>!tree.runtimeKind);
+    els.treeSelect.innerHTML = pickerTrees.map((tree) => {
       const roleLabel = tree.role === "method" ? "方法" : tree.role === "background" ? "背景" : tree.role === "experiments" ? "实验" : tree.role === "architecture" ? "架构" : "参考";
       const activeMark = tree.id === activeMethodTreeId ? " · 活动" : "";
       const purpose = tree.role === "background"
@@ -4112,17 +4182,18 @@ function renderTreeSwitcher() {
 }
 
 let treeRegistryRequestSequence = 0;
-async function loadTreeRegistryState({preserveView = false} = {}) {
+async function loadTreeRegistryState({preserveView = false, includeRuntime = false} = {}) {
   const sequence = ++treeRegistryRequestSequence;
-  const response = await fetch(`/api/trees?t=${Date.now()}`);
+  const response = await fetch(`/api/trees?t=${Date.now()}${includeRuntime ? '&includeRuntime=1' : ''}`);
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "读取任务树注册表失败");
   if (sequence !== treeRegistryRequestSequence) return data;
   treeRegistry = data;
   activeMethodTreeId = data.activeMethod || data.trees?.find((tree) => tree.role === "method")?.id || "method";
   const requested = new URL(window.location.href).searchParams.get("tree");
-  if (!viewTreeId) viewTreeId = data.trees?.some((tree) => tree.id === requested) ? requested : activeMethodTreeId;
-  if (!preserveView && !data.trees?.some((tree) => tree.id === viewTreeId)) viewTreeId = activeMethodTreeId;
+  const availableTrees=[...(data.trees||[]),...(data.runtimeTrees||[])];
+  if (!viewTreeId) viewTreeId = availableTrees.some((tree) => tree.id === requested) ? requested : activeMethodTreeId;
+  if (!preserveView && !availableTrees.some((tree) => tree.id === viewTreeId)) viewTreeId = activeMethodTreeId;
   renderTreeSwitcher();
   return data;
 }
@@ -4135,13 +4206,16 @@ function refreshTreeChoices() {
 }
 
 async function switchViewedTree(treeId) {
-  if (!treeId || treeId === viewTreeId) return;
+  if (!treeId || treeId === viewTreeId || workspaceSwitchInFlight) return;
   if (dirty || saveInFlightPromise) await saveTree();
-  if (workspaceMode === "subtree") await exitSubtreeWorkspace();
+  while (workspaceMode === "subtree") await exitSubtreeWorkspace();
   viewTreeId = treeId;
+  modelAgentsLoaded=false; knowledgeConfigLoaded=false;
+  modelAgentsPromise=null; knowledgeConfigPromise=null;
   const url = new URL(window.location.href);
   url.searchParams.set("tree", treeId);
   url.searchParams.delete("subtree");
+  url.searchParams.delete("node");
   window.history.replaceState({}, "", url);
   selectedId = null;
   ioPreviewNodeId = null;
@@ -4164,7 +4238,7 @@ async function createIndependentTree() {
   const response = await fetch("/api/trees", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ id: id.trim(), title: title.trim(), role, path: `trees/${id.trim()}.md`, flowEnabled: role === "method" })
+    body: JSON.stringify({ id: id.trim(), title: title.trim(), role, path: `trees/${id.trim()}.md`, flowEnabled: role === "method", userRequested: true })
   });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "创建任务树失败");
@@ -4227,6 +4301,7 @@ function isLayoutHyperedge(edge) {
 function buildSpanningTreeAdjacency(rootId) {
   return TaskTreeLayout.buildSpanningTreeAdjacency({
     nodeIds: nodes.map((node) => node.id),
+    nodes,
     edges,
     rootId
   });
@@ -4246,10 +4321,7 @@ function nodeHeightById(id) {
 function layoutNodeHeightById(id) {
   const node = nodes.find((item) => item.id === id);
   if (!node) return card.height;
-  if (usesContentSizedCard(node)) {
-    const focus = node.id === currentFocusId || node.id === nextFocusId;
-    return focus ? card.compactFocusMaxHeight : card.compactMaxHeight;
-  }
+  if (usesContentSizedCard(node)) return nodeHeight(node);
   return displayNodeHeight(node);
 }
 
@@ -4589,8 +4661,13 @@ function updateEdgeField(edgeId, field, value, shouldRender) {
 
 function loadFromMarkdown(markdown, options = {}) {
   const preservedLensId = options.preserveLens && focusLensOpen ? focusLensId : "";
+  const preservedSelectionId = options.background ? selectedId : preservedLensId;
   closeFocusLens({ locate: false });
   const parsed = parseMarkdown(markdown);
+  if (offlineMode) {
+    const ownFile=activeSubtreePath||window.__taskTreeOffline.pages[0].file;
+    for(const node of parsed.nodes)if(ownFile&&node.subtreeFile===ownFile){node.subtreeFile='';node.folded=false;}
+  }
   const incoming = parsed.graphState;
   const userFocus = readUserGraphStateFocus();
   const chainRunning = isChainRunActive(incoming);
@@ -4622,22 +4699,27 @@ function loadFromMarkdown(markdown, options = {}) {
   chainAutoAdvance = incoming.chainAutoAdvance === true;
   chainForceNext = incoming.chainForceNext || "";
   chainRunStatus = incoming.chainRunStatus || "";
-  selectedId = nodes.some((node) => node.id === preservedLensId) ? preservedLensId : nodes[0]?.id || null;
-  renderTree();
+  selectedId = nodes.some((node) => node.id === preservedSelectionId) ? preservedSelectionId : nodes[0]?.id || null;
+  renderTree({ repairWideRow: true });
+  void refreshSubtreePresentations();
   if (preservedLensId && nodes.some((node) => node.id === preservedLensId)) openFocusLens(preservedLensId, { preserveActions: true });
   if (options.fitView || shouldAutoFitView) {
-    scheduleFitGraphToViewport();
+    scheduleFitGraphToViewport(48, { focusIfUnreadable: !offlineMode });
     shouldAutoFitView = false;
   }
   saveUserGraphStateFocus();
   dirty = focusRestored;
-  setSaveState(focusRestored ? "已恢复你指定的下一步焦点" : "已加载");
+  if (!options.background) setSaveState(focusRestored ? "已恢复你指定的下一步焦点" : "已加载");
   if (focusRestored && !options.skipRestoreSave) {
     saveTree().catch((error) => setSaveState(`恢复焦点保存失败: ${error.message}`));
   }
 }
 
 async function loadTree(options = {}) {
+  if (offlineMode) {
+    const markdown=workspaceMode==='subtree'?window.__taskTreeOffline.subtrees[activeSubtreePath]:window.__taskTreeOffline.pages[0].markdown;
+    loadFromMarkdown(markdown,{fitView:true,skipUserGraphStateLock:true,skipRestoreSave:true,markSaved:true});return markdown;
+  }
   if (workspaceMode === 'subtree' && activeSubtreePath) {
     if (dirty) await saveTree();
     const response = await fetch(`/api/subtree-file?path=${encodeURIComponent(activeSubtreePath)}`, { cache: 'no-store' });
@@ -4657,8 +4739,11 @@ async function loadTree(options = {}) {
   treeLoadController = controller;
   const cached = treeMarkdownCache.get(treeId);
 
+  const workspacePath = activeSubtreePath;
+  const ownsWorkspace = () => sequence === treeLoadSequence && treeId === viewTreeId
+    && workspaceMode === "main" && activeSubtreePath === workspacePath && !workspaceSwitchInFlight;
   const applyMarkdown = (markdown, fitView = false) => {
-    if (sequence !== treeLoadSequence || treeId !== viewTreeId) return false;
+    if (!ownsWorkspace()) return false;
     loadFromMarkdown(markdown, {
       fitView,
       skipUserGraphStateLock: !isViewingActiveMethodTree(),
@@ -4681,17 +4766,22 @@ async function loadTree(options = {}) {
     if (!cached || cached.markdown !== data.markdown) {
       applyMarkdown(data.markdown, !cached && Boolean(options.fitView));
     }
-    if (sequence === treeLoadSequence && treeId === viewTreeId) setSaveState("已加载");
+    if (ownsWorkspace()) setSaveState("已加载");
     return data.markdown;
   };
 
   const latestPromise = cached
     ? fetchLatest().catch((error) => {
-      if (error.name !== "AbortError" && sequence === treeLoadSequence) setSaveState(`同步树失败: ${error.message}`);
+      if (error.name !== "AbortError" && ownsWorkspace()) setSaveState(`同步树失败: ${error.message}`);
       return null;
     })
     : fetchLatest();
-  if (!cached) await latestPromise;
+  const navigation = new URL(window.location.href).searchParams;
+  const initialSubtree = navigation.get("subtree");
+  const requestedNode = navigation.get("node");
+  // Resolve URL navigation against fresh main state, retaining that state for return.
+  if (!cached || initialSubtree || requestedNode) await latestPromise;
+  if (!ownsWorkspace()) return null;
 
   const secondary = [
     loadVersions({ treeId, sequence }),
@@ -4702,7 +4792,7 @@ async function loadTree(options = {}) {
     flowViewApi && isViewingActiveMethodTree() ? flowViewApi.reload() : Promise.resolve()
   ];
   Promise.allSettled(secondary).then(() => {
-    if (sequence === treeLoadSequence && treeId === viewTreeId) renderTreeSwitcher();
+    if (ownsWorkspace()) renderTreeSwitcher();
   });
 
   const subtreeParam = new URL(window.location.href).searchParams.get("subtree");
@@ -4712,8 +4802,31 @@ async function loadTree(options = {}) {
     if (target) {
       await enterSubtreeWorkspace(target);
     } else {
-      setSaveState(`未找到折叠 stub：${normalized}`);
+      // A nested link must recover intermediate parents as well as its leaf.
+      const response = await fetch(`/api/subtree-file?path=${encodeURIComponent(normalized)}`, { cache: 'no-store' });
+      const data = await response.json();
+      if (!ownsWorkspace()) return null;
+      if (!response.ok) throw new Error(data.error || `读取子树失败：${normalized}`);
+      const parsed = parseMarkdown(data.markdown);
+      const declaredRoot = data.markdown.match(/^>\s*Fold root:\s*(\S+)/m)?.[1];
+      const root = parsed.nodes.find(item => item.id === declaredRoot) || parsed.nodes[0];
+      if (!root) throw new Error(`子树没有可显示的节点：${normalized}`);
+      const route = await findSubtreeWorkspaceRoute(lastLoadedMarkdown, normalized, data.markdown);
+      if (!ownsWorkspace()) return null;
+      if (route) {
+        for (const entry of route) await enterSubtreeWorkspace(entry.node, {prefetchedMarkdown:entry.markdown});
+      } else {
+        // An unlinked standalone subtree has no intermediate owner to restore.
+        await enterSubtreeWorkspace({ ...root, folded: true, subtreeFile: normalized }, { prefetchedMarkdown: data.markdown });
+      }
     }
+  }
+  if (requestedNode) {
+    // Locate after subtree routing and its scheduled fit, without changing GraphState.
+    const navigationSequence = treeLoadSequence;
+    await waitNextFrame();
+    if (navigationSequence !== treeLoadSequence || treeId !== viewTreeId) return null;
+    focusNodeInView(requestedNode);
   }
   maybeOpenDailyProjectOverview();
   return cached ? null : latestPromise;
@@ -4722,11 +4835,13 @@ async function loadTree(options = {}) {
 async function loadModelAgents({ force = false } = {}) {
   if (!force && modelAgentsLoaded) return modelAgents;
   if (!force && modelAgentsPromise) return modelAgentsPromise;
+  const requestedTree=viewTreeId;
   modelAgentsPromise = (async () => {
     try {
-      const response = await fetch(`/api/model-agents?t=${Date.now()}`);
+      const response = await fetch(treeApiUrl("/api/model-agents", {t:Date.now()}));
       if (!response.ok) throw new Error("读取模型配置失败");
       const data = await response.json();
+      if(requestedTree!==viewTreeId)return modelAgents;
       modelAgents = Array.isArray(data.models) ? data.models : [];
       modelAgentsLoaded = true;
     } catch (error) {
@@ -4743,11 +4858,13 @@ async function loadKnowledgeConfig({ force = false } = {}) {
   if (!els.knowledgeState) return null;
   if (!force && knowledgeConfigLoaded) return knowledgeConfig;
   if (!force && knowledgeConfigPromise) return knowledgeConfigPromise;
+  const requestedTree=viewTreeId;
   knowledgeConfigPromise = (async () => {
     try {
-      const response = await fetch(`/api/knowledge/config?t=${Date.now()}`);
+      const response = await fetch(treeApiUrl("/api/knowledge/config", {t:Date.now()}));
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "读取知识库配置失败");
+      if(requestedTree!==viewTreeId)return knowledgeConfig;
       knowledgeConfig = data.config;
       knowledgeIndex = data.index;
       knowledgeReindexJob = data.reindex || knowledgeReindexJob;
@@ -4819,7 +4936,7 @@ async function saveKnowledgeLibraryPreferences() {
   const activeLibraryId = els.kbLibrarySelect?.value || knowledgeConfig?.activeLibraryId || "";
   const searchAllLibraries = els.kbSearchAllLibraries?.checked === true;
   try {
-    const response = await fetch("/api/knowledge/config", {
+    const response = await fetch(treeApiUrl("/api/knowledge/config"), {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ activeLibraryId, searchAllLibraries })
@@ -4871,7 +4988,7 @@ async function saveKnowledgeRetrievalConfig() {
   els.kbRetrievalSaveBtn.disabled = true;
   renderKnowledgePanel();
   try {
-    const response = await fetch("/api/knowledge/config", {
+    const response = await fetch(treeApiUrl("/api/knowledge/config"), {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ retrieval })
@@ -4963,7 +5080,7 @@ async function flushKnowledgeHistoryToServer() {
   }
   knowledgeHistorySaveInFlight = true;
   try {
-    const response = await fetch("/api/knowledge/history", {
+    const response = await fetch(treeApiUrl("/api/knowledge/history"), {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ history: serializeKnowledgeHistoryForStorage() })
@@ -5168,7 +5285,7 @@ async function clearKnowledgeHistory() {
     // ignore storage errors
   }
   try {
-    await fetch("/api/knowledge/history", { method: "DELETE" });
+    await fetch(treeApiUrl("/api/knowledge/history"), { method: "DELETE" });
   } catch {
     // ignore network errors
   }
@@ -5307,7 +5424,7 @@ async function reindexKnowledge({ all = false } = {}) {
   knowledgeError = "";
   renderKnowledgePanel();
   try {
-    const response = await fetch("/api/knowledge/reindex", {
+    const response = await fetch(treeApiUrl("/api/knowledge/reindex"), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -5329,7 +5446,7 @@ async function reindexKnowledge({ all = false } = {}) {
 
 async function pollKnowledgeReindex() {
   for (let attempt = 0; attempt < 720; attempt += 1) {
-    const response = await fetch("/api/knowledge/reindex-status");
+    const response = await fetch(treeApiUrl("/api/knowledge/reindex-status"));
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "读取索引进度失败");
     knowledgeReindexJob = data.job || null;
@@ -5369,7 +5486,7 @@ async function searchKnowledgeFromPanel() {
   renderKnowledgePanel();
   try {
     const retrievalHint = buildKnowledgeRetrievalHint(query);
-    const response = await fetch("/api/knowledge/search", {
+    const response = await fetch(treeApiUrl("/api/knowledge/search"), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -5419,7 +5536,7 @@ async function askKnowledgeFromPanel() {
     .map((turn) => ({ question: turn.query, answer: turn.answer || "" }));
   try {
     const retrievalHint = buildKnowledgeRetrievalHint(question);
-    const response = await fetch("/api/knowledge/ask", {
+    const response = await fetch(treeApiUrl("/api/knowledge/ask"), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -5458,8 +5575,15 @@ function currentKnowledgeContextForModels() {
   return buildKnowledgeContextFromHistory();
 }
 
-async function pollTreeChanges() {
-  if (dirty || saveInFlight || saveTimer || modelPanelLoading) return;
+let treePollPromise = null;
+function pollTreeChanges() {
+  if (treePollPromise) return treePollPromise;
+  treePollPromise = pollTreeChangesOnce().finally(() => { treePollPromise = null; });
+  return treePollPromise;
+}
+
+async function pollTreeChangesOnce() {
+  if (document.hidden || initialTreeLoading || backgroundTreeRenderBlocked() || dirty || saveInFlight || saveTimer || workspaceSwitchInFlight) return;
   // A poll is a read of one view, not permission to overwrite whichever view
   // is active when the network response arrives (or edits made meanwhile).
   const target = { treeId: viewTreeId, mode: workspaceMode, path: activeSubtreePath,
@@ -5467,31 +5591,46 @@ async function pollTreeChanges() {
   const stillCurrent = () => target.treeId === viewTreeId && target.mode === workspaceMode
     && target.path === activeSubtreePath && target.sequence === treeLoadSequence
     && target.loaded === lastLoadedMarkdown && target.saved === lastSavedMarkdown
-    && !dirty && !saveInFlight && !saveTimer && !modelPanelLoading;
+    && !backgroundTreeRenderBlocked() && !dirty && !saveInFlight && !saveTimer && !workspaceSwitchInFlight;
   if (workspaceMode === "subtree" && activeSubtreePath) {
-    const response = await fetch(`/api/subtree-file?path=${encodeURIComponent(activeSubtreePath)}&t=${Date.now()}`);
+    const response = await fetch(`/api/subtree-file?path=${encodeURIComponent(activeSubtreePath)}&t=${Date.now()}`, { signal: AbortSignal.timeout(30000) });
     if (!response.ok) return;
     const data = await response.json();
     if (!stillCurrent()) return;
-    if (data.markdown === lastLoadedMarkdown || data.markdown === lastSavedMarkdown) return;
-    loadFromMarkdown(data.markdown, { skipUserGraphStateLock: true, skipRestoreSave: true, markSaved: true, preserveLens: true });
-    setSaveState("已从子树文件刷新");
+    if (data.markdown === lastLoadedMarkdown || data.markdown === lastSavedMarkdown) {
+      flushSubtreePresentationRender();
+      return;
+    }
+    loadFromMarkdown(data.markdown, { skipUserGraphStateLock: true, skipRestoreSave: true, markSaved: true, preserveLens: true, background: true });
     await loadVersions();
     return;
   }
-  const response = await fetch(treeApiUrl("/api/tree", { t: Date.now() }));
+  const response = await fetch(treeApiUrl("/api/tree", { t: Date.now() }), {
+    signal: AbortSignal.timeout(30000),
+    headers: polledTreeEtag ? { "if-none-match": polledTreeEtag } : {}
+  });
+  if (response.status === 304) { flushSubtreePresentationRender(); return; }
   if (!response.ok) return;
+  polledTreeEtag = response.headers.get("etag") || "";
   const data = await response.json();
   if (!stillCurrent()) return;
-  if (data.markdown === lastLoadedMarkdown || data.markdown === lastSavedMarkdown) return;
+  if (data.markdown === lastLoadedMarkdown || data.markdown === lastSavedMarkdown) {
+    flushSubtreePresentationRender();
+    return;
+  }
   if (viewTreeId) treeMarkdownCache.set(viewTreeId, { markdown: data.markdown, loadedAt: Date.now() });
-  loadFromMarkdown(data.markdown, { skipUserGraphStateLock: !isViewingActiveMethodTree(), preserveLens: true });
+  loadFromMarkdown(data.markdown, { skipUserGraphStateLock: !isViewingActiveMethodTree(), preserveLens: true, background: true });
   writeCurrentVersionSnapshot(data.markdown).catch(() => {});
-  setSaveState("已从 Markdown 刷新");
   await loadVersions();
 }
 
+document.addEventListener('candidate-delivery-applied',()=>{
+  // The normal polling path preserves unsaved edits and the active tree view.
+  void pollTreeChanges().catch(error=>console.warn('合入后的图谱刷新失败：',error));
+});
+
 async function saveTree() {
+  if (offlineMode) { dirty=false;return; }
   if (saveInFlightPromise) {
     await saveInFlightPromise;
     if (dirty || pendingSaveBackup) return saveTree();
@@ -5529,7 +5668,13 @@ async function saveTreeOnce() {
       treeMarkdownCache.set(viewTreeId, { markdown, loadedAt: Date.now() });
     }
     dirty = workspaceMarkdown() !== markdown;
-    setSaveState(data.flowSync?.changed ? `已保存 · 自动同步 ${data.flowSync.changed} 个 flow 状态` : "已保存");
+    // An edit made while this request was in flight is not saved by it. Saying
+    // "已保存" here would show a false state and let a reader trust bytes that
+    // the file does not contain yet, so keep the unsaved wording and queue the
+    // next write instead.
+    setSaveState(dirty ? "待保存..."
+      : data.flowSync?.changed ? `已保存 · 自动同步 ${data.flowSync.changed} 个 flow 状态` : "已保存");
+    if (dirty) scheduleSave(80);
     await loadVersions();
     if (isViewingActiveMethodTree()) loadMaintenanceStatus().catch(() => {});
   } catch (error) {
@@ -5546,7 +5691,9 @@ async function saveTreeOnce() {
 }
 
 async function loadVersions({ treeId = viewTreeId, sequence = treeLoadSequence } = {}) {
+  if (offlineMode) return;
   if (!els.versionList) return;
+  const context=versionViewContext();
   try {
     const url = workspaceMode === "subtree" && activeSubtreePath
       ? `/api/subtree-file/versions?path=${encodeURIComponent(activeSubtreePath)}&t=${Date.now()}`
@@ -5554,7 +5701,7 @@ async function loadVersions({ treeId = viewTreeId, sequence = treeLoadSequence }
     const response = await fetch(url);
     if (!response.ok) throw new Error("Version list failed");
     const data = await response.json();
-    if (workspaceMode === "main" && (treeId !== viewTreeId || sequence !== treeLoadSequence)) return;
+    if (!isVersionViewCurrent(context) || treeId !== viewTreeId || sequence !== treeLoadSequence) return;
     versions = Array.isArray(data.versions) ? data.versions : [];
     renderVersions();
     if (els.versionState) {
@@ -5563,21 +5710,26 @@ async function loadVersions({ treeId = viewTreeId, sequence = treeLoadSequence }
         : `${versions.length} 个版本`;
     }
   } catch (error) {
+    if(!isVersionViewCurrent(context))return;
     if (els.versionState) els.versionState.textContent = "读取失败";
     syncPaneSummaryBar();
   }
 }
 
-async function restoreVersion(name) {
-  if (!name) return;
+async function restoreVersion(name,context=versionViewContext()) {
+  if (!name || !isVersionViewCurrent(context)) return false;
   setSaveState("回退中...");
   try {
-    const inSubtree = workspaceMode === "subtree" && activeSubtreePath;
+    if(saveInFlightPromise)await saveInFlightPromise;
+    if(!isVersionViewCurrent(context))return false;
+    clearTimeout(saveTimer);saveTimer=null;clearTimeout(currentVersionTimer);
+    saveAgain=false;pendingSaveReason='';pendingSaveBackup=false;
+    const inSubtree = context.mode === "subtree" && context.path;
     const response = inSubtree
       ? await fetch("/api/subtree-file/restore", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ path: activeSubtreePath, name })
+          body: JSON.stringify({ path: context.path, name, currentMarkdown:workspaceMarkdown() })
         })
       : await fetch("/api/restore", {
           method: "POST",
@@ -5585,17 +5737,18 @@ async function restoreVersion(name) {
           body: JSON.stringify({
             name,
             currentMarkdown: toMarkdown(nodes, edges),
-            treeId: viewTreeId
+            treeId: context.treeId
           })
         });
     if (!response.ok) throw new Error("Restore failed");
     const data = await response.json();
+    if(!isVersionViewCurrent(context))return true;
     if (Array.isArray(data.versions)) versions = data.versions;
     loadFromMarkdown(data.markdown, {
       fitView: true,
       skipUserGraphStateLock: inSubtree || !isViewingActiveMethodTree(),
-      skipRestoreSave: inSubtree,
-      markSaved: inSubtree
+      skipRestoreSave: true,
+      markSaved: true
     });
     lastSavedMarkdown = data.markdown;
     lastLoadedMarkdown = data.markdown;
@@ -5607,8 +5760,10 @@ async function restoreVersion(name) {
         ? `${versions.length} 个子树版本`
         : `${versions.length} 个版本`;
     }
+    return true;
   } catch (error) {
-    setSaveState(`回退失败: ${error.message}`);
+    if(isVersionViewCurrent(context))setSaveState(`回退失败: ${error.message}`);
+    return false;
   }
 }
 
@@ -5704,6 +5859,24 @@ function initEdgeDimOpacityControl() {
     } catch {
       // ignore storage errors
     }
+  });
+}
+
+function initZoomSensitivityControl() {
+  try {
+    const saved = localStorage.getItem("taskTree.zoomSensitivity");
+    if (saved !== null && Number.isFinite(Number(saved))) zoomSensitivity = clamp(Number(saved), 0.5, 3);
+  } catch { /* storage may be unavailable */ }
+  if (!els.zoomSensitivityInput) return;
+  const render = () => {
+    els.zoomSensitivityInput.value = String(Math.round(zoomSensitivity * 100));
+    if (els.zoomSensitivityValue) els.zoomSensitivityValue.textContent = `${Math.round(zoomSensitivity * 100)}%`;
+  };
+  render();
+  els.zoomSensitivityInput.addEventListener("input", () => {
+    zoomSensitivity = clamp(Number(els.zoomSensitivityInput.value) / 100, 0.5, 3);
+    render();
+    try { localStorage.setItem("taskTree.zoomSensitivity", String(zoomSensitivity)); } catch { /* optional persistence */ }
   });
 }
 
@@ -5938,6 +6111,7 @@ function nextEdgeId(nextEdges = edges) {
 }
 
 function markDirty(reason = "将自动保存图谱修改") {
+  if (offlineMode) return;
   dirty = true;
   if (!pendingSaveReason || pendingSaveReason === "将自动保存图谱修改") {
     pendingSaveReason = reason;
@@ -5962,6 +6136,7 @@ function scheduleSave(delay = 450) {
 }
 
 function setSaveState(text) {
+  if (offlineMode) text=`离线只读 · ${text}`;
   els.saveState.textContent = text;
   els.saveState.title = text;
 }
@@ -6077,7 +6252,7 @@ function semanticZoomMode() {
 
 function compactNodeMeasureKey(node, width) {
   const mode = semanticZoomMode();
-  const titleSize = mode === "detail" ? 15 : Math.round(clamp(16 / graphView.scale, 27, 88));
+  const titleSize = mode === "detail" ? 15 : Math.round(clamp(16 / Math.sqrt(graphView.scale), 18, 22));
   return [
     mode,
     titleSize,
@@ -6096,29 +6271,14 @@ function compactNodeMeasureKey(node, width) {
 }
 
 function compactNodeHeightBounds(node) {
-  if (semanticZoomMode() !== "detail") {
-    const titleSize = clamp(16 / graphView.scale, 27, 88);
-    return {
-      min: Math.max(112, Math.ceil(titleSize * 1.2 + 38)),
-      max: isNodeFolded(node) ? 560 : 420
-    };
-  }
+  if (semanticZoomMode() !== "detail") return {min: 188, max: 188};
   const focus = node.id === currentFocusId || node.id === nextFocusId;
-  return {
-    min: card.compactMinHeight,
-    max: focus ? card.compactFocusMaxHeight : card.compactMaxHeight
-  };
+  return {min: card.compactMinHeight, max: focus ? card.compactFocusMaxHeight : card.compactMaxHeight};
 }
 
 function estimateCompactNodeHeight(node, width) {
   const bounds = compactNodeHeightBounds(node);
-  if (semanticZoomMode() !== "detail") {
-    const titleSize = clamp(16 / graphView.scale, 27, 88);
-    const available = Math.max(80, width - 44);
-    const titleWidth = cardTextUnits(node.title || node.id) * titleSize * 0.94;
-    const lines = Math.max(1, Math.ceil(titleWidth / available));
-    return clamp(Math.ceil(38 + lines * titleSize * 1.14), bounds.min, bounds.max);
-  }
+  if (semanticZoomMode() !== "detail") return bounds.min;
 
   const charsPerLine = Math.max(10, Math.floor((width - 92) / 13));
   const summaryLines = [node.problem, node.approach, node.currentResult]
@@ -6131,19 +6291,35 @@ function estimateCompactNodeHeight(node, width) {
 
 function measureRenderedCompactNodes() {
   if (!nodeCardCompact || graphExportSession || !els.nodesLayer) return false;
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const pending = [];
   let changed = false;
   for (const nodeCard of els.nodesLayer.querySelectorAll(".graphNode.compactCard")) {
-    const node = nodes.find((item) => item.id === nodeCard.dataset.nodeId);
+    const node = byId.get(nodeCard.dataset.nodeId);
     if (!node || !usesContentSizedCard(node)) continue;
     const width = nodeWidth(node);
     const key = compactNodeMeasureKey(node, width);
-    const bounds = compactNodeHeightBounds(node);
-    nodeCard.style.height = "auto";
-    const measured = clamp(Math.ceil(nodeCard.scrollHeight + 2), bounds.min, bounds.max);
     const previous = renderedCompactNodeSizes.get(node.id);
-    renderedCompactNodeSizes.set(node.id, { key, width, height: measured });
-    nodeCard.style.height = `${measured}px`;
-    if (!previous || previous.key !== key || previous.height !== measured || previous.width !== width) changed = true;
+    // The DOM identity matters: a rebuilt card can contain a refreshed subtree
+    // summary even when the owning node's fields have not changed.
+    if (previous?.key === key && renderedCompactNodeKeys.get(nodeCard) === key) continue;
+    const bounds = compactNodeHeightBounds(node);
+    const item = {nodeCard, node, width, key, previous, bounds, height: bounds.min};
+    pending.push(item);
+    if (bounds.min !== bounds.max) nodeCard.style.height = "auto";
+  }
+  // Batch all writes before all reads. Alternating them forces a full browser
+  // layout for every card; fixed-height overview cards need no layout read.
+  for (const item of pending) {
+    if (item.bounds.min !== item.bounds.max) {
+      item.height = clamp(Math.ceil(item.nodeCard.scrollHeight + 2), item.bounds.min, item.bounds.max);
+    }
+  }
+  for (const {nodeCard, node, width, key, previous, height} of pending) {
+    renderedCompactNodeSizes.set(node.id, {key, width, height});
+    renderedCompactNodeKeys.set(nodeCard, key);
+    nodeCard.style.height = `${height}px`;
+    if (!previous || previous.height !== height || previous.width !== width) changed = true;
   }
   return changed;
 }
@@ -6153,6 +6329,9 @@ function scheduleCompactNodeMeasure() {
   compactNodeMeasureFrame = requestAnimationFrame(() => {
     compactNodeMeasureFrame = 0;
     if (!measureRenderedCompactNodes()) return;
+    if (TaskTreeLayout.hasOverlappingPositions({nodes, widthOf:nodeWidthById, heightOf:nodeHeightById})) {
+      layoutAsTree({silent:true,skipFitView:true});
+    }
     updateGraphCanvasSize();
     rerenderEdges();
   });
@@ -6215,13 +6394,13 @@ function getNodesBounds() {
   return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
 }
 
-function scheduleFitGraphToViewport(padding = 48) {
+function scheduleFitGraphToViewport(padding = 48, options = {}) {
   requestAnimationFrame(() => {
-    requestAnimationFrame(() => fitGraphToViewport(padding));
+    requestAnimationFrame(() => fitGraphToViewport(padding, options));
   });
 }
 
-function fitGraphToViewport(padding = 48, { minScale = 0.22 } = {}) {
+function fitGraphToViewport(padding = 48, { minScale = 0.03, focusIfUnreadable = false } = {}) {
   const bounds = getNodesBounds();
   if (!bounds || !els.graphViewport) return;
   const viewportW = els.graphViewport.clientWidth || 800;
@@ -6231,9 +6410,27 @@ function fitGraphToViewport(padding = 48, { minScale = 0.22 } = {}) {
   const scaleX = (viewportW - padding * 2) / contentW;
   const scaleY = (viewportH - padding * 2) / contentH;
   graphView.scale = clamp(Math.min(scaleX, scaleY), minScale, 1.4);
-  graphView.x = padding - bounds.minX * graphView.scale;
-  graphView.y = padding - bounds.minY * graphView.scale;
+  graphView.x = (viewportW - contentW * graphView.scale) / 2 - bounds.minX * graphView.scale;
+  graphView.y = (viewportH - contentH * graphView.scale) / 2 - bounds.minY * graphView.scale;
   applyGraphTransform();
+  if (measureRenderedCompactNodes()) {
+    const measured = getNodesBounds();
+    graphView.scale = clamp(Math.min((viewportW-padding*2)/Math.max(measured.width,240), (viewportH-padding*2)/Math.max(measured.height,180)), minScale, 1.4);
+    graphView.x = (viewportW-measured.width*graphView.scale)/2-measured.minX*graphView.scale;
+    graphView.y = (viewportH-measured.height*graphView.scale)/2-measured.minY*graphView.scale;
+    applyGraphTransform();
+    rerenderEdges();
+  }
+  // Whole-graph overview is useful on demand, but hundreds of cards cannot
+  // remain readable at once. Open the selected card at reading scale on load.
+  if (focusIfUnreadable && graphView.scale < 0.44) {
+    const node = nodes.find(item => item.id === selectedId);
+    if (node) {
+      graphView.scale = Math.min(1, Math.max(1, viewportW - padding * 2) / nodeWidth(node),
+        Math.max(1, viewportH - padding * 2) / displayNodeHeight(node));
+      focusNodeInView(node.id);
+    }
+  }
 }
 
 /**
@@ -6257,7 +6454,7 @@ function applyGraphTransform() {
   const overview = graphView.scale < 0.44;
   els.graphPane?.classList.toggle("semanticZoomMacro", macro);
   els.graphPane?.classList.toggle("semanticZoomOverview", overview);
-  els.graphPane?.style.setProperty("--semantic-title-size", `${clamp(16 / graphView.scale, 27, 88)}px`);
+  els.graphPane?.style.setProperty("--semantic-title-size", `${clamp(16 / Math.sqrt(graphView.scale), 18, 22)}px`);
   if (els.graphPane) els.graphPane.dataset.zoomLevel = overview ? "宏观" : macro ? "结构" : "细节";
   scheduleCompactNodeMeasure();
 }
@@ -6279,7 +6476,7 @@ function nodeTitle(id) {
 }
 
 function isInteractive(target) {
-  return Boolean(target.closest("input, textarea, select, button, .connector, .codeLocBox, .codeLocLink, details, summary, a"));
+  return Boolean(target.closest("input, textarea, select, button, [data-node-text-field], .connector, .codeLocBox, .codeLocLink, details, summary, a"));
 }
 
 function escapeHtml(value) {
@@ -6290,18 +6487,79 @@ function escapeHtml(value) {
     .replaceAll('"', "&quot;");
 }
 
-function renderInlineMarkdown(value) {
+function modelArtifactUrl(destination) {
+  const value=String(destination||'');
+  if(!value||/[\\\u0000-\u001f]/.test(value)||value.startsWith('//'))return '';
+  if(/^https?:\/\/[^\s<>"\u0000-\u001f]+$/i.test(value))return value;
+  if(/^[a-z][a-z0-9+.-]*:/i.test(value))return '';
+  const parts=value.replace(/^\.\//,'').split('/');
+  if(parts.some(part=>part==='..')||parts.slice(1).some(part=>!part))return '';
+  return '/api/artifact/'+parts.map(encodeURIComponent).join('/');
+}
+
+function renderModelImage(destination,label='图片') {
+  const source=/^data:image\/(?:png|jpeg|gif|webp|avif);base64,[a-z0-9+/=\s]+$/i.test(destination)
+    ?destination:modelArtifactUrl(destination);
+  if(!source)return escapeHtml(`![${label}](${destination})`);
+  return `<a class="modelImageLink" href="${escapeHtml(source)}" target="_blank" rel="noopener noreferrer"><img class="modelOutputImage" src="${escapeHtml(source)}" alt="${escapeHtml(label)}" loading="lazy" referrerpolicy="no-referrer"></a>`;
+}
+
+function resizeModelPreview(event) {
+  if(event.data?.type!=='task-tree/artifact-size'||!Number.isFinite(event.data.height))return;
+  for(const frame of document.querySelectorAll('iframe.modelOutputFrame')){
+    if(frame.contentWindow===event.source){frame.style.height=`${Math.max(120,Math.min(1000,event.data.height))}px`;break;}
+  }
+}
+window.addEventListener('message',resizeModelPreview);
+
+function renderModelHtml(source,{url,label='HTML 预览'}={}) {
+  const origin=typeof window!=='undefined'?window.location.origin:'';
+  const policy=`default-src 'none'; script-src ${origin} 'unsafe-inline' https: blob:; style-src ${origin} 'unsafe-inline' https:; img-src data: blob: http: https:; font-src data: https:; connect-src 'none'; frame-src 'none'; form-action 'none'`;
+  const resizeScript="<script>(()=>{const report=()=>{const range=document.createRange();range.selectNodeContents(document.body);parent.postMessage({type:'task-tree/artifact-size',height:Math.ceil(range.getBoundingClientRect().bottom+16)},'*');};new ResizeObserver(report).observe(document.body);addEventListener('load',report);report();})();</script>";
+  const document=`<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${policy}"><base href="${origin}/api/artifact/"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:16px/1.5 system-ui;margin:16px;overflow-wrap:anywhere}img,svg,canvas{max-width:100%}</style></head><body>${source}${resizeScript}</body></html>`;
+  const location=url?`src="${escapeHtml(url)}"`:`srcdoc="${escapeHtml(document)}"`;
+  return `<section class="modelHtmlPreview"><div class="modelPreviewHeader">${escapeHtml(label)}${url?`<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">打开</a>`:''}</div><iframe class="modelOutputFrame" title="${escapeHtml(label)}" sandbox="allow-scripts" referrerpolicy="no-referrer" ${location}></iframe></section>`;
+}
+
+function renderInlineMarkdown(value, sourceOffset = null) {
+  if(sourceOffset!==null){
+    let cursor=0;
+    const wrap=(html,start,end,atomic=false)=>`<span data-source-start="${start}" data-source-end="${end}"${atomic?' data-source-atomic=""':''}>${html}</span>`;
+    return String(value??'').split(/(`[^`\n]+`|\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|!?\[[^\]\n]*\]\((?:<[^>\n]+>|[^)\s]+)\)|\*\*[^*]+\*\*)/g).map(part=>{
+      const start=sourceOffset+cursor;cursor+=part.length;if(!part)return '';
+      if(part.startsWith('**')&&part.endsWith('**'))return `<strong>${wrap(escapeHtml(part.slice(2,-2)),start+2,start+part.length-2)}</strong>`;
+      if(part.startsWith('`')&&part.endsWith('`'))return `<code>${wrap(escapeHtml(part.slice(1,-1)),start+1,start+part.length-1)}</code>`;
+      const link=/^\[([^\]\n]*)\]\(/.exec(part);
+      if(link){const rendered=renderInlineMarkdown(part);return rendered.replace(/(<a\b[^>]*>)([\s\S]*)(<\/a>)/,(_,open,label,close)=>open+wrap(label,start+1,start+1+link[1].length)+close);}
+      if(part.startsWith('$')||part.startsWith('!['))return wrap(renderInlineMarkdown(part),start,start+part.length,true);
+      return wrap(escapeHtml(part),start,start+part.length);
+    }).join('');
+  }
   const input = String(value ?? "");
-  const parts = input.split(/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/g);
+  const parts = input.split(/(`[^`\n]+`|\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|!?\[[^\]\n]*\]\((?:<[^>\n]+>|[^)\s]+)\))/g);
   return parts.map((part) => {
+    if (part.startsWith('`') && part.endsWith('`')) return `<code>${escapeHtml(part.slice(1,-1))}</code>`;
     if (part.startsWith("$$") && part.endsWith("$$") && part.length > 4) {
       return renderKatexExpression(part.slice(2, -2), true);
     }
     if (part.startsWith("$") && part.endsWith("$") && part.length > 2) {
       return renderKatexExpression(part.slice(1, -1), false);
     }
+    const link=/^(!?)\[([^\]\n]*)\]\((?:<([^>\n]+)>|([^)\s]+))\)$/.exec(part);
+    if(link){
+      const destination=link[3]||link[4];
+      if(link[1])return renderModelImage(destination,link[2]);
+      const artifact=modelArtifactUrl(destination);
+      if(artifact&&!/^https?:/i.test(destination)&&/\.html?$/i.test(destination))return renderModelHtml('',{url:artifact,label:link[2]||'HTML 预览'});
+      if(artifact&&/\.(?:png|jpe?g|gif|webp|avif|svg)$/i.test(destination))return renderModelImage(destination,link[2]);
+      const web=/^https?:\/\/[^\s<>"\u0000-\u001f]+$/i.test(destination);
+      const local=!/^[/.]|[:\\\u0000-\u001f]/.test(destination)&&!destination.split('/').some(p=>!p||p==='.'||p==='..');
+      if(web||local){
+        const href=web?destination:`/api/file?path=${encodeURIComponent(destination)}`;
+        return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link[2])}</a>`;
+      }
+    }
     return escapeHtml(part)
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   }).join("");
 }
@@ -6339,21 +6597,31 @@ function splitMarkdownTableRow(line) {
   return String(line || "").trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
 }
 
-function renderMarkdownTableBlock(tableLines) {
+function renderMarkdownTableBlock(tableLines, sourceOffsets=null) {
   if (!tableLines.length) return "";
-  const headerCells = splitMarkdownTableRow(tableLines[0]);
+  const cellsHtml=(line,index,tag)=>{
+    let cursor=line.startsWith('|')?1:0;
+    return splitMarkdownTableRow(line).map(cell=>{
+      const start=line.indexOf(cell,cursor);cursor=start+cell.length+1;
+      return `<${tag}>${renderInlineMarkdown(cell,sourceOffsets?sourceOffsets[index]+start:null)}</${tag}>`;
+    }).join('');
+  };
   let bodyLines = tableLines.slice(1);
   if (bodyLines[0] && isMarkdownTableSeparator(bodyLines[0])) bodyLines = bodyLines.slice(1);
-  const head = `<thead><tr>${headerCells.map((cell) => `<th>${renderInlineMarkdown(cell)}</th>`).join("")}</tr></thead>`;
-  const body = bodyLines.map((row) => {
-    const cells = splitMarkdownTableRow(row);
-    return `<tr>${cells.map((cell) => `<td>${renderInlineMarkdown(cell)}</td>`).join("")}</tr>`;
+  const head = `<thead><tr>${cellsHtml(tableLines[0],0,"th")}</tr></thead>`;
+  const body = bodyLines.map((row,i) => {
+    return `<tr>${cellsHtml(row,tableLines.length-bodyLines.length+i,"td")}</tr>`;
   }).join("");
   return `<table class="mdTable">${head}<tbody>${body}</tbody></table>`;
 }
 
-function renderMarkdownLite(value) {
-  const lines = String(value || "").replace(/\r\n/g, "\n").split("\n");
+function renderMarkdownLite(value, {sourceMap=false}={}) {
+  const original=String(value||'');
+  const text=original.replace(/\r\n/g,'\n');
+  if(/^\s*(?:<!doctype\s+html\b|<(?:html|svg|div|section|article|main|style|h[1-6]|figure|img|table)\b)/i.test(text))return renderModelHtml(text);
+  const lines=text.split('\n');
+  let position=0;const offsets=original.split('\n').map(line=>{const start=position;position+=line.length+1;return start;});
+  const inline=(value,at=0)=>renderInlineMarkdown(value,sourceMap?offsets[index]+at:null);
   const html = [];
   let listOpen = false;
   let orderedOpen = false;
@@ -6375,6 +6643,20 @@ function renderMarkdownLite(value) {
   }
   while (index < lines.length) {
     const line = lines[index];
+    if (!codeOpen && line.trim() === '$$') {
+      const end = lines.findIndex((item, i) => i > index && item.trim() === '$$');
+      if (end >= 0) {
+        closeAllLists();
+        const math=renderKatexExpression(lines.slice(index + 1, end).join('\n'), true);
+        html.push(sourceMap?`<span data-source-start="${offsets[index]}" data-source-end="${offsets[end]+lines[end].length}" data-source-atomic> ${math}</span>`:math);
+        index = end + 1;
+        continue;
+      }
+    }
+    if(!codeOpen&&/^\s*```(?:html|htm|svg)\s*$/i.test(line)){
+      const end=lines.findIndex((item,i)=>i>index&&/^\s*```\s*$/.test(item));
+      if(end>=0){closeAllLists();html.push(renderModelHtml(lines.slice(index+1,end).join('\n')));index=end+1;continue;}
+    }
     if (/^\s*```/.test(line)) {
       closeAllLists();
       html.push(codeOpen ? "</code></pre>" : "<pre><code>");
@@ -6383,21 +6665,21 @@ function renderMarkdownLite(value) {
       continue;
     }
     if (codeOpen) {
-      html.push(`${escapeHtml(line)}\n`);
+      html.push(sourceMap?`<span data-source-start="${offsets[index]}" data-source-end="${offsets[index]+line.length+1}">${escapeHtml(line)}\n</span>`:`${escapeHtml(line)}\n`);
       index += 1;
       continue;
     }
     if (isMarkdownTableRow(line)) {
-      const tableLines = [];
+      const tableStart=index;const tableLines = [];
       while (index < lines.length && isMarkdownTableRow(lines[index])) {
         tableLines.push(lines[index]);
         index += 1;
       }
       closeAllLists();
       if (tableLines.length >= 2) {
-        html.push(renderMarkdownTableBlock(tableLines));
+        html.push(renderMarkdownTableBlock(tableLines,sourceMap?offsets.slice(tableStart,index):null));
       } else if (tableLines[0]) {
-        html.push(`<p>${renderInlineMarkdown(tableLines[0])}</p>`);
+        html.push(`<p>${renderInlineMarkdown(tableLines[0],sourceMap?offsets[tableStart]:null)}</p>`);
       }
       continue;
     }
@@ -6410,7 +6692,7 @@ function renderMarkdownLite(value) {
     if (heading) {
       closeAllLists();
       const level = Math.min(6, heading[1].length + 3);
-      html.push(`<h${level}>${renderInlineMarkdown(heading[2])}</h${level}>`);
+      html.push(`<h${level}>${inline(heading[2],line.length-heading[2].length)}</h${level}>`);
       index += 1;
       continue;
     }
@@ -6421,7 +6703,7 @@ function renderMarkdownLite(value) {
         html.push("<ul>");
         listOpen = true;
       }
-      html.push(`<li>${renderInlineMarkdown(bullet[1])}</li>`);
+      html.push(`<li>${inline(bullet[1],line.length-bullet[1].length)}</li>`);
       index += 1;
       continue;
     }
@@ -6432,19 +6714,19 @@ function renderMarkdownLite(value) {
         html.push("<ol>");
         orderedOpen = true;
       }
-      html.push(`<li>${renderInlineMarkdown(ordered[1])}</li>`);
+      html.push(`<li>${inline(ordered[1],line.length-ordered[1].length)}</li>`);
       index += 1;
       continue;
     }
     const quote = line.match(/^\s*>\s?(.*)$/);
     if (quote) {
       closeAllLists();
-      html.push(`<blockquote>${renderInlineMarkdown(quote[1])}</blockquote>`);
+      html.push(`<blockquote>${inline(quote[1],line.length-quote[1].length)}</blockquote>`);
       index += 1;
       continue;
     }
     closeAllLists();
-    html.push(`<p>${renderInlineMarkdown(line)}</p>`);
+    html.push(`<p>${inline(line)}</p>`);
     index += 1;
   }
   closeAllLists();
@@ -6575,8 +6857,8 @@ function syncPaneSummaryBar() {
 function initPaneCollapseState() {
   try {
     const stored = (key) => localStorage.getItem(key);
-    leftPaneCollapsed = stored(LEFT_PANE_COLLAPSED_STORAGE_KEY) === "1";
-    rightPaneCollapsed = stored(RIGHT_PANE_COLLAPSED_STORAGE_KEY) === "1";
+    leftPaneCollapsed = stored(LEFT_PANE_COLLAPSED_STORAGE_KEY) !== "0";
+    rightPaneCollapsed = stored(RIGHT_PANE_COLLAPSED_STORAGE_KEY) !== "0";
     leftPaneWidth = readStoredLeftPaneWidth();
   } catch {
     leftPaneCollapsed = true;
@@ -6586,8 +6868,10 @@ function initPaneCollapseState() {
   applyPaneCollapseState();
   wireLeftPaneResize();
   wireKnowledgeHistoryPanel();
-  loadKnowledgeHistory().then(() => renderKnowledgePanel()).catch(() => renderKnowledgePanel());
-  loadModelNodeConversations().catch(() => {});
+  if (!offlineMode) {
+    loadKnowledgeHistory().then(() => renderKnowledgePanel()).catch(() => renderKnowledgePanel());
+    loadModelNodeConversations().catch(() => {});
+  }
 }
 
 function toggleLeftPane() {
@@ -6637,6 +6921,13 @@ function attr(value) {
 els.addChildBtn.addEventListener("click", () => addNodeNear());
 els.nodeCardCompactBtn?.addEventListener("click", () => toggleNodeCardCompact());
 els.projectOverviewBtn?.addEventListener("click", () => openProjectOverview());
+let treeReadingView;
+document.querySelector('#treeReadingBtn')?.addEventListener('click',async()=>{
+  try {
+    if(!treeReadingView){const {createReadingView}=await import(moduleUrl('/reading-view.js'));treeReadingView=createReadingView({renderMarkdown:renderMarkdownLite,readOnly:offlineMode});}
+    await treeReadingView.open({treeId:viewTreeId});
+  }catch(error){setSaveState(`讲解读取失败：${error.message}`);}
+});
 els.focusLensOpenBtn?.addEventListener("click", () => {
   if (focusLensOpen && !els.focusLens?.hidden) {
     closeFocusLens({ locate: true });
@@ -6717,6 +7008,10 @@ els.treeSelect?.addEventListener("change", () => {
     renderTreeSwitcher();
   });
 });
+// Native selects snapshot options while the menu is open. Revalidate when it
+// gains focus and keep polling while focused so a warm page replaces stale
+// runtime-branch entries as soon as that native menu closes.
+els.treeSelect?.addEventListener('focus', () => { refreshTreeChoices().catch(()=>{}); });
 els.createTreeQuickBtn?.addEventListener("click", () => createIndependentTree().catch((error) => setSaveState(error.message)));
 els.createTreeBtn?.addEventListener("click", () => createIndependentTree().catch((error) => setSaveState(error.message)));
 els.setActiveMethodBtn?.addEventListener("click", () => setViewedTreeAsActiveMethod().catch((error) => setSaveState(error.message)));
@@ -6726,12 +7021,18 @@ els.filePreviewDialog?.addEventListener("click", (event) => {
 });
 els.directRunDialogClose?.addEventListener("click", () => {
   els.directRunDialog?.close();
-  if (els.directRunReopenBtn) els.directRunReopenBtn.hidden = false;
 });
+function syncDirectRunHistoryEntry() {
+  if (els.directRunReopenBtn) els.directRunReopenBtn.hidden = offlineMode || snapshotMode || Boolean(els.directRunDialog?.open);
+}
+els.directRunDialog?.addEventListener('close', syncDirectRunHistoryEntry);
+syncDirectRunHistoryEntry();
 els.directRunReopenBtn?.addEventListener("click", () => {
   renderDirectRunDialog();
   els.directRunDialog?.showModal();
-  els.directRunReopenBtn.hidden = true;
+  syncDirectRunHistoryEntry();
+  // Reopening retries recovery after a failed startup without dropping cached history.
+  restoreDirectRunConversations().catch(error => setSaveState(`对话恢复失败：${error.message}`));
 });
 els.directRunExpandBtn?.addEventListener("click", () => {
   directRunDialogExpanded = !directRunDialogExpanded;
@@ -6778,6 +7079,7 @@ els.directRunComposer?.addEventListener("submit", (event) => {
 });
 const directRunAttachmentDrafts = new Map();
 const directRunSubmittingNodes = new Set();
+const directRunEnqueueRequests = new Map();
 let directRunEditing = null;
 const directRunActionNotices = new Map();
 const directRunStoppingNodes = new Set();
@@ -6807,7 +7109,7 @@ async function flushDirectRunDrafts({keepalive=false}={}) {
   }));
 }
 function saveDirectRunDraft(run,text=els.directRunMessageInput.value) {
-  if(!run||directRunEditing)return;
+  if(!run||directRunEditing||window.chatQueue?.isEditing?.(document.getElementById('directRunQueue')))return;
   const key=directRunNodeKey(run),previous=directRunTextDrafts.get(key);
   const attachments=attachmentDrafts(run).filter(d=>d.status==='ready').map(d=>d.attachment);
   const draft={treeId:run.treeId,nodeId:run.nodeId,text,attachments,updatedAt:Math.max(Date.now(),(previous?.updatedAt||0)+1)};
@@ -6816,7 +7118,7 @@ function saveDirectRunDraft(run,text=els.directRunMessageInput.value) {
   directRunDraftSaveTimer=setTimeout(()=>{void flushDirectRunDrafts();},300);
 }
 function syncDirectRunComposerDraft(run) {
-  if(directRunEditing)return;
+  if(directRunEditing||window.chatQueue?.isEditing?.(document.getElementById('directRunQueue')))return;
   const key=run?directRunNodeKey(run):'';
   if(directRunComposerNodeKey===key)return;
   directRunComposerNodeKey=key;
@@ -6921,6 +7223,7 @@ async function refreshInlineNodeMaterials(scope) {
   finally { if (revision === state.revision) state.loading = false; renderInlineNodeMaterials(scope); }
 }
 function refreshVisibleNodeMaterials() {
+  if (offlineMode) return;
   const seen = new Set();
   for (const box of document.querySelectorAll('.nodeEditorMaterials')) {
     const scope = { treeId: box.dataset.materialTree, nodeId: box.dataset.materialNode }, key = directRunNodeKey(scope);
@@ -7128,9 +7431,10 @@ function renderAttachmentDrafts() {
     attachmentRenderSignature = signature;
   }
   els.directRunAttachBtn.disabled = !run;
-  els.directRunSendBtn.disabled ||= drafts.some(item => item.status !== 'ready');
+  if(!window.chatQueue?.isEditing?.(document.getElementById('directRunQueue')))els.directRunSendBtn.disabled ||= drafts.some(item => item.status !== 'ready');
 }
 async function addDirectRunAttachments(files) {
+  if(window.chatQueue?.isEditing?.(document.getElementById('directRunQueue')))return;
   const run = directRunStates.get(activeDirectRunId);
   if (!run) { setSaveState('请先从节点右上角打开该节点对话。'); return; }
   const drafts = attachmentDrafts(run);
@@ -7187,17 +7491,46 @@ async function runCodex(body = {}) {
   for (const button of buttons) button.disabled = true;
   setSaveState("正在发给默认模型...");
   try {
-    const res = await fetch("/api/codex/run", {
+    const options = {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body)
-    });
-    const payload = await res.json();
+    };
+    let res, payload, reconnectUntil = 0;
+    for (;;) {
+      // A transport error may follow acceptance. Never replay that POST.
+      res = await fetch("/api/codex/run", options);
+      payload = await res.json();
+      if (res.status !== 503 || !['PROJECT_SHUTTING_DOWN', 'RUNTIME_RELOADING'].includes(payload.error)) break;
+      // These responses come from admission, before any edit or model call.
+      reconnectUntil ||= Date.now() + 30000;
+      setSaveState('服务正在更新，保留本次修改并等待重连…');
+      for (;;) {
+        if (Date.now() >= reconnectUntil) throw new Error('服务尚未恢复，请稍后再次发送');
+        await new Promise(resolve => setTimeout(resolve, 500));
+        try {
+          const status = await fetch('/api/project', { cache: 'no-store', signal: AbortSignal.timeout(2500) });
+          if (status.ok && (await status.json()).runtimeState === 'ready') break;
+        } catch { /* Only read-only readiness probes can cross a connection gap. */ }
+      }
+    }
+    if(!res.ok&&payload.code==='CHAT_QUEUE_BUSY'&&payload.runId&&body.progress===true&&body.nodeId){
+      const notice=`${payload.error || '当前请求正在准备'}。已刷新当前进度；本次修改和附件保留。`;
+      directRunActionNotices.set(directRunNodeKey({treeId:body.treeId||viewTreeId,nodeId:body.nodeId}),notice);
+      await pollDirectRun(payload.runId);
+      setSaveState(notice);
+      renderDirectRunDialog();
+      return false;
+    }
     if (!res.ok) throw new Error(payload.error || `HTTP ${res.status}`);
-    setSaveState(payload.status === "running" ? "节点已开始执行，可在输出面板查看中间过程" : (payload.resumed ? "已发到原来那条会话，切过去接着做" : "已新开一条会话，切过去就能看到"));
+    setSaveState(payload.status === 'starting' ? '请求已保存，正在准备执行；可以查看进度或停止' : payload.status === "running" ? "节点已开始执行，可在输出面板查看中间过程" : (payload.resumed ? "已发到原来那条会话，切过去接着做" : "已新开一条会话，切过去就能看到"));
     return payload;
   } catch (error) {
     setSaveState(`模型没能启动：${error.message}`);
+    if(body.progress===true&&body.nodeId){
+      directRunActionNotices.set(directRunNodeKey({treeId:body.treeId||viewTreeId,nodeId:body.nodeId}),`未发送：${error.message}。输入和附件已保留，可点击发送重试。`);
+      renderDirectRunDialog();
+    }
     return false;
   } finally {
     for (const button of buttons) button.disabled = false;
@@ -7208,7 +7541,58 @@ function directRunStatusLabel(status) {
   if (status === 'draft') return '待发送 · 尚未调用模型';
   if (status === 'stopping') return '正在停止 · 等待工具清理';
   if (status === 'stopped') return '本轮已停止 · 可继续对话';
+  if (status === 'blocked') return '待补充条件 · 已有成果保留';
   return status === "running" ? "执行中 · 尚未结束" : status === "completed" ? "本轮已结束 · 执行完成" : status === "failed" ? "本轮已结束 · 执行失败" : "启动中 · 尚未结束";
+}
+
+// Keep this predicate identical to the server's hasActiveWork: a branch that
+// is awaiting a model response or running a tool is not waiting for the user.
+function jobHasActiveWork(job) {
+  return (Number.isSafeInteger(job?.activeModelRequests) && job.activeModelRequests > 0)
+    || ['waiting','generating'].includes(job?.requestActivity?.status)
+    || Boolean(job?.activeTools && Object.keys(job.activeTools).length);
+}
+
+function jobIsWaiting(job) {
+  if (job?.status === 'waiting') return true;
+  return job?.status === 'running' && job?.deliveryActivity?.status === 'waiting' && !jobHasActiveWork(job);
+}
+
+function jobIsRunning(job) {
+  return ['running','preparing','retrying'].includes(job?.status)
+    && (job?.deliveryActivity?.status !== 'waiting' || jobHasActiveWork(job));
+}
+
+function directRunDeliveryWaitState(run) {
+  const jobs=(run?.parallel?.jobs||[]).filter(job=>!job.splitChildren?.length&&job.status!=='delegated');
+  const waiting=jobs.filter(jobIsWaiting).length;
+  const running=jobs.filter(jobIsRunning).length;
+  return {waiting,running,allWaiting:waiting>0&&running===0};
+}
+
+function directRunDialogStatusLabel(run) {
+  if (['stopped','completed','failed','blocked'].includes(run?.status)) {
+    // A main turn and a retained parallel execution have separate lifetimes.
+    // Use refreshed linked owner states, not a saved plan/job snapshot.
+    // Reading history alone never transfers execution ownership to this turn.
+    const states = (run.agentActivity?.links || []).filter(link => link.runId &&
+      ['guided','resumed','continued','reused'].includes(link.relationship)).map(link => link.runStatus);
+    const labels = {checking:'分工验收中',applying:'分工整合中',running:'分工进行中',
+      preparing:'分工准备中',queued:'分工排队中',pausing:'分工暂停中',paused:'分工已暂停'};
+    // A related execution that just stopped is not "still integrating": it is
+    // finished, so the main session's own wording has to come back.
+    const live = states.filter(status=>status && !['stopped','completed','failed','blocked'].includes(status));
+    const related = Object.keys(labels).find(status => live.includes(status));
+    if (related) {
+      // Mentioning the main session is what distinguishes it from the related
+      // work still running; without that contrast the plain turn wording reads
+      // as if the whole picture had stopped.
+      const main = {stopped:'本轮已停止',completed:'本轮已结束',failed:'本轮执行失败',blocked:'本轮待补充条件'}[run.status];
+      return `${main} · 关联${labels[related]}`;
+    }
+  }
+  const wait=directRunDeliveryWaitState(run);
+  return run?.status==='running'&&wait.allWaiting?`等待交付条件变化（${wait.waiting} 个分支）`:directRunStatusLabel(run?.status);
 }
 
 function directRunDurationLabel(milliseconds) {
@@ -7221,21 +7605,43 @@ function directRunProgressText(run) {
   if (!run) return "等待执行";
   if (run.status === 'draft') return '填写要求后发送；加入资料不会自动执行。';
   const progress = run.progress || {};
-  const terminal = ["completed", "failed", "stopped"].includes(run.status);
+  const terminal = ["completed", "failed", "blocked", "stopped"].includes(run.status);
   const start = Date.parse(run.createdAt || "");
   const end = terminal ? Date.parse(run.updatedAt || "") : Date.now();
-  const elapsed = Number.isFinite(progress.elapsedMs) ? progress.elapsedMs : (Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : 0);
-  if (terminal) return `${directRunStatusLabel(run.status)} · 本轮用时 ${directRunDurationLabel(elapsed)}${run.status === 'stopped' ? ' · 已保存的文件不会回滚，留空点击发送可继续' : run.status === "completed" ? " · 单轮执行结束不代表整个目标已完成，可继续发送消息" : " · 请查看下方失败原因，留空点击发送可继续"}`;
+  const clockDelta = !terminal && Number.isFinite(run._progressReceivedAt) ? Math.max(0, Date.now() - run._progressReceivedAt) : 0;
+  const elapsed = Number.isFinite(progress.elapsedMs) ? progress.elapsedMs + clockDelta : (Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : 0);
+  if (terminal) return `${directRunStatusLabel(run.status)} · 本轮用时 ${directRunDurationLabel(elapsed)}${run.status === 'stopped' ? ' · 已保存的文件不会回滚，留空点击发送可继续' : run.status==='blocked'?' · 补齐条件后留空发送可继续，复用已有成果': run.status === "completed" ? " · 单轮执行结束不代表整个目标已完成，可继续发送消息" : " · 请查看下方失败原因，留空点击发送可继续"}`;
+  if (run.status === 'stopping') return `正在停止模型与工具，等待清理完成 · 本轮用时 ${directRunDurationLabel(elapsed)}`;
+  if (['checking','merging','repairing','finalizing'].includes(progress.phase) && Number.isFinite(progress.activityElapsedMs)) {
+    const activityElapsed=progress.activityElapsedMs+(progress.activityRunning?clockDelta:0);
+    const branches=progress.branchActivityLabel?` · ${progress.branchActivityLabel}`:'';
+    return `${progress.label}${branches} · 本步用时 ${directRunDurationLabel(activityElapsed)} · 本轮累计 ${directRunDurationLabel(elapsed)}`;
+  }
   const samples = Number(progress.sampleCount || 0);
-  const remaining = progress.estimatedRemainingMs;
-  const estimate = samples > 0 && Number.isFinite(remaining) && remaining >= 0
+  const remaining = Number.isFinite(progress.estimatedRemainingMs) ? Math.max(0, progress.estimatedRemainingMs - clockDelta) : progress.estimatedRemainingMs;
+  const leaves=(run.parallel?.jobs||[]).filter(job=>!job.splitChildren?.length&&job.status!=='delegated');
+  const waitingJobs=leaves.filter(jobIsWaiting);
+  const runningJobs=leaves.filter(jobIsRunning);
+  const startedParallel=['delegating','delegation-failed'].includes(progress.phase)&&run.parallel?.id&&leaves.length&&['running','preparing','queued'].includes(run.parallel.status);
+  const waitingBranches=Number.isFinite(progress.waitingBranches)?progress.waitingBranches:waitingJobs.length;
+  const runningBranches=Number.isFinite(progress.runningBranches)?progress.runningBranches:runningJobs.length;
+  const waitingWithoutActiveBranches = waitingBranches > 0 && runningBranches === 0;
+  const waitingLabel=waitingWithoutActiveBranches&&(progress.phase==='parallel'||startedParallel)
+    ?`分支等待用户补充或交付条件变化（${leaves.filter(job=>job.status==='completed').length}/${leaves.length} 完成，${leaves.filter(job=>job.status==='failed').length} 失败，${leaves.filter(job=>job.status==='blocked').length} 阻塞，0 进行中，${waitingBranches} 等待）`
+    :startedParallel?`正在执行拆分任务（${leaves.filter(job=>job.status==='completed').length}/${leaves.length} 完成，${runningBranches} 进行中${waitingBranches?`，${waitingBranches} 等待`:''}）${progress.branchActivityLabel?` · ${progress.branchActivityLabel}`:''}`:progress.label;
+  const estimate = waitingWithoutActiveBranches ? "模型请求已暂停；恢复执行后再估时" : samples > 0 && Number.isFinite(remaining) && remaining >= 0
     ? remaining === 0 ? "已超过历史参考时长，仍在执行，结束时间暂不确定" : `预计还需约 ${directRunDurationLabel(remaining)}（参考 ${samples} 次历史执行，非承诺）`
     : progress.overEstimate ? "已超过历史参考时长，仍在执行，结束时间暂不确定" : "暂无法可靠预估结束时间（历史样本不足）";
-  return `${progress.label || (run.status === "starting" ? "正在准备执行" : "正在执行任务")} · 已用时 ${directRunDurationLabel(elapsed)} · ${estimate}`;
+  return `${waitingLabel || (run.status === "starting" ? "正在准备执行" : "正在执行任务")} · ${waitingWithoutActiveBranches?'任务墙钟用时':'已用时'} ${directRunDurationLabel(elapsed)} · ${estimate}`;
 }
 
 function directRunVisibleError(run) {
   if (run?.progressReadError) return `暂时无法读取执行进度：${run.progressReadError}。这不代表任务已结束，正在重新连接。`;
+  if (run?.status === "blocked") {
+    const recoveries=(run.parallel?.jobs||[]).filter(job=>job.status==='blocked'&&job.deliveryBlocker?.recovery);
+    if(recoveries.length)return recoveries.map(job=>`${job.title||job.taskId}：${job.deliveryBlocker.reason}\n下一步：${job.deliveryBlocker.recovery.action}\n恢复时核对：${job.deliveryBlocker.recovery.condition}`).join('\n');
+    return `待补充或协调：${run.review?.reason||run.error||'必要条件尚未就绪'}\n${run.review?.solution||'补齐条件后可留空发送继续，复用已有成果。'}`;
+  }
   if (run?.status !== "failed") return "";
   if (run.errorSummary) return run.errorSummary;
   const error = String(run.error || [...(run.events || [])].reverse().find((event) => event.type === "failed")?.text || "后端未提供详细原因");
@@ -7244,9 +7650,9 @@ function directRunVisibleError(run) {
 }
 
 function directRunEventsHtml(run) {
-  const events = (run?.events || []).filter((event) => ["queued", "turn/accepted", "model/request-retrying", "tool/started", "tool/completed", "worker/phase", "worker/status", "worker/output", "execution/finalizing", "execution/continuing", "execution/saving", "review/phase", "review/activity", "dialogue/save-warning", "completed", "failed"].includes(event.type));
+  const events = (run?.events || []).filter((event) => ["queued", "turn/accepted", "model/request-sent", "model/request-retrying", "tool/started", "tool/completed", "worker/phase", "worker/status", "worker/output", "execution/finalizing", "execution/continuing", "execution/saving", "review/phase", "review/activity", "dialogue/save-warning", "completed", "failed", "blocked"].includes(event.type));
   return events.map((event) => {
-    const labels = { queued: "已收到节点执行请求", "turn/accepted": "模型已接受请求", completed: "本轮执行完成", failed: "本轮执行失败" };
+    const labels = { queued: "已收到节点执行请求", "turn/accepted": "模型已接受请求", completed: "本轮执行完成", failed: "本轮执行失败", blocked:"待补充条件" };
     const tool = event.toolName || event.tool || "";
     const label = event.type === "tool/started" && tool ? `调用 ${tool}` : event.type === "tool/completed" && tool ? `${event.result?.ok === false ? "工具执行失败" : "工具执行完成"}：${tool}` : labels[event.type] || event.text || "工具执行事件";
     return `<div class="directRunSystemEvent"><span>${escapeHtml(label)}</span></div>`;
@@ -7256,9 +7662,11 @@ function directRunEventsHtml(run) {
 function directRunTypingLabel(run) {
   if (run?.status === 'stopped') return '本轮已停止，可以修改消息重发或继续对话。';
   if (run?.status === 'stopping') return '正在停止模型和工具…';
+  if (run?.status === 'blocked') return '等待补充条件或协调，已有成果保留；补齐后可继续。';
   if (run?.status === "completed") return "本轮已结束，模型没有返回文字回复。";
   if (run?.status === "failed") return "本轮已结束，执行失败；请查看上方失败原因。";
-  if(run?.workerCompleted||['checking','merging','repairing'].includes(run?.progress?.phase))return run.reviewActivity?.message||run.progress?.label||'执行者已交付，正在整合并最终验收…';
+  if(run?.status==='running'&&run?.progress?.phase==='parallel'&&directRunDeliveryWaitState(run).allWaiting)return '模型请求已暂停，等待用户指导或交付条件变化；可在对应分支里发送指导。';
+  if(run?.workerCompleted||['checking','merging','repairing'].includes(run?.progress?.phase))return run.progress?.label||run.reviewActivity?.message||'执行者已交付，正在整合并最终验收…';
   return run?.status === "running" ? "正在执行，等待下一段输出…" : "正在准备执行…";
 }
 
@@ -7280,31 +7688,191 @@ function isDirectRunBusy(run) {
     directRunNodeKey(item) === directRunNodeKey(run) && ["starting", "running", "stopping"].includes(item.status)));
 }
 
+function directRunSourceUrl(run) {
+  const tree = [...treeRegistry.trees, ...(treeRegistry.runtimeTrees || [])].find(item => item.id === run.treeId);
+  if (!tree) return '';
+  const url = new URL(window.location.href);
+  url.searchParams.set('tree', run.treeId);
+  url.searchParams.delete('subtree');
+  url.searchParams.delete('node');
+  if (run.treePath !== tree.path) url.searchParams.set('subtree', run.treePath);
+  if (run.nodeId) url.searchParams.set('node', run.nodeId);
+  return url.pathname + url.search + url.hash;
+}
+
 function directRunParallelHtml(run) {
-  if(!run?.parallel?.jobs?.length)return '';
-  const labels={planned:'待执行',queued:'待执行',preparing:'准备中',running:'执行中',retrying:'正在续跑',
-    completed:run.review?.verdict==='pass'?'已整合并通过验收':'分支完成，等待整轮验收',failed:'失败',stopped:'已停止',blocked:'依赖未完成'};
-  return `<section class="directRunParallelProgress"><strong>已按需拆分 ${run.parallel.jobs.length} 个任务</strong>
+  const partial=run?.parallel?.partialIntegration||run?.parallel?.result?.partialIntegration;
+  const accepted=run?.status==='completed'&&(run.review?.verdict==='pass'||run.parallel?.status==='accepted');
+  // These paths come from actual merge receipts, never planned deliverables or
+  // candidate workspaces. Reading results must not require opening a diff.
+  const safePath=value=>typeof value==='string'&&value&&!value.startsWith('/')&&!value.includes('\\')&&!value.split('/').some(p=>!p||p==='.'||p==='..');
+  const files=[...new Set([...(run?.appliedFiles||[]),...(run?.parallel?.result?.appliedFiles||[]),...(partial?.appliedFiles||[])])]
+    .filter(file=>safePath(file)&&/\.(md|txt|json|csv|log)$/i.test(file));
+  files.sort((a,b)=>Number(/\.md$/i.test(b))-Number(/\.md$/i.test(a))||a.localeCompare(b));
+  const references=new Map();
+  const lastAnswer=run?.messages?.findLast(message=>message.role==='assistant');
+  const reported=[run?.output,lastAnswer?.presentation?.answer||lastAnswer?.content?.split('【实际交付回执】')[0],
+    ...(run?.parallel?.jobs||[]).filter(job=>job.status==='completed').map(job=>job.output)].filter(Boolean).join('\n');
+  for(const match of reported.matchAll(/\[([^\]\n]+)\]\((?:<([^>\n]+)>|([^)\s]+))\)/g)){
+    const target=match[2]||match[3];
+    // A historical answer may refer to a now-archived worker directory. Only
+    // offer the corresponding project file when Git confirms it was applied.
+    const matches=files.filter(file=>target===file||target.endsWith('/'+file));
+    if(matches.length===1)references.set(matches[0],match[1]);
+  }
+  const featured=references.size?[...references].slice(0,6):files.filter(file=>/\.md$/i.test(file)&&!/(?:^|\/)(?:evidence|versions|subtrees|scripts|node_modules|vendor|\.task-tree[^/]*)\//.test(file)).slice(0,3).map(file=>[file,file]);
+  const fileLink=(file,label)=>`<a href="/api/file?path=${attr(encodeURIComponent(file))}" target="_blank" rel="noopener">${escapeHtml(label)}</a>`;
+  const sourceUrl=safePath(run?.treePath)&&run.treeId?directRunSourceUrl(run):'';
+  const source=sourceUrl
+    ?`<a class="directRunResultAction" href="${attr(sourceUrl)}" target="_blank" rel="noopener" title="打开来源树并定位节点">查看来源树 · ${escapeHtml(run.nodeId||'')}</a>`:'';
+  const results=files.length?`<section class="directRunArtifacts"><strong>已合入成果${accepted?' · 已验收':' · 整体验收未完成'}</strong>${featured.length?`<ul>${featured.map(([file,label])=>`<li>${fileLink(file,label)}</li>`).join('')}</ul>`:''}<details class="directRunDisclosure"><summary>全部可读文件（${files.length}）</summary><ul>${files.map(file=>`<li>${fileLink(file,file)}</li>`).join('')}</ul></details></section>`:'';
+  const preview=run?.id&&run.status!=='draft'?`<button class="directRunResultAction" type="button" data-delivery-run="${attr(run.id)}">预览差异 / 选择合入</button>`:'';
+  const delivery=`${directRunAgentActivityHtml(run)}${source||preview?`<nav class="directRunResultActions" aria-label="本轮成果操作">${source}${preview}</nav>`:''}${results}`;
+  const visibleJobs=[...(run?.parallel?.jobs||[]),...(run?.parallel?.repairJobs||[])];
+  if(!visibleJobs.length)return delivery;
+  const labels={planned:'待执行',queued:'待执行',preparing:'准备中',running:'执行中',waiting:'等待补充或产物变化',retrying:'正在续跑',paused:'已暂停',pausing:'暂停中',
+    completed:run.review?.verdict==='pass'?'整体验收已通过':'分支完成，等待整轮验收',delegated:'已交棒，后代交付见子分支',failed:'失败',stopped:'已停止',blocked:'依赖未完成'};
+  const partialNote=partial&&!accepted
+    ? `<small class="parallelCandidateReceipt">已完成分支 ${partial.completedTaskIds?.length||0} 个；${partial.appliedFiles?.length?`${partial.appliedFiles.length} 个文件已合入主项目，`:'成果保留在候选工作区，'}整体尚未通过验收。</small>`
+    : '';
+  const branchOrigin=run.parallel.origin==='created'?'本轮分工':run.parallel.origin==='resumed'?'恢复已有分工（含此前已完成分支）':'关联分工（创建轮次未记录）';
+  return `${delivery}<section class="directRunParallelProgress"><strong>${branchOrigin} · ${run.parallel.jobs.length} 个任务${run.parallel.repairJobs?.length?` · ${run.parallel.repairJobs.length} 个返修轮次`:''}</strong>${partialNote}
     ${run.parallel.coordination?.message?`<small>协调器：${escapeHtml(run.parallel.coordination.message)}</small>`:''}
-    <p>${escapeHtml(run.parallel.reason||'')}</p>${run.parallel.jobs.map(job=>`<div class="parallelAgentEntry">
-      <div><span>${escapeHtml(job.title||job.taskId)} · ${escapeHtml(labels[job.status]||job.status)}</span>
-      <small>${escapeHtml(job.error||job.activity?.label||'等待下一条活动')}</small>
+    ${run.parallel.supervision?`<small>执行协调 Agent · ${escapeHtml(({running:'正在核对目标与分工',observing:'等待新的执行证据',degraded:'本次观察失败，执行分支继续',finished:'执行阶段观察结束'})[run.parallel.supervision.status]||run.parallel.supervision.status)} · 已观察 ${Number(run.parallel.supervision.checks)||0} 次${run.parallel.supervision.lastSummary?` · ${escapeHtml(run.parallel.supervision.lastSummary)}`:''}${run.parallel.supervision.error?` · ${escapeHtml(run.parallel.supervision.error)}`:''}</small>`:''}
+    <p>${escapeHtml(run.parallel.reason||'')}</p>${visibleJobs.map(job=>{const terminal=['completed','failed','stopped','delegated','blocked'].includes(job.status);const waiting=job.status==='waiting'||(job.status==='running'&&job.deliveryActivity?.status==='waiting');const waitStarted=Date.parse(job.deliveryActivity?.at||'');const failureCode=job.failure?.code||'';const applied=job.appliedFileCount||0;return `<div class="parallelAgentEntry ${job.status==='failed'?'is-failed':''}">
+      <div><span>${escapeHtml(job.title||job.taskId)} <small class="parallelAgentTaskId">${escapeHtml(job.taskId)}</small> · ${escapeHtml(job.role==='repair'&&job.status==='completed'?'本次修复完成，整体以验收为准':labels[waiting?'waiting':job.status]||job.status)}</span>${job.role==='repair'?`<small>接续原任务 ${escapeHtml(job.sourceTaskId)}；${escapeHtml(job.summary||'')}</small>`:''}
+      ${waiting?'<small>模型请求已暂停，等待用户指导或交付条件变化。</small>':`<small>${escapeHtml(job.error||(terminal?'本分支执行已结束。':job.integrationPhase?.label||job.activity?.label||'等待下一条活动'))}</small>`}
+      ${failureCode?`<small class="parallelAgentFailure">失败代码：${escapeHtml(failureCode)}${job.failure?.stage?` · 阶段：${escapeHtml(job.failure.stage)}`:''}</small>`:''}
+      ${applied?`<small class="parallelAgentApplied">已合入主项目：${applied} 个文件，${accepted?'整体验收已通过':'整体尚待验收'}</small>`:''}
+      ${job.workerCompleted&&job.status==='running'?'<small>模型执行已结束；当前耗时属于整合阶段，不是重新执行业务。</small>':''}
       ${job.communication?.label?`<small>${escapeHtml(job.communication.label)}</small>`:''}
       ${job.executionStrategy?.reason?`<small>执行方式：${escapeHtml(job.executionStrategy.reason)}</small>`:''}
-      ${job.contextActivity?.message?`<small>${escapeHtml(job.contextActivity.message)}</small>`:''}
+      ${!terminal&&job.contextActivity?.message?`<small>${escapeHtml(job.contextActivity.message)}</small>`:''}
+      ${waiting&&job.deliveryActivity?.message?`<small>${escapeHtml(job.deliveryActivity.message)}</small>`:job.deliveryActivity?.status!=='resolved'&&job.deliveryActivity?.message?`<small>交付阻塞：${escapeHtml(job.deliveryActivity.message)}</small>`:''}
+      ${waiting&&Number.isFinite(waitStarted)?`<small>已等待 ${directRunDurationLabel(Date.now()-waitStarted)}</small>`:''}
+      ${job.status==='completed'&&job.output?directRunDisclosureHtml('directRunBranchResult','本分支结果 · 整体结论以最终验收为准',job.output,`branch-${run.parallel.id}-${job.taskId}`):''}
       </div>
       <button type="button" data-agent-run="${attr(run.parallel.id)}" data-agent-task="${attr(job.taskId)}">查看进展 / 对话</button>
-    </div>`).join('')}</section>`;
+    </div>`;}).join('')}</section>`;
+}
+
+function directRunAgentActivityHtml(run){
+  if(!run?.id||run.status==='draft')return '';
+  const activity=run.agentActivity;
+  const history=`<button type="button" data-agent-history data-agent-tree="${attr(run.treeId||'')}">查看历史 Agent</button>`;
+  if(activity?.tracking!=='complete')return `<section class="directRunParallelProgress" data-agent-activity><strong>本轮 Agent 关联未记录</strong><small>旧运行未记录本轮关系，不能用历史名录判断本轮是否并行。</small>${history}</section>`;
+  const counts=activity.counts||{},labels={continued:'续接已有 Agent（新一轮执行请求）',resumed:'恢复已有任务',guided:'指导已有 Agent（未新建）',reused:'复用先前已接收请求（未重复启动）',observed:'仅查看历史（未启动）'};
+  const states={running:'执行中',queued:'待执行',planned:'待执行',preparing:'准备中',retrying:'续跑中',completed:'分支已完成',delegated:'已交棒',waiting:'等待交付条件',paused:'已暂停',failed:'失败',blocked:'受阻',stopped:'已停止',unknown:'状态待确认'};
+  const summary=`本轮新建 ${counts.created||0} · 续接 ${counts.continued||0} · 恢复 ${counts.resumed||0} · 指导 ${counts.guided||0} · 仅查看历史 ${counts.observed||0}`;
+  const idle=!run.parallel?.jobs?.length&&!counts.continued&&!counts.resumed&&!counts.guided?'<small>本轮尚未派发子任务，由主 Agent 执行。</small>':'';
+  const restored=counts.restoredBranches?`<small>恢复 ${counts.restoredBranches} 条已有分支记录，包含此前已完成分支；不计为新建。</small>`:'';
+  const links=(activity.links||[]).map(link=>`<div class="parallelAgentEntry"><div><span>${escapeHtml(link.title||link.taskId)} · ${escapeHtml(labels[link.relationship]||'关系待确认')}</span><small>${escapeHtml(states[link.status]||'状态待确认')} · Agent ${escapeHtml(link.agentId.slice(0,18))} · 执行 ${escapeHtml(link.runId.slice(0,8))}</small></div><button type="button" data-agent-run="${attr(link.runId)}" data-agent-task="${attr(link.taskId)}">查看进展 / 对话</button></div>`).join('');
+  return `<section class="directRunParallelProgress" data-agent-activity><strong>${summary}</strong>${idle}${restored}${links}${history}</section>`;
+}
+
+function directRunReviewPending(review) {
+  return review?.status==='pending'||['model-quota','model-authentication'].includes(review?.failureCategory);
 }
 
 function directRunCompletionNotice(run) {
+  if(run?.status==='blocked')return `待补充或协调，已有成果保留。${run.review?.solution||'补齐条件后留空发送继续，不重做已完成分支。'}`;
+  if(run?.status==='completed'&&run.review?.verdict==='pass'&&run.appliedFiles?.length){
+    const answer=run.messages?.findLast(message=>message.role==='assistant');
+    const stale=String(answer?.presentation?.answer||answer?.content||run.output||'').includes('待宿主整合');
+    return '本轮成果已合入主项目并通过最后检查。'+(stale?'执行者报告中的“待宿主整合”是提交时的旧状态；当前交付以上方成果入口和宿主回执为准。':'可从上方成果入口查看本轮结果。');
+  }
+  const manualFiles=[...new Set((run?.manualDeliveries||[]).flatMap(receipt=>receipt.appliedFiles||[]))];
+  if(manualFiles.length&&run.status!=='completed')return `用户已选择合入 ${manualFiles.length} 个文件，主项目已更新；整体任务仍为${run.status==='failed'?'失败':run.status==='stopped'?'已停止':'执行中'}，未代表通过整体验收。未选择的候选继续保留。`;
+  if(run?.parallel?.recoveryRequestedAt&&run.status==='completed')return '原失败任务已恢复并完成整合验收；下方历史报告保留，实际交付以本次验收和文件回执为准。';
+  const partial=run?.parallel?.partialIntegration||run?.parallel?.result?.partialIntegration;
+  if(partial&&['failed','stopped'].includes(run.status))return `本轮${run.status === 'failed' ? '失败' : '停止'}；${partial.appliedFiles?.length?`${partial.appliedFiles.length} 个文件已合入主项目，`:'已完成成果保留在候选工作区，'}整体尚未通过验收；续跑复用已完成分支。`;
+  const appliedFiles=[...new Set([...(run?.appliedFiles||[]),...(run?.parallel?.result?.appliedFiles||[])])];
+  if(appliedFiles.length&&['failed','stopped'].includes(run?.status))return `本轮 ${appliedFiles.length} 个文件已有原运行合入回执；${directRunReviewPending(run.review)?'最终验收中断，尚无最终结论':'整体验收尚未通过'}。候选成果继续保留，可在“预览成果 / 选择合入”核对当前差异，无需重做已完成部分。`;
   if (run?.workspacePath && ['failed','stopped'].includes(run.status)) return (
     `本轮${run.status === 'failed' ? '失败' : '停止'}；下方执行者报告不代表主树已更新。未合入候选保留在：${run.workspacePath}。${run.appliedFiles?.length ? '部分成果已合入，以上下方实际交付文件回执为准。' : '本轮没有文件合入当前项目。'}`);
   if(!run||['draft','completed','failed','stopped'].includes(run.status))return '';
-  if(run.workerCompleted||['checking','merging'].includes(run.progress?.phase))return `执行者已交付，整轮尚未结束。${run.reviewActivity?.message||run.progress?.label||'正在整合并最终验收'}；验收后才会显示“本轮已结束”。`;
+  if(run.workerCompleted||['checking','merging'].includes(run.progress?.phase))return `执行者已交付，整轮尚未结束。${run.progress?.label||run.reviewActivity?.message||'正在整合并最终验收'}；验收后才会显示“本轮已结束”。`;
   if(['finalizing','repairing','saving'].includes(run.progress?.phase))return run.progress.label+'。模型文字中的“完成”不代表系统已经结束。';
   if(run.continuationMessage)return run.continuationMessage;
   return '';
+}
+
+function directRunAcceptanceResult(run) {
+  if (!run || !['completed', 'failed', 'blocked', 'stopped'].includes(run.status)) return null;
+  const review = run.review || null;
+  const parallel = run.parallel || null;
+  const accepted = run.status === 'completed' && (
+    review?.verdict === 'pass' || review?.status === 'passed' || parallel?.status === 'accepted'
+  );
+  const evidence = Array.isArray(review?.evidence) ? review.evidence.filter(Boolean).slice(0, 5) : [];
+  const scoped = review?.dependencyScope?.complete === false;
+  const advisories = Array.isArray(review?.advisories) ? review.advisories.map(item => item?.problem || item).filter(Boolean).slice(0, 3) : [];
+  if(run.status==='blocked'||review?.verdict==='blocked')return {
+    kind:'incomplete',title:'最终验收：待补充条件',
+    summary:[review?.reason||run.error||'必要条件尚未就绪',review?.solution].filter(Boolean).join('；'),evidence
+  };
+  if(directRunReviewPending(review))return {
+    kind:'incomplete',title:'最终验收：中断，待继续',
+    summary:review.reason||'最后检查未完成，尚未得出最终结论；已有合入回执和候选成果保留。',evidence
+  };
+  if (accepted) return {
+    kind: 'passed',
+    title: scoped ? '最终验收：通过（当前交付范围）' : '最终验收：通过',
+    summary: review?.reason || parallel?.coordination?.message || '验收Agent已检查本轮交付，确认当前任务范围已完成。',
+    evidence,
+    advisories
+  };
+  if (run.status === 'failed') return {
+    kind: 'failed',
+    title: review ? '最终验收：未通过' : '本轮执行失败：未形成最终验收',
+    summary: review?.reason || run.error || '本轮未完成，尚未形成可交付结果。',
+    evidence
+  };
+  if (run.status === 'stopped') return {
+    kind: 'stopped',
+    title: '本轮已停止：未完成最终验收',
+    summary: run.error || '本轮被停止，已保存的成果保留，可继续对话。',
+    evidence
+  };
+  return {
+    kind: 'incomplete',
+    title: '本轮执行完成：未生成最终验收结论',
+    summary: '模型已经结束，但系统没有收到独立验收Agent的通过结果；当前不能把本轮当作完整交付。',
+    evidence
+  };
+}
+
+function directRunBrief(text,fallback='详细说明已保存，可按需展开查看。') {
+  const raw=String(text||'').trim(),limit=150;
+  const technical=/(?:\b(?:PID\d*|ENOENT|E2BIG|stderr|stdout|exitCode|prerequisite-recovery|task_tree_\w+)\b|退出码|堆栈|^\s*at\s|(?:^|\s)\/(?:[^\s；。，]+\/)*[^\s；。，]+|\b[a-z]+_[a-z_]+\b)/i;
+  if([...raw].length<=limit&&!technical.test(raw))return raw||fallback;
+  const plain=raw.replace(/```[\s\S]*?```/g,'').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/[*#`]/g,'');
+  const parts=plain.split(/[。！？；\n]+/u).map(s=>s.trim()).filter(Boolean);
+  const useful=parts.map((s,index)=>({s,index,score:/恢复条件|需要你|请提供|待补充|缺少|下一步|尚未|未完成|不能确认|仍需/.test(s)?3:/已完成|已修复|通过|未通过|根因|原因|建议|保留|无需/.test(s)?2:1}))
+    .filter(item=>!technical.test(item.s)&&!/^\d{1,2}:\d{2}|\d+次.*(?:采样|来源|无变化)|\bprocessed\b/i.test(item.s))
+    .sort((a,b)=>b.score-a.score||a.index-b.index);
+  let summary='';
+  for(const {s} of useful){
+    const sentence=s+'。';
+    if([...summary+sentence].length<=limit)summary+=sentence;
+    else if(!summary)summary=[...s].slice(0,limit-1).join('')+'…';
+    if([...summary].length>=100)break;
+  }
+  return summary||fallback;
+}
+
+function directRunAcceptanceHtml(run) {
+  const result = directRunAcceptanceResult(run);
+  if (!result) return '';
+  const evidence = result.evidence.length
+    ? `<details class="directRunAcceptanceEvidence"><summary>查看验收证据（${result.evidence.length}项）</summary><ul>${result.evidence.map(item => `<li>${renderMarkdownLite(String(item))}</li>`).join('')}</ul></details>`
+    : '';
+  const advisoryMarkup = result.advisories?.length
+    ? `<details class="directRunAcceptanceEvidence"><summary>验收Agent提示（${result.advisories.length}项）</summary><ul>${result.advisories.map(item => `<li>${renderMarkdownLite(String(item))}</li>`).join('')}</ul></details>`
+    : '';
+  const summary=directRunBrief(result.summary,result.kind==='passed'?'当前交付已通过验收。':'本轮尚未完成，已有成果保留；具体原因见详情。');
+  const details=summary!==result.summary?directRunDisclosureHtml('directRunReportDetails','查看完整说明',result.summary,'acceptance-report'):'';
+  return `<section class="directRunAcceptance directRunAcceptance--${attr(result.kind)}" data-direct-run-acceptance role="status"><strong>${escapeHtml(result.title)}</strong><p>${renderMarkdownLite(summary)}</p>${details}${evidence}${advisoryMarkup}</section>`;
 }
 
 function directRunMessageParts(message) {
@@ -7323,9 +7891,13 @@ function directRunDisclosureHtml(kind,label,text,key,live=false) {
   return `<details class="directRunDisclosure ${kind}" data-direct-run-disclosure="${attr(key)}"><summary>${escapeHtml(label)}</summary><div class="directRunMarkdown${live?' is-streaming':''}"${key==='live-process'?' data-direct-run-process':''}>${live?escapeHtml(text):renderMarkdownLite(text)}</div></details>`;
 }
 
-function directRunMessageHtml(message,index) {
+function directRunMessageHtml(message,index,reportOnly=false) {
   const parts=directRunMessageParts(message),user=message.role==='user';
-  const body=parts.answer||message.attachments?.length?`<article class="directRunMessage directRunMessage--${user?'user':'assistant'}"><div class="directRunMessageRole">${user?'你':'模型'}${user?`<button type="button" class="directRunEditBtn" data-direct-run-edit="${index}">编辑重发</button>`:''}</div><div class="directRunMarkdown">${renderMarkdownLite(parts.answer)}</div>${(message.attachments||[]).map(a=>`<a class="directRunSavedAttachment" href="${attr(a.url)}" target="_blank" rel="noopener">${a.kind==='image'?`<img src="${attr(a.url)}" alt="${attr(a.name)}">`:'▤'} ${escapeHtml(a.name)}</a>`).join('')}</article>`:'';
+  if(reportOnly&&!user)return directRunDisclosureHtml('directRunWorkerReport','执行者报告',parts.answer,`m-${index}-worker`)
+    +directRunDisclosureHtml('directRunProcess','执行过程',parts.process,`m-${index}-process`)
+    +directRunDisclosureHtml('directRunReceipt','交付回执',parts.receipt,`m-${index}-receipt`);
+  const answer=parts.answer;
+  const body=parts.answer||message.attachments?.length?`<article class="directRunMessage directRunMessage--${user?'user':'assistant'}"><div class="directRunMessageRole">${user?'你':'模型'}${user?`<button type="button" class="directRunEditBtn" data-direct-run-edit="${index}">编辑重发</button>`:''}</div><div class="directRunMarkdown">${renderMarkdownLite(answer)}</div>${(message.attachments||[]).map(a=>`<a class="directRunSavedAttachment" href="${attr(a.url)}" target="_blank" rel="noopener">${a.kind==='image'?`<img src="${attr(a.url)}" alt="${attr(a.name)}">`:'▤'} ${escapeHtml(a.name)}</a>`).join('')}</article>`:'';
   return directRunDisclosureHtml('directRunProcess','执行过程',parts.process,`m-${index}-process`)+body+
     directRunDisclosureHtml('directRunReceipt','交付回执 · 节点变更与文件清单',parts.receipt,`m-${index}-receipt`);
 }
@@ -7333,7 +7905,7 @@ function directRunMessageHtml(message,index) {
 function directRunLiveParts(run) {
   const raw=String(run?.output||run?.streams?.agentMessage?.text||'').trim();
   const last=run?.messages?.at(-1),saved=last?.role==='assistant'?directRunMessageParts(last):null;
-  const terminal=['completed','failed','stopped'].includes(run?.status);
+  const terminal=['completed','failed','blocked','stopped'].includes(run?.status);
   const presentation=run?.presentation;
   if(saved && (terminal||run?.workerCompleted) && (
     raw && (last.content?.startsWith(raw)||raw===(saved.process+saved.answer).trim()) ||
@@ -7349,19 +7921,27 @@ function directRunTranscriptHtml(run) {
   const reasoning = String(run.reasoning || run.streams?.reasoning?.text || "").trim();
   const live = directRunLiveParts(run);
   const output = live.answer;
-  const streaming = !["completed", "failed", "stopped"].includes(run.status);
+  const streaming = !["completed", "failed", "blocked", "stopped"].includes(run.status);
   const streamMarkup = (value) => streaming
     ? escapeHtml(value).replace(/\n/g, "<br>")
     : renderMarkdownLite(value);
   const streamClass = streaming ? " is-streaming" : "";
+  const request = run.modelRequest || run.timing?.rounds?.at(-1) || run.timing;
+  const modelLabel = request?.model ? `${request.model} · ${request.reasoningEffort === undefined ? '推理强度：旧记录未标注' : request.reasoningEffort === 'auto' ? '推理强度：模型默认（未指定）' : `推理强度 ${request.reasoningEffort}`}` : '';
   const statusLine = directRunEventsHtml(run);
-  const parallel = `<div data-direct-run-parallel>${directRunParallelHtml(run)}</div><div class="directRunCompletionNotice" role="status" data-direct-run-completion-notice${directRunCompletionNotice(run)?'':' hidden'}>${escapeHtml(directRunCompletionNotice(run))}</div>`;
-  const prior = (run.messages || []).map(directRunMessageHtml).join('');
-  return `${parallel}<details class="directRunToolLog" data-direct-run-disclosure="tools"><summary>工具执行记录（可展开）</summary><div data-direct-run-events>${statusLine}</div></details>${prior}${reasoning ? `<details class="directRunReasoning" data-direct-run-disclosure="reasoning"><summary>思考过程</summary><div class="directRunMarkdown${streamClass}" data-direct-run-reasoning>${streamMarkup(reasoning)}</div></details>` : ""}${directRunDisclosureHtml('directRunProcess','执行过程 · '+(streaming?'正在执行':'已结束'),live.process,'live-process',streaming)}${output ? `<article class="directRunMessage directRunMessage--assistant" data-direct-run-output><div class="directRunMessageRole">${escapeHtml(run.timing?.rounds?.at(-1)?.model || run.timing?.model || "模型")}</div><div class="directRunMarkdown${streamClass}">${streamMarkup(output)}</div></article>` : streaming ? `<div class="directRunTyping" data-direct-run-typing>${directRunTypingLabel(run)}</div>` : ''}`;
+  const notice=run.review&&['completed','failed','blocked','stopped'].includes(run.status)?'':directRunBrief(directRunCompletionNotice(run),'');
+  const parallel = `<div data-direct-run-parallel>${directRunParallelHtml(run)}</div><div class="directRunCompletionNotice" role="status" data-direct-run-completion-notice${notice?'':' hidden'}>${escapeHtml(notice)}</div>`;
+  const acceptance = directRunAcceptanceHtml(run);
+  const messages=run.messages||[],ownerIndex=run.parallel?.ownerMessageIndex;
+  const owner=Number.isInteger(ownerIndex)&&messages[ownerIndex]?.role==='user'?ownerIndex
+    :!run.parallel?.jobs?.length?messages.findLastIndex(message=>message.role==='user'):-1;
+  const finalAnswer=acceptance&&run.review?messages.findLastIndex(message=>message.role==='assistant'):-1;
+  const prior = messages.map((message,index)=>directRunMessageHtml(message,index,index===finalAnswer)+(index===owner?parallel:'')).join('');
+  return `<small data-direct-run-model>${escapeHtml(modelLabel)}</small><details class="directRunToolLog" data-direct-run-disclosure="tools"><summary>工具执行记录（可展开）</summary><div data-direct-run-events>${statusLine}</div></details>${prior}${owner<0?parallel:''}${acceptance}${reasoning ? `<details class="directRunReasoning" data-direct-run-disclosure="reasoning"><summary>思考过程</summary><div class="directRunMarkdown${streamClass}" data-direct-run-reasoning>${streamMarkup(reasoning)}</div></details>` : ""}${directRunDisclosureHtml('directRunProcess','执行过程 · '+(streaming?'正在执行':'已结束'),live.process,'live-process',streaming)}${output ? `<article class="directRunMessage directRunMessage--assistant" data-direct-run-output><div class="directRunMessageRole">${escapeHtml(run.timing?.rounds?.at(-1)?.model || run.timing?.model || "模型")}</div><div class="directRunMarkdown${streamClass}">${streamMarkup(output)}</div></article>` : streaming ? `<div class="directRunTyping" data-direct-run-typing>${directRunTypingLabel(run)}</div>` : ''}`;
 }
 
 function directRunMessageSignature(run) {
-  return (run?.messages || []).map((message) => `${message.role || ""}:${message.content || ""}:${JSON.stringify(message.presentation||null)}:${(message.attachments || []).map(a => a.id).join(',')}`).join("\u0001");
+  return JSON.stringify(run?.parallel?.ownerMessageIndex??null)+'\u0001'+(run?.messages || []).map((message) => `${message.role || ""}:${message.content || ""}:${JSON.stringify(message.presentation||null)}:${(message.attachments || []).map(a => a.id).join(',')}`).join("\u0001");
 }
 
 function directRunStreamValue(run, type) {
@@ -7373,13 +7953,27 @@ function updateDirectRunStreamElement(element, value, streaming) {
   if (!element) return;
   element.classList.toggle("is-streaming", streaming);
   if (streaming) {
-    element.textContent = value;
+    if (element.textContent !== value) element.textContent = value;
     return;
   }
   element.innerHTML = renderMarkdownLite(value);
 }
 
+function renderDirectRunError(run) {
+  if (!els.directRunError) return;
+  const error = directRunVisibleError(run);
+  if (els.directRunError.textContent !== error) els.directRunError.textContent = error;
+  if (els.directRunErrorDetails) {
+    const details = els.directRunErrorDetails;
+    if (details.dataset.runId !== (run?.id || '')) details.open = false;
+    details.dataset.runId = run?.id || '';
+    details.hidden = !error;
+  }
+  if (els.directRunErrorSummary) els.directRunErrorSummary.textContent = run?.progressReadError ? '查看连接详情' : run?.status==='blocked' ? '查看待补充或协调条件' : '查看失败原因';
+}
+
 function renderDirectRunDialog() {
+  syncDirectRunHistoryEntry();
   if (!els.directRunDialog || !els.directRunTranscript) return;
   const runs = orderedDirectRuns();
   const projectRuns=orderedDirectRuns({allTrees:true});
@@ -7389,22 +7983,16 @@ function renderDirectRunDialog() {
   }
   const run = directRunStates.get(activeDirectRunId);
   if (directRunEditing && (directRunEditing.runId !== run?.id || directRunEditing.nodeKey !== directRunNodeKey(run))) cancelDirectRunEdit();
+  const agentHistory=document.getElementById('directRunAgentHistory');
+  if(agentHistory)agentHistory.dataset.agentTree=run?.treeId||viewTreeId;
+  window.chatQueue?.setTarget(document.getElementById('directRunQueue'),run?{kind:'node',treeId:run.treeId||viewTreeId,nodeId:run.nodeId}:null);
   syncDirectRunComposerDraft(run);
   const node = nodes.find((item) => item.id === run?.nodeId);
   els.directRunDialogTitle.textContent = node?.title || run?.nodeId || "节点执行";
-  els.directRunDialogStatus.textContent = run ? directRunStatusLabel(run.status) : "等待执行";
+  els.directRunDialogStatus.textContent = run ? directRunDialogStatusLabel(run) : "等待执行";
   els.directRunDialogStatus.dataset.status = run?.status || "idle";
   if (els.directRunProgress) els.directRunProgress.textContent = directRunProgressText(run);
-  if (els.directRunError) {
-    els.directRunError.textContent = directRunVisibleError(run);
-    els.directRunError.hidden = !els.directRunError.textContent;
-  }
-  els.directRunConversationMeta.textContent = run
-    ? `每个节点保留一个持续对话 · ${run.nodeId} · ${runs.length === 1 ? "当前只有 1 个节点对话" : `共 ${runs.length} 个节点对话`} · 独立话题请新建节点、子节点或树`
-    : projectRuns.length ? '当前树暂无对话；可从下拉框找回本项目其他树的历史，不会混入当前节点' : "当前树暂无节点对话，从节点右上角执行即可开始";
-  if (run) els.directRunConversationMeta.textContent += ` · 主项目：${run.projectRoot || '当前项目'} · 来源树：${run.treeId}${run.treePath ? ` / ${run.treePath}` : ''}`
-    + (run.status === 'completed' ? ' · 已完成整合' : run.workspacePath && ['failed','stopped'].includes(run.status)
-      ? ` · 未合入候选保留在：${run.workspacePath}` : ' · 执行中的修改先保存在隔离工作区');
+  renderDirectRunError(run);
   const conversationListSignature = viewTreeId+'\u0001'+projectRuns.map((item) => `${item.id}:${item.treeId}:${item.nodeId}:${item.status}:${nodes.find((nodeItem) => nodeItem.id === item.nodeId)?.title || ""}`).join("\u0001");
   if (conversationListSignature !== directRunConversationListSignature) {
     els.directRunConversationSelect.innerHTML = (run?'':'<option value="">选择已有会话…</option>')+projectRuns.map((item) => {
@@ -7420,12 +8008,11 @@ function renderDirectRunDialog() {
   els.directRunNextBtn.disabled = runs.findIndex((item) => item.id === activeDirectRunId) >= runs.length - 1;
   const busy = isDirectRunBusy(run);
   const deleting = Boolean(run && directRunDeletingNodes.has(directRunNodeKey(run)));
-  els.directRunSendBtn.disabled = !run || busy || deleting || directRunSubmittingNodes.has(directRunNodeKey(run));
-  els.directRunSendBtn.disabled ||= Boolean(run && nodeMaterialPending.has(directRunNodeKey(run)));
+  els.directRunSendBtn.disabled = !run || deleting || directRunSubmittingNodes.has(directRunNodeKey(run)) || window.chatQueue?.isSaving?.(document.getElementById('directRunQueue'));
   const submitting = Boolean(run && directRunSubmittingNodes.has(directRunNodeKey(run)));
-  els.directRunSendBtn.textContent = directRunEditing ? '保存并重发' : '发送';
-  els.directRunSendBtn.title = directRunEditing ? '保存修改后的非空消息并重发' : ['failed', 'stopped', 'completed'].includes(run?.status) ? '输入新要求发送，或留空点击继续上一轮未完成的工作' : '发送消息';
-  els.directRunMessageInput.placeholder = !directRunEditing && ['failed', 'stopped', 'completed'].includes(run?.status)
+  els.directRunSendBtn.textContent = window.chatQueue?.editLabel?.(document.getElementById('directRunQueue')) || (submitting ? (nodeMaterialPending.has(directRunNodeKey(run))?'等待资料保存…':'正在发送…') : directRunEditing ? '保存并重发' : busy ? '加入队列' : '发送');
+  els.directRunSendBtn.title = directRunEditing ? '保存修改后的非空消息并重发' : ['failed', 'blocked', 'stopped', 'completed'].includes(run?.status) ? '输入新要求发送，或留空点击继续上一轮未完成的工作' : '发送消息';
+  els.directRunMessageInput.placeholder = !directRunEditing && ['failed', 'blocked', 'stopped', 'completed'].includes(run?.status)
     ? '输入新的要求；也可留空点击发送，继续上一轮未完成的工作…'
     : '继续和当前节点对话，补充信息或要求下一步…';
   els.directRunEditHint.hidden = !directRunEditing;
@@ -7444,9 +8031,12 @@ function renderDirectRunDialog() {
   els.directRunDeleteBtn.title = busy ? "节点正在执行，完成后可删除对话" : "删除当前节点的全部对话记录，不删除节点";
 
   const transcript = els.directRunTranscript;
+  const modelRequest = run?.modelRequest || run?.timing?.rounds?.at(-1) || run?.timing;
+  const modelBadge = transcript.querySelector('[data-direct-run-model]');
+  if (modelBadge && modelRequest?.model) modelBadge.textContent = `${modelRequest.model} · ${modelRequest.reasoningEffort === undefined ? '推理强度：旧记录未标注' : modelRequest.reasoningEffort === 'auto' ? '推理强度：模型默认（未指定）' : `推理强度 ${modelRequest.reasoningEffort}`}`;
   const output = directRunStreamValue(run, "output");
   const reasoning = directRunStreamValue(run, "reasoning");
-  const streaming = !["completed", "failed", "stopped"].includes(run?.status);
+  const streaming = !["completed", "failed", "blocked", "stopped"].includes(run?.status);
   const outputElement = transcript.querySelector("[data-direct-run-output] .directRunMarkdown");
   const process=directRunLiveParts(run).process;
   const processElement=transcript.querySelector('[data-direct-run-process]');
@@ -7456,7 +8046,8 @@ function renderDirectRunDialog() {
   const messagesChanged = directRunMessageSignature(run) !== directRunTranscriptMessageSignature;
   const outputShapeChanged = Boolean(output) !== Boolean(outputElement);
   const reasoningShapeChanged = Boolean(reasoning) !== Boolean(reasoningElement);
-  const needsFullTranscript = runChanged || messagesChanged || outputShapeChanged || reasoningShapeChanged || Boolean(process)!==Boolean(processElement) || (!run && Boolean(directRunTranscriptRunId));
+  const acceptanceShapeChanged = Boolean(directRunAcceptanceResult(run)) !== Boolean(transcript.querySelector('[data-direct-run-acceptance]'));
+  const needsFullTranscript = runChanged || messagesChanged || outputShapeChanged || reasoningShapeChanged || acceptanceShapeChanged || Boolean(process)!==Boolean(processElement) || (!run && Boolean(directRunTranscriptRunId));
   const wasNearBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 32;
   const previousScrollTop = transcript.scrollTop;
 
@@ -7479,14 +8070,23 @@ function renderDirectRunDialog() {
   } else if (run) {
     const parallelElement = transcript.querySelector('[data-direct-run-parallel]');
     if (parallelElement) {
-      const opened = new Set([...parallelElement.querySelectorAll('details[open]')].map(element => element.dataset.workerOutput));
-      parallelElement.innerHTML = directRunParallelHtml(run);
-      for (const element of parallelElement.querySelectorAll('details')) element.open = opened.has(element.dataset.workerOutput);
+      const next = directRunParallelHtml(run);
+      if (parallelElement._directRunHtml !== next) {
+        const opened = new Set([...parallelElement.querySelectorAll('details[open]')].map(element => element.dataset.workerOutput));
+        parallelElement.innerHTML = next;
+        parallelElement._directRunHtml = next;
+        for (const element of parallelElement.querySelectorAll('details')) element.open = opened.has(element.dataset.workerOutput);
+      }
     }
     const eventsElement = transcript.querySelector("[data-direct-run-events]");
     const noticeElement=transcript.querySelector('[data-direct-run-completion-notice]');
-    if(noticeElement){noticeElement.textContent=directRunCompletionNotice(run);noticeElement.hidden=!noticeElement.textContent;}
-    if (eventsElement) eventsElement.innerHTML = directRunEventsHtml(run);
+    if(noticeElement){noticeElement.textContent=run.review&&['completed','failed','blocked','stopped'].includes(run.status)?'':directRunBrief(directRunCompletionNotice(run),'');noticeElement.hidden=!noticeElement.textContent;}
+    const acceptanceElement=transcript.querySelector('[data-direct-run-acceptance]');
+    if(acceptanceElement){const next=directRunAcceptanceHtml(run);if(next&&acceptanceElement._reportHtml!==next){const opened=[...acceptanceElement.querySelectorAll('details')].map(element=>element.open);const wrapper=document.createElement('template');wrapper.innerHTML=next;const replacement=wrapper.content.firstElementChild;replacement.querySelectorAll('details').forEach((element,index)=>{element.open=Boolean(opened[index]);});replacement._reportHtml=next;acceptanceElement.replaceWith(replacement);}}
+    if (eventsElement) {
+      const next = directRunEventsHtml(run);
+      if (eventsElement._directRunHtml !== next) {eventsElement.innerHTML = next;eventsElement._directRunHtml = next;}
+    }
     updateDirectRunStreamElement(reasoningElement, reasoning, streaming);
     updateDirectRunStreamElement(outputElement, output, streaming);
     updateDirectRunStreamElement(processElement,process,streaming);
@@ -7525,15 +8125,18 @@ async function continueDirectRun() {
   const rawMessage=String(els.directRunMessageInput?.value||'');
   const message = rawMessage.trim();
   const drafts = attachmentDrafts(run);
-  const resume = !message && !drafts.length && !directRunEditing && ['failed', 'stopped', 'completed'].includes(run?.status);
-  if (!run || (!message && !drafts.length && !resume) || drafts.some(d => d.status !== 'ready') || isDirectRunBusy(run) || directRunDeletingNodes.has(directRunNodeKey(run)) || directRunSubmittingNodes.has(directRunNodeKey(run))) return;
+  const resume = !message && !drafts.length && !directRunEditing && ['failed', 'blocked', 'stopped', 'completed'].includes(run?.status);
+  if (!run || (!message && !drafts.length && !resume) || drafts.some(d => d.status !== 'ready') || directRunDeletingNodes.has(directRunNodeKey(run)) || directRunSubmittingNodes.has(directRunNodeKey(run))) return;
   const sent = [...drafts];
   const editing = directRunEditing;
   directRunSubmittingNodes.add(directRunNodeKey(run));
+  directRunActionNotices.delete(directRunNodeKey(run));
   renderDirectRunDialog();
   try {
+  await waitForNodeMaterialSave(run);
   const node = nodes.find((item) => item.id === run.nodeId);
-  const payload = await runCodex({
+  const enqueueOnly=!editing&&!resume;
+  const requestBody={
     prompt: message || (resume ? [
       '继续完成上一轮未完成的工作，沿用当前节点的对话和目标。先核对当前树、文件与已合入结果，只补做剩余部分，不重新执行成功步骤。',
       ...(run.error ? [`上一轮结束原因：${run.error}`] : []),
@@ -7549,17 +8152,29 @@ async function continueDirectRun() {
     ...(resume && run.status === 'failed' && run.workerCompleted && run.workspacePath ? { resumeRunId: run.id } : {}),
     ...(editing ? { editMessageIndex: editing.messageIndex, sourceRunId: editing.runId } : {}),
     nodeId: run.nodeId
-  });
-  if (payload?.id || payload?.runId) {
+  };
+  let payload;
+  if(enqueueOnly){
+    const key=directRunNodeKey(run),body={content:requestBody.prompt,attachments:requestBody.attachments,useNodeMaterials:requestBody.useNodeMaterials};
+    const signature=JSON.stringify(body);let pending=directRunEnqueueRequests.get(key);
+    if(!pending||pending.signature!==signature){pending={signature,clientMessageId:crypto.randomUUID()};directRunEnqueueRequests.set(key,pending);}
+    await window.chatQueue.enqueue({kind:'node',treeId:requestBody.treeId,nodeId:run.nodeId},{clientMessageId:pending.clientMessageId,...body});
+    directRunEnqueueRequests.delete(key);
+    payload={queued:true};
+  }else payload=await runCodex(requestBody);
+  if (payload?.queued || payload?.id || payload?.runId) {
+    directRunActionNotices.delete(directRunNodeKey(run));
     directRunEditing = null;
-    if (run.status === 'draft') directRunStates.delete(run.id);
+    if (run.status === 'draft'&&!payload.queued) directRunStates.delete(run.id);
     if (directRunNodeKey(directRunStates.get(activeDirectRunId)||run)===directRunNodeKey(run)&&els.directRunMessageInput.value === rawMessage) els.directRunMessageInput.value = "";
     for (const item of sent) { const index = drafts.indexOf(item); if (index >= 0) drafts.splice(index, 1); }
     if(!editing&&(!directRunTextDrafts.get(directRunNodeKey(run))||directRunTextDrafts.get(directRunNodeKey(run)).text===rawMessage))saveDirectRunDraft(run,'');
     if(editing&&directRunComposerNodeKey===directRunNodeKey(run))els.directRunMessageInput.value=editing.previousDraft;
-    beginDirectRunProgress(payload, { openDialog: true });
+    if(!payload.queued)beginDirectRunProgress(payload, { openDialog: true });
     if (node) setSaveState(`已继续${node.title || node.id}的对话`);
   }
+  } catch(error) {
+    directRunActionNotices.set(directRunNodeKey(run),`未发送：${error.message}。输入和附件已保留，可点击发送重试。`);
   } finally { directRunSubmittingNodes.delete(directRunNodeKey(run)); renderDirectRunDialog(); }
 }
 
@@ -7569,14 +8184,21 @@ async function stopDirectRun() {
   const key = directRunNodeKey(run);
   directRunStoppingNodes.add(key); renderDirectRunDialog();
   try {
-    const response = await fetch(`/api/codex/run/${encodeURIComponent(run.id)}/stop`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ treeId: run.treeId, nodeId: run.nodeId }) });
-    const payload = await response.json();
+    const {response, payload} = await readDirectRunResponse(`/api/codex/run/${encodeURIComponent(run.id)}/stop`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ treeId: run.treeId, nodeId: run.nodeId }) });
     if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
     // Poll the authoritative result: a simultaneous completion must not regress
     // from stopped back to the earlier stopping response.
     await pollDirectRun(run.id);
     setSaveState('已请求停止；已保存的文件不会回滚');
-  } finally { directRunStoppingNodes.delete(key); renderDirectRunDialog(); }
+  } catch (error) {
+    directRunActionNotices.set(key, `停止请求未确认：${error.message}。正在重新读取状态；文件保存和工具清理可能仍在进行。`);
+    setSaveState('停止请求未确认，正在重新连接');
+  } finally {
+    directRunStoppingNodes.delete(key);
+    stopDirectRunPolling(run.id);
+    void pollDirectRun(run.id);
+    renderDirectRunDialog();
+  }
 }
 
 async function exportDirectRun() {
@@ -7614,6 +8236,7 @@ async function deleteDirectRunConversation() {
     for (const id of ids) {
       deletedDirectRunIds.add(id);
       stopDirectRunPolling(id);
+      directRunEtags.delete(id);
       directRunStates.delete(id);
     }
     directRunAttachmentDrafts.delete(key);
@@ -7622,68 +8245,171 @@ async function deleteDirectRunConversation() {
   } finally {
     directRunDeletingNodes.delete(key);
     renderDirectRunDialog();
-    if (els.directRunReopenBtn) els.directRunReopenBtn.hidden = !orderedDirectRuns({allTrees:true}).length;
   }
+}
+
+// Bound only a UI control request, never the model turn or task lifetime.
+// Keep the deadline until the response body is consumed as well.
+async function readDirectRunResponse(url, options = {}, controller = new AbortController()) {
+  const deadline = setTimeout(() => controller.abort(new Error('服务响应超时，正在重新连接')), 10000);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    const payload = response.status === 304 ? null : await response.json();
+    return {response, payload};
+  } finally { clearTimeout(deadline); }
 }
 
 function stopDirectRunPolling(runId) {
   const timer = directRunPollers.get(runId);
   if (timer) clearTimeout(timer);
   directRunPollers.delete(runId);
+  const request = directRunPollRequests.get(runId);
+  directRunPollRequests.delete(runId);
+  request?.abort();
 }
 
+document.addEventListener('chat-queue-run',async event=>{
+  const {target,runId}=event.detail||{};if(target?.kind!=='node'||!runId)return;
+  const current=directRunStates.get(activeDirectRunId);
+  if(!current||directRunNodeKey(current)!==directRunNodeKey(target))return;
+  try{
+    const response=await fetch(`/api/codex/run/${encodeURIComponent(runId)}`);if(!response.ok)return;
+    const payload=(await response.json()).run;
+    if(directRunNodeKey(directRunStates.get(activeDirectRunId))!==directRunNodeKey(target))return;
+    if(current.status==='draft')directRunStates.delete(current.id);
+    beginDirectRunProgress(payload,{openDialog:false});
+  }catch(error){setSaveState(`队列已提交，读取执行进展失败：${error.message}`);}
+});
+
+document.addEventListener('parallel-agent-recovery',event=>{
+  for(const run of directRunStates.values())if(run.parallel?.id===event.detail?.runId){
+    stopDirectRunPolling(run.id);void pollDirectRun(run.id);
+  }
+});
+
 async function pollDirectRun(runId) {
-  if (deletedDirectRunIds.has(runId)) return;
+  if (deletedDirectRunIds.has(runId) || directRunPollRequests.has(runId)) return;
+  const request = new AbortController();
+  directRunPollRequests.set(runId, request);
+  const active = () => !deletedDirectRunIds.has(runId) && directRunPollRequests.get(runId) === request;
+  let delay = 200;
   try {
-    const response = await fetch(`/api/codex/run/${encodeURIComponent(runId)}`);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const run = (await response.json()).run;
-    if (run.parallel?.id) rememberCodexParallelRun({ id: run.parallel.id, status: run.parallel.status });
-    if (deletedDirectRunIds.has(runId)) return;
-    directRunStates.set(runId, run);
-    scheduleDirectRunDialogRender();
-    if (["completed", "failed", "stopped"].includes(run.status)) {
-      stopDirectRunPolling(runId);
-      // Refresh only the user's current view; never switch trees or overwrite
-      // unsaved edits to display a worker's result. Poll owns the identity guard.
-      if (run.appliedFiles?.length && run.treeId === viewTreeId) pollTreeChanges().catch(() => {});
-      return;
+    const headers = {};
+    const previousEtag = directRunEtags.get(runId);
+    if (previousEtag) headers['if-none-match'] = previousEtag;
+    const {response, payload} = await readDirectRunResponse(`/api/codex/run/${encodeURIComponent(runId)}?view=progress`, { headers }, request);
+    if (!active()) return;
+    if (response.status === 304) {
+      const current = directRunStates.get(runId);
+      if (current?.progressReadError) {
+        delete current.progressReadError;
+        scheduleDirectRunDialogRender();
+      }
+      refreshDirectRunClock(runId);
+      if (!current || ["completed", "failed", "blocked", "stopped"].includes(current.status)) return;
+    } else {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      let run = payload.run;
+      const previous=directRunStates.get(runId);
+      if(!Array.isArray(run.messages)){
+        if(!previous?.messages||previous.createdAt!==run.createdAt||run.messageCount!==previous.messages.length||["completed","failed","blocked","stopped"].includes(run.status)){
+          const full=await readDirectRunResponse(`/api/codex/run/${encodeURIComponent(runId)}`,{},request);
+          if(!full.response.ok)throw new Error(`HTTP ${full.response.status}`);
+          run=full.payload.run;
+        }else run={...run,messages:previous.messages};
+      }
+      if (!active()) return;
+      const etag = response.headers.get('etag');
+      if (etag) directRunEtags.set(runId, etag); else directRunEtags.delete(runId);
+      run._progressReceivedAt = Date.now();
+      if (run.parallel?.id) rememberCodexParallelRun({ id: run.parallel.id, status: run.parallel.status });
+      directRunStates.set(runId, run);
+      scheduleDirectRunDialogRender();
+      if (["completed", "failed", "blocked", "stopped"].includes(run.status) && !directRunRelatedLive(run)) {
+        stopDirectRunPolling(runId);
+        if (run.appliedFiles?.length && run.treeId === viewTreeId) pollTreeChanges().catch(() => {});
+        return;
+      }
     }
   } catch (error) {
+    if (!active()) return;
     const current = directRunStates.get(runId);
     if (current) {
       current.progressReadError = error.message;
       scheduleDirectRunDialogRender();
     }
-    stopDirectRunPolling(runId);
-    if (current && ["starting", "running", "stopping"].includes(current.status)) directRunPollers.set(runId, setTimeout(() => pollDirectRun(runId), 1000));
-    return;
+    if (!current || !["starting", "running", "stopping"].includes(current.status)) return;
+    delay = 1000;
+  } finally {
+    if (active()) {
+      directRunPollRequests.delete(runId);
+      const current = directRunStates.get(runId);
+      if (current) current._progressCheckedAt = Date.now();
+      // A stopped main session can still own related work that keeps changing.
+      // Rescheduling only for live turns froze the status on "关联分工进行中"
+      // forever, so the user never saw that work finish.
+      if (current && (["starting", "running", "stopping"].includes(current.status)
+        || ["completed", "failed", "blocked", "stopped"].includes(current.status) && directRunRelatedLive(current))) {
+        const timer = directRunPollers.get(runId);
+        if (timer) clearTimeout(timer);
+        directRunPollers.set(runId, setTimeout(() => pollDirectRun(runId), delay));
+      }
+    }
   }
-  directRunPollers.set(runId, setTimeout(() => pollDirectRun(runId), 200));
+}
+
+// No transcript, cards or Markdown work for an unchanged snapshot.
+// Related work keeps its own lifetime after the main turn settles. Only these
+// relationships mean "this turn is still waiting on someone else's execution".
+function directRunRelatedLive(run) {
+  return (run?.agentActivity?.links || []).some(link => link.runId
+    && ['guided','resumed','continued','reused'].includes(link.relationship)
+    && link.runStatus && !['stopped','completed','failed','blocked',''].includes(link.runStatus));
+}
+
+function refreshDirectRunClock(runId) {
+  if (activeDirectRunId !== runId || !els.directRunDialog?.open || !els.directRunProgress) return;
+  const text = directRunProgressText(directRunStates.get(runId));
+  if (els.directRunProgress.textContent !== text) els.directRunProgress.textContent = text;
+}
+
+// The visible clock must keep moving even while an HTTP request is pending.
+function maintainDirectRunProgress({ reconnect = false } = {}) {
+  for (const run of directRunStates.values()) {
+    const executing = ['starting', 'running', 'stopping'].includes(run.status);
+    // A stopped/blocked snapshot is not an immutable resource: another tab or
+    // a recovered owner may resume this same run. Observe the visible dialog
+    // slowly without restarting execution or polling every historical run.
+    const observed = typeof activeDirectRunId !== 'undefined' && activeDirectRunId === run.id
+      && typeof els !== 'undefined' && els.directRunDialog?.open && run.status !== 'draft';
+    if (!executing && (!observed || (!reconnect && Date.now() - (run._progressCheckedAt || 0) < 5000))) continue;
+    refreshDirectRunClock(run.id);
+    if (reconnect) stopDirectRunPolling(run.id);
+    if (!directRunPollers.has(run.id) && !directRunPollRequests.has(run.id)) void pollDirectRun(run.id);
+  }
 }
 
 async function restoreDirectRunConversations() {
-  const response = await fetch('/api/codex/runs');
+  const {response, payload} = await readDirectRunResponse('/api/codex/runs');
   if (!response.ok) throw new Error(`历史记录读取失败：HTTP ${response.status}，不会清空已加载记录`);
-  const payload = await response.json();
   for (const run of payload.runs || []) {
     if (deletedDirectRunIds.has(run.id)) continue;
+    run._progressReceivedAt = Date.now();
     const current=directRunStates.get(run.id);
     if(!current||String(run.updatedAt||'')>=String(current.updatedAt||''))directRunStates.set(run.id, run);
     if (['starting','running','stopping'].includes(run.status) && !directRunPollers.has(run.id)) pollDirectRun(run.id);
   }
   await restoreDirectRunDrafts();
   renderDirectRunDialog();
-  if (els.directRunReopenBtn) els.directRunReopenBtn.hidden = !orderedDirectRuns({allTrees:true}).length;
 }
 
 function beginDirectRunProgress(payload, { openDialog = true } = {}) {
   const runId = payload?.runId || payload?.id;
   if (!runId) return;
+  payload._progressReceivedAt = Date.now();
   directRunStates.set(runId, payload);
   activeDirectRunId = runId;
   if (openDialog && !els.directRunDialog.open) els.directRunDialog.showModal();
-  if (els.directRunReopenBtn) els.directRunReopenBtn.hidden = true;
   renderDirectRunDialog();
   stopDirectRunPolling(runId);
   pollDirectRun(runId);
@@ -7829,6 +8555,7 @@ function codexAskBox() {
 
 let codexParallelRunId = "";
 let codexParallelPollTimer = null;
+let codexParallelPollRequest = null;
 let codexParallelRun = null;
 let codexParallelBranchPlanning = false;
 const codexParallelStorageKey = `task-tree:codex-parallel:${location.origin}${location.pathname}`;
@@ -7838,9 +8565,11 @@ const parallelStatusLabels = {
   queued: "等待执行",
   preparing: "准备中",
   running: "执行中",
+  paused: "已暂停",
+  pausing: "暂停中",
   completed: "已完成",
   failed: "失败",
-  blocked: "依赖失败"
+  blocked: "待补充条件或上游完成"
 };
 
 function parallelRunTerminal(run) {
@@ -7850,7 +8579,7 @@ function parallelRunTerminal(run) {
 }
 
 function parallelRunNeedsPolling(run) {
-  if (["planning", "queued", "preparing", "running", "applying", "checking"].includes(run?.status)) return true;
+  if (["planning", "queued", "preparing", "running", "paused", "applying", "checking"].includes(run?.status)) return true;
   return run?.status === "accepted" && ["queued", "running"].includes(run.result?.cleanup?.status);
 }
 
@@ -7909,18 +8638,31 @@ function parallelTaskSummary(job) {
   return String(job?.summary || job?.instruction || "等待任务说明").trim();
 }
 
+function parallelDeliveryCounts(jobs=[]) {
+  const leaves=jobs.filter(job=>job.status!=='delegated'&&!job.splitChildren?.length);
+  return {completed:leaves.filter(job=>job.status==='completed').length,total:leaves.length,delegated:jobs.length-leaves.length};
+}
 function parallelStatusText(run) {
   if (!run) return "正在准备";
   const jobs = run.jobs || [];
-  const completed = jobs.filter((job) => job.status === "completed").length;
-  const running = jobs.filter((job) => job.status === "running").length;
+  const {completed,total,delegated} = parallelDeliveryCounts(jobs);
   if (run.status === "planning") return "正在生成并行计划";
   if (run.status === "queued" || run.status === "preparing") return `已规划 ${jobs.length} 个 Worker，正在准备执行`;
-  if (run.status === "running") return `${running} 个执行中，${completed}/${jobs.length} 已完成`;
-  if (run.status === "applying") return `${completed}/${jobs.length} 已完成，正在自动应用结果`;
-  if (run.status === "checking") return `${completed}/${jobs.length} 已完成，正在最终验收`;
-  if (run.status === "accepted") return `已完成并自动应用 ${completed}/${jobs.length} 个 Worker`;
-  if (run.status === "failed") return run.error ? `失败：${run.error}` : `运行失败，${completed}/${jobs.length} 已完成`;
+  if (run.status === "running") {
+    const activity=run.branchActivity;
+    const work=activity?[`分支模型请求 ${activity.requests} 在途`,activity.waitingForUpstream&&`等上游 ${activity.waitingForUpstream}`,activity.preparing&&`准备 ${activity.preparing}`,
+      activity.integrating&&`整合 ${activity.integrating}`,activity.tools&&`工具 ${activity.tools}`,
+      activity.retrying&&`重试 ${activity.retrying}`].filter(Boolean).join(' · '):'分支正在推进';
+    return `${completed}/${total} 已交付 · ${work}${delegated?` · ${delegated} 已交棒`:''}`;
+  }
+  if (run.status === "applying") return `${completed}/${total} 已交付，正在自动应用结果`;
+  if (run.status === "checking") return `${completed}/${total} 已交付，正在最终验收`;
+  if (run.status === "accepted") return `已完成并自动应用 ${completed}/${total} 个执行分支；${delegated} 个协调分支已交棒`;
+  if (run.status === "failed") {
+    const partial=run.result?.partialIntegration;
+    const suffix=partial?`；${partial.appliedFiles?.length?`${partial.appliedFiles.length} 个文件已合入主项目`:'已完成成果保留在候选'}，续跑只重试未完成分支`:'';
+    return `${run.error ? `失败：${run.error}` : `运行失败，${completed}/${total} 已交付`}${suffix}`;
+  }
   return run.status || "正在准备";
 }
 
@@ -7948,7 +8690,7 @@ function parallelJobRow(job, index) {
   const statusCell = document.createElement("td");
   const status = document.createElement("span");
   status.className = `codexParallelJobStatus ${job.status || "planned"}`;
-  status.textContent = parallelStatusLabels[job.status] || job.status || "等待执行";
+  status.textContent = job.status==='delegated'?'已交棒':parallelStatusLabels[job.status] || job.status || "等待执行";
   statusCell.append(status);
 
   const branchCell = document.createElement("td");
@@ -7972,6 +8714,10 @@ function parallelJobRow(job, index) {
     ? "已复用历史对话"
     : (Number(job.contextGeneration) > 1 ? "已续接历史对话" : "独立对话");
   branchCell.append(head, context);
+  const id = document.createElement("small");
+  id.className = "codexParallelTaskId";
+  id.textContent = `任务 ID：${job.taskId}`;
+  branchCell.append(id);
 
   const taskCell = document.createElement("td");
   const task = document.createElement("div");
@@ -7987,9 +8733,56 @@ function parallelJobRow(job, index) {
     error.textContent = job.error;
     taskCell.append(error);
   }
+  if (job.failure?.code) {
+    const failure = document.createElement("small");
+    failure.className = "codexParallelFailureMeta";
+    failure.textContent = `失败代码：${job.failure.code}${job.failure.stage ? ` · ${job.failure.stage}` : ""}`;
+    taskCell.append(failure);
+  }
+  if (job.appliedFileCount) {
+    const applied = document.createElement("small");
+    applied.className = "codexParallelAppliedMeta";
+    applied.textContent = `已合入主项目 ${job.appliedFileCount} 个文件，整体尚待验收`;
+    taskCell.append(applied);
+  }
 
   row.append(statusCell, branchCell, taskCell);
   return row;
+}
+
+function renderParallelEvidenceReceipt(receipt) {
+  const status = {passed:'复验通过',failed:'复验未通过',blocked:'复验待继续'}[receipt?.status];
+  els.codexParallelEvidenceResult.textContent = status ? `${status}（${receipt.revision.slice(0, 10)}）：${receipt.reason}` : '';
+}
+
+async function submitParallelEvidenceReview() {
+  const input = els.codexParallelEvidenceFile;
+  const file = input.files?.[0];
+  input.value = '';
+  const runId = codexParallelRunId;
+  const button = els.codexParallelEvidenceReview;
+  if (!file || !runId || button.disabled) return;
+  button.disabled = true;
+  els.codexParallelEvidenceResult.textContent = '正在核对所选版本的证据…';
+  try {
+    if (file.size > 300_000) throw new Error('请提供精简后的证据摘要');
+    let manifest;
+    try { manifest = JSON.parse(await file.text()); }
+    catch { throw new Error('请选择有效的 JSON 证据清单'); }
+    const response = await fetch(`/api/codex/parallel/${encodeURIComponent(runId)}/evidence-recheck`, {
+      method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(manifest)
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || '没有取得复验回执');
+    if (runId === codexParallelRunId) {
+      codexParallelRun.evidenceRecheck = payload.receipt;
+      renderParallelEvidenceReceipt(payload.receipt);
+    }
+  } catch (error) {
+    if (runId === codexParallelRunId) els.codexParallelEvidenceResult.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function renderParallelRun(run) {
@@ -7998,11 +8791,14 @@ function renderParallelRun(run) {
   codexParallelRunId = run.id;
   rememberCodexParallelRun(run);
   if (els.parallelOpenTree) els.parallelOpenTree.hidden = !run.branchTree;
+  if(els.parallelOpenSourceTree)els.parallelOpenSourceTree.hidden=!run.sourceTree?.id;
   renderParallelStageRail(run);
 
   const objective = run.objective || run.goal?.immediate || "";
   if (objective && document.activeElement !== els.codexParallelObjective) els.codexParallelObjective.value = objective;
   const canReplan = run.status === "failed";
+  els.codexParallelEvidenceControls.hidden = !["failed", "blocked", "stopped", "completed", "accepted"].includes(run.status);
+  renderParallelEvidenceReceipt(run.evidenceRecheck);
   els.codexParallelResume.hidden = !canReplan || !(run.jobs || []).length;
   els.codexParallelResume.disabled = !canReplan || codexParallelBranchPlanning;
   els.codexParallelObjectiveBar.hidden = !["planning", "failed"].includes(run.status);
@@ -8016,12 +8812,19 @@ function renderParallelRun(run) {
   }
   els.codexParallelTableWrap.hidden = !(run.jobs || []).length;
 
-  const completed = (run.jobs || []).filter((job) => job.status === "completed").length;
+  const {completed,total,delegated} = parallelDeliveryCounts(run.jobs);
   els.codexParallelGoalReview.hidden = false;
   els.codexParallelGoalLabel.textContent = "本轮目标";
   els.codexParallelGoalText.textContent = objective || "按当前任务树自动推进";
   els.codexParallelGoalStatus.textContent = run.status === "accepted" ? "完成" : (run.status === "failed" ? "失败" : "当前进度");
-  els.codexParallelGoalResult.textContent = `${completed}/${run.jobs?.length || 0} 个 Worker 已完成`;
+  els.codexParallelGoalResult.textContent = `${completed}/${total} 个执行分支已交付；${delegated} 个协调分支已交棒`;
+  if(els.codexParallelDeliveryTarget){
+    const target=run.deliveryTarget;
+    els.codexParallelDeliveryTarget.hidden=!target;
+    els.codexParallelDeliveryTarget.textContent=target
+      ?`成果目标：${target.treeId} · ${target.path} · ${target.nodeId}（${target.status==='applied'?'已合入并通过验收':target.status==='candidate-integrated'?'已写入候选，等待整体验收':target.status==='unverified'?'合入回执缺少目标树差异':'等待汇总回写'}）`
+      :'';
+  }
   els.codexParallelState.textContent = parallelStatusText(run);
 
   syncParallelAppendNodeOptions(run);
@@ -8031,6 +8834,7 @@ function renderParallelRun(run) {
 }
 
 function resetParallelDialog() {
+  stopCodexParallelPolling();
   codexParallelRunId = "";
   codexParallelRun = null;
   codexParallelBranchPlanning = false;
@@ -8045,29 +8849,58 @@ function resetParallelDialog() {
   els.codexParallelRegenerate.disabled = true;
   els.codexParallelResume.hidden = true;
   els.codexParallelResume.disabled = true;
+  els.codexParallelEvidenceControls.hidden = true;
+  renderParallelEvidenceReceipt();
   els.codexParallelState.textContent = "正在准备";
   renderParallelStageRail();
 }
 
+function stopCodexParallelPolling() {
+  clearTimeout(codexParallelPollTimer);
+  codexParallelPollTimer = null;
+  const request = codexParallelPollRequest;
+  codexParallelPollRequest = null;
+  request?.abort();
+}
+
 async function pollCodexParallelRun() {
-  if (!codexParallelRunId || !els.codexParallelDialog.open) return;
+  if (!codexParallelRunId || !els.codexParallelDialog.open) return false;
+  if (codexParallelPollRequest) return true;
+  clearTimeout(codexParallelPollTimer);
+  codexParallelPollTimer = null;
+  const runId = codexParallelRunId, request = new AbortController();
+  codexParallelPollRequest = request;
+  const current = () => codexParallelPollRequest === request && codexParallelRunId === runId && els.codexParallelDialog.open;
+  let delay = 5000;
   try {
-    const response = await fetch(`/api/codex/parallel/${codexParallelRunId}?view=progress`);
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
-    renderParallelRun(payload.run);
-    if (parallelRunNeedsPolling(payload.run)) {
-      codexParallelPollTimer = setTimeout(pollCodexParallelRun, parallelPollDelay(payload.run));
+    const {response,payload} = await readDirectRunResponse(`/api/codex/parallel/${encodeURIComponent(runId)}?view=progress`, {}, request);
+    if (!current()) return false;
+    if (response.status === 404 || response.status === 410) {
+      forgetCodexParallelRun();
+      codexParallelRunId = '';
+      return false;
     }
+    if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+    if (!payload.run || payload.run.id !== runId) throw new Error('运行记录与当前对话不符，正在重新连接');
+    renderParallelRun(payload.run);
+    if (parallelRunNeedsPolling(payload.run)) delay = parallelPollDelay(payload.run);
+    return true;
   } catch (error) {
-    els.codexParallelState.textContent = `读取状态失败：${error.message}`;
-    if (parallelRunNeedsPolling(codexParallelRun)) codexParallelPollTimer = setTimeout(pollCodexParallelRun, 5000);
+    if (current()) els.codexParallelState.textContent = `读取状态失败，正在重连：${error.message}`;
+    return true;
+  } finally {
+    if (codexParallelPollRequest === request) {
+      codexParallelPollRequest = null;
+      // A visible terminal snapshot can be resumed by another page or owner.
+      if (codexParallelRunId === runId && els.codexParallelDialog.open)
+        codexParallelPollTimer = setTimeout(pollCodexParallelRun, delay);
+    }
   }
 }
 
 async function generateCodexParallelPlan() {
   const objective = els.codexParallelObjective?.value.trim() || "";
-  clearTimeout(codexParallelPollTimer);
+  stopCodexParallelPolling();
   forgetCodexParallelRun();
   resetParallelDialog();
   els.codexParallelState.textContent = "正在生成并行计划";
@@ -8094,22 +8927,14 @@ async function generateCodexParallelPlan() {
 async function resumeCodexParallelRun() {
   const savedId = rememberedCodexParallelRunId();
   if (!savedId) return false;
-  try {
-    const response = await fetch(`/api/codex/parallel/${savedId}?view=progress`);
-    const payload = await response.json();
-    if (!response.ok || !payload.run) throw new Error(payload.error || "运行记录为空");
-    renderParallelRun(payload.run);
-    if (parallelRunNeedsPolling(payload.run)) codexParallelPollTimer = setTimeout(pollCodexParallelRun, parallelPollDelay(payload.run));
-    return true;
-  } catch {
-    forgetCodexParallelRun();
-    return false;
-  }
+  stopCodexParallelPolling();
+  codexParallelRunId = savedId;
+  return pollCodexParallelRun();
 }
 
 async function openCodexParallelDialog() {
   closeCodexThreadMenu();
-  clearTimeout(codexParallelPollTimer);
+  stopCodexParallelPolling();
   resetParallelDialog();
   if (!els.codexParallelDialog.open) els.codexParallelDialog.showModal();
   if (!(await resumeCodexParallelRun())) {
@@ -8242,13 +9067,14 @@ function renderCodexThreadMenu({ threads = [], systemThreads = [], systemThreadC
     // when they are allowed to wrap, and then the list is unreadable exactly when it is longest.
     const title = document.createElement("span");
     title.className = "codexThreadTitle";
-    title.textContent = `${thread.id === pinned ? "● " : ""}${thread.name || thread.preview || thread.id.slice(0, 8)}`;
+    title.textContent = `${thread.id === pinned ? "● " : ""}${thread.active ? "◉ " : ""}${thread.name || thread.preview || thread.id.slice(0, 8)}`;
     item.append(title);
 
     const meta = document.createElement("span");
     meta.className = "codexThreadMeta";
     const when = thread.updatedAt ? new Date(thread.updatedAt * 1000).toLocaleString() : "";
-    meta.textContent = [when, thread.name ? thread.preview : ""].filter(Boolean).join(" · ");
+    const project = thread.cwd || "";
+    meta.textContent = [thread.active ? "运行中" : "已结束", project, when, thread.name ? thread.preview : ""].filter(Boolean).join(" · ");
     item.append(meta);
 
     item.addEventListener("click", () => pinCodexThread(thread.id));
@@ -8328,6 +9154,8 @@ async function loadCodexThreadMenu(attempt = 0, refresh = false) {
       codexThreadRefreshTimer = setTimeout(() => {
         if (!els.codexThreadMenu.classList.contains("hidden")) loadCodexThreadMenu(attempt + 1);
       }, 1000);
+    } else if (!els.codexThreadMenu.classList.contains("hidden")) {
+      codexThreadRefreshTimer = setTimeout(() => loadCodexThreadMenu(0, true), 3000);
     }
   } catch (error) {
     els.codexThreadMenu.innerHTML = "";
@@ -8380,7 +9208,7 @@ async function switchProject(root, name) {
     });
     const payload = await res.json();
     if (!res.ok) throw new Error(payload.error || `HTTP ${res.status}`);
-    window.location.href = payload.url;
+    window.location.href = projectRuntimeUrl(payload);
   } catch (error) {
     setSaveState(`打不开 ${name}: ${error.message}`);
   }
@@ -8475,17 +9303,33 @@ els.codexThreadsBtn?.addEventListener("click", () => {
   else closeCodexThreadMenu();
 });
 els.codexParallelClose?.addEventListener("click", () => els.codexParallelDialog.close());
-els.parallelOpenTree?.addEventListener('click', async () => {
-  const treeId = codexParallelRun?.branchTree?.id;
-  if (!treeId) return;
-  els.codexParallelDialog.close();
-  await loadTreeRegistryState();
-  await switchViewedTree(treeId);
+els.parallelOpenTree?.addEventListener('click', () => {
+  const run=codexParallelRun;
+  if(!run?.sourceTree?.id||!run.branchTree?.path)return;
+  const url=new URL(window.location.href);
+  url.searchParams.set('tree',run.sourceTree.id);
+  url.searchParams.set('subtree',run.branchTree.path);
+  url.searchParams.delete('node');
+  window.location.assign(url.href);
+});
+els.parallelOpenSourceTree?.addEventListener('click',async()=>{
+  const run=codexParallelRun,treeId=run?.sourceTree?.id;
+  if(!treeId)return;
+  const url=new URL(window.location.href);
+  url.searchParams.set('tree',treeId);
+  const target=run.branchTree?.sourceLink;
+  if(target?.path&&(target.path.startsWith('subtrees/')||target.path!==run.sourceTree.path))url.searchParams.set('subtree',target.path);
+  else url.searchParams.delete('subtree');
+  const nodeId=target?.nodeId||run.sourceSelection?.nodeId||run.deliveryTarget?.nodeId;
+  if(nodeId)url.searchParams.set('node',nodeId);else url.searchParams.delete('node');
+  window.location.assign(url.href);
 });
 els.codexParallelRegenerate?.addEventListener("click", generateCodexParallelPlan);
 els.codexParallelResume?.addEventListener("click", retryFailedCodexParallelRun);
+els.codexParallelEvidenceReview?.addEventListener("click", () => els.codexParallelEvidenceFile.click());
+els.codexParallelEvidenceFile?.addEventListener("change", submitParallelEvidenceReview);
 els.codexParallelAddBranch?.addEventListener("click", planCodexParallelBranch);
-els.codexParallelDialog?.addEventListener("close", () => clearTimeout(codexParallelPollTimer));
+els.codexParallelDialog?.addEventListener("close", stopCodexParallelPolling);
 
 document.addEventListener("click", (event) => {
   if (!els.codexThreadMenu?.classList.contains("hidden") && !event.target.closest(".codexLaunch")) {
@@ -8537,6 +9381,7 @@ wireChainLoopHelp();
 initPaneCollapseState();
 initChainDockCollapseState();
 initEdgeDimOpacityControl();
+initZoomSensitivityControl();
 syncNodeCardCompactButton();
 
 els.graphViewport.addEventListener("wheel", (event) => {
@@ -8553,9 +9398,10 @@ els.graphViewport.addEventListener("wheel", (event) => {
   const mouseY = event.clientY - rect.top;
   const beforeX = (mouseX - graphView.x) / graphView.scale;
   const beforeY = (mouseY - graphView.y) / graphView.scale;
-  const factor = event.deltaY > 0 ? 0.9 : 1.1;
+  const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1);
+  const factor = Math.exp(-clamp(delta, -120, 120) * 0.0015 * zoomSensitivity);
   const nextScale = graphView.scale * factor;
-  graphView.scale = clamp(nextScale, 0.28, GRAPH_MAX_SCALE);
+  graphView.scale = clamp(nextScale, 0.03, GRAPH_MAX_SCALE);
   graphView.x = mouseX - beforeX * graphView.scale;
   graphView.y = mouseY - beforeY * graphView.scale;
   applyGraphTransform();
@@ -8572,6 +9418,7 @@ els.focusLensBody?.addEventListener("click", (event) => {
   if (target) openFocusLens(target.getAttribute("data-focus-lens-node"));
 });
 els.focusLensBody?.addEventListener("input", (event) => {
+  if (offlineMode) return;
   const input = event.target.closest("[data-focus-lens-next-idea]");
   if (!input) return;
   const nodeId = input.getAttribute("data-focus-lens-next-idea");
@@ -8582,6 +9429,7 @@ els.focusLensBody?.addEventListener("input", (event) => {
   markDirty(`将修改${nodeTitle(nodeId)}的下一步思路`);
 });
 els.focusLensBody?.addEventListener("keydown", (event) => {
+  if (offlineMode) return;
   if (event.key !== "Enter" || (!event.ctrlKey && !event.metaKey) || !event.target.closest("[data-focus-lens-next-idea]")) return;
   event.preventDefault();
   runFocusLensNode(focusLensId).catch((error) => setSaveState(`模型没能启动：${error.message}`));
@@ -8682,111 +9530,89 @@ document.getElementById("exportTreeSvgBtn")?.addEventListener("click", () => {
   exportTreeSvgFile().catch((error) => setSaveState(error.message));
 });
 
+const requirementsButton=document.getElementById('exportRequirementsBtn');
+if(offlineMode||window.__taskTreeEmbed){if(requirementsButton)requirementsButton.hidden=true;}
+else if(requirementsButton){
+  // Load on first intent; do not add document code to canvas startup.
+  requirementsButton.addEventListener('click',async function firstRequirementsClick(){
+    requirementsButton.disabled=true;
+    try{
+      const {mountRequirementsExport}=await import(moduleUrl('/requirements-export.js'));
+      mountRequirementsExport({button:requirementsButton,renderMarkdown:renderMarkdownLite,context:()=>({treeId:viewTreeId,path:activeSubtreePath||currentTreeEntry()?.path||'task-tree.md',markdown:workspaceMarkdown()})});
+      requirementsButton.removeEventListener('click',firstRequirementsClick);requirementsButton.disabled=false;requirementsButton.click();
+    }catch(error){setSaveState('需求导出加载失败：'+error.message);requirementsButton.disabled=false;}
+  });
+}
+
+document.getElementById('exportTreeHtmlBtn')?.addEventListener('click',async()=>{
+  const button=document.getElementById('exportTreeHtmlBtn');
+  if(button.disabled)return;
+  button.disabled=true;
+  const controller=new AbortController();
+  try{
+    if(!nodes.length){setSaveState('没有可导出的节点');return;}
+    const snapshot=structuredClone({nodes,edges,markdown:workspaceMarkdown()});
+    const exportTreeId=viewTreeId,exportPath=activeSubtreePath||'',title=currentTreeEntry()?.title||'任务图';
+    const exportRootFile=exportPath||currentTreeEntry()?.path||'task-tree.md';
+    setSaveState('正在打包任务树、讲解与讨论历史…');
+    const mod=await import(moduleUrl('/graph-html-export.js'));
+    const read=(url,label)=>mod.readExportJson(url,label,{
+      signal:controller.signal,
+      onProgress:bytes=>setSaveState(`正在导出：${label}，已接收 ${Math.ceil(bytes/1024)} KB`)
+    });
+    const [book,assetResponse,readingResponse,historyResponse]=await Promise.all([
+      mod.collectExportBook(snapshot,async node=>{
+        const data=await read(`/api/subtree-file?path=${encodeURIComponent(node.subtreeFile)}`,`子树 ${node.subtreeFile}`);
+        return {...parseMarkdown(data.markdown),markdown:data.markdown};
+      },{title,rootPath:exportRootFile}),
+      read('/api/graph-export-assets','IDE 导出资源'),
+      read('/api/tree-reading?tree='+encodeURIComponent(exportTreeId)+'&all=1','整页讲解'),
+      read('/api/model-conversations','讨论历史')
+    ]);
+    if(viewTreeId!==exportTreeId||(activeSubtreePath||'')!==exportPath)throw Error('导出期间已切换任务树，请在目标树重新导出');
+    Object.assign(book,mod.collectExportReading({treeId:exportTreeId,document:readingResponse.document,documents:readingResponse.documents,discussions:historyResponse.nodes,localDiscussions:serializeModelNodeConversationsForStorage()}));
+    for(const page of book.pages)page.markdown=page.graph.markdown;
+    const html=mod.buildTreeGraphHtml(book,{assets:assetResponse.assets});
+    mod.downloadHtml(html,`task-tree-interactive-${new Date().toISOString().slice(0,10)}.html`);
+    setSaveState(`已导出交互 HTML：${book.pages.length} 个树页面、${book.readingDocuments.length} 份讲解，含本树讨论历史，可离线阅读`);
+  }catch(error){setSaveState(`导出失败：${error.message}`);}
+  finally{controller.abort();button.disabled=false;}
+});
+
 document.getElementById("exportFlowSvgBtn")?.addEventListener("click", () => {
   exportFlowSvgFile().catch((error) => setSaveState(error.message));
 });
 
 async function exportTreeSvgFile() {
-  const mod = await loadGraphExportModule();
-  const snapshot = snapshotGraphLayout();
-  graphExportSession = true;
+  const button = document.getElementById('exportTreeSvgBtn');
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
   try {
-    setSaveState("导出中：撑高节点并树形排版…");
-    applyExportNodeSizesForLayout(mod);
-    layoutAsTree({ silent: true, skipFitView: true });
-    await waitNextFrame(2);
-
-    const bounds = getExportBounds();
-    if (!bounds) {
+    const mod = await loadGraphExportModule();
+    if (!nodes.length) {
       setSaveState("没有可导出的节点");
       return;
     }
-
-    const svg = await mod.exportLiveGraphSvg({
-      edgesMarkup: els.edges.innerHTML,
-      nodeElements: [...els.nodesLayer.querySelectorAll(".graphNode")],
-      edgeLabels: buildEdgeLabelExportData(),
-      bounds,
-      padding: 48
+    const graph = await mod.chooseTreeSvgExport({ nodes, edges }, async node => {
+      const response = await fetch(`/api/subtree-file?path=${encodeURIComponent(node.subtreeFile)}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `读取子树失败：${node.subtreeFile}`);
+      return parseMarkdown(data.markdown);
     });
+    if (!graph) return;
+    const svg = mod.buildTreeGraphSvg(graph);
     if (!svg) {
       setSaveState("没有可导出的节点");
       return;
     }
     const stamp = new Date().toISOString().slice(0, 10);
     mod.downloadSvg(svg, `task-tree-graph-${stamp}.svg`);
-    setSaveState("已导出关系图 SVG（与界面一致）");
+    setSaveState(`已导出 SVG：${graph.nodes.length} 个节点，内容完整显示`);
   } catch (error) {
     setSaveState(`导出失败: ${error.message}`);
   } finally {
-    graphExportSession = false;
-    restoreGraphLayout(snapshot);
-    renderTree();
-    scheduleFitGraphToViewport();
+    if (button) button.disabled = false;
   }
-}
-
-function snapshotGraphLayout() {
-  return nodes.map((node) => ({
-    id: node.id,
-    x: node.x,
-    y: node.y,
-    width: node.width,
-    height: node.height
-  }));
-}
-
-function restoreGraphLayout(snapshot) {
-  for (const item of snapshot) {
-    const node = nodes.find((entry) => entry.id === item.id);
-    if (!node) continue;
-    node.x = item.x;
-    node.y = item.y;
-    node.width = item.width;
-    node.height = item.height;
-  }
-}
-
-function applyExportNodeSizesForLayout(mod) {
-  for (const node of nodes) {
-    const measureNode = node.id === nextFocusId ? { ...node, nextPlan } : node;
-    const layout = mod.measureExportNode(
-      measureNode,
-      Math.max(nodeWidth(node), mod.MIN_EXPORT_WIDTH || 520),
-      isNodeFolded(node),
-      { includeNextPlan: node.id === nextFocusId || node.id === currentFocusId }
-    );
-    node.width = layout.width;
-    node.height = layout.height;
-  }
-}
-
-function buildEdgeLabelExportData() {
-  return edges.map((edge) => {
-    const points = edge.endpoints.map(getNodePort).filter(Boolean);
-    if (points.length < 2) return null;
-    const label = String(edge.label || "").trim();
-    if (!label) return null;
-    const hub = edgeHub(points, edge);
-    return { x: hub.x, y: hub.y - 10, text: label };
-  }).filter(Boolean);
-}
-
-function getExportBounds() {
-  if (!nodes.length) return null;
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const node of nodes) {
-    const x = node.x || 0;
-    const y = node.y || 0;
-    minX = Math.min(minX, x);
-    minY = Math.min(minY, y);
-    maxX = Math.max(maxX, x + nodeWidth(node));
-    maxY = Math.max(maxY, y + nodeHeight(node));
-  }
-  return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
 }
 
 function waitNextFrame(count = 1) {
@@ -8824,6 +9650,23 @@ async function initializeTreeView() {
   initialTreeLoading = true;
   window.taskTreeBoot?.loading('正在连接项目并加载任务树…');
   try {
+    if (offlineMode) {
+      const book=window.__taskTreeOffline;
+      viewTreeId=book.treeId;activeMethodTreeId=book.treeId;
+      modelNodeTurns=book.discussions;
+      treeRegistry={activeMethod:book.treeId,trees:[{id:book.treeId,title:book.title,path:book.pages[0].file,role:'method'}]};
+      renderTreeSwitcher();
+      await loadTree();
+      const target=new URL(location.href).searchParams.get('subtree');
+      if(target&&book.subtrees[target]){
+        const route=await findSubtreeWorkspaceRoute(book.pages[0].markdown,target,book.subtrees[target]);
+        if(route)for(const entry of route)await enterSubtreeWorkspace(entry.node,{prefetchedMarkdown:entry.markdown});
+      }
+      const requestedNode=new URL(location.href).searchParams.get('node');
+      if(requestedNode){await waitNextFrame();focusNodeInView(requestedNode);}
+      document.title=book.title+' · 离线任务图';
+      window.taskTreeBoot?.ready();return;
+    }
     for (let attempt = 0; ; attempt++) {
       try {
         await loadTreeRegistryState();
@@ -8850,28 +9693,119 @@ if (window.taskTreeBoot) window.taskTreeBoot.retryApp = initializeTreeView;
 void initializeTreeView();
 
 // Snapshot mode renders once for a screenshot; polling would only repaint under the camera.
-if (!snapshotMode) {
+if (!snapshotMode && !offlineMode) {
   // In the chat widget every request is a tool call across the host bridge, which is far more
   // expensive than a loopback GET, so the background polling backs off.
   const pace = embedMode ? 4 : 1;
+  // Startup owns the initial registry/view. Polling it concurrently can make
+  // its response stale before it has assigned a tree, and queues SSH reads.
+  const canRefresh = () => !initialTreeLoading && !document.hidden;
   // Agents may create independent trees without modifying the currently viewed
   // graph. Refresh the catalog separately; preserve edits, selection and zoom.
   setInterval(() => {
-    if (!document.hidden && document.activeElement !== els.treeSelect) refreshTreeChoices().catch(()=>{});
+    if (canRefresh()) refreshTreeChoices().catch(()=>{});
   }, 5000 * pace);
-  window.addEventListener('focus',()=>{refreshTreeChoices().catch(()=>{});});
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshTreeChoices().catch(()=>{});});
+  setInterval(() => { if (canRefresh()) maintainDirectRunProgress(); }, 1000);
+  const reconnectProgress = () => {
+    if (!canRefresh()) return;
+    maintainDirectRunProgress({ reconnect: true });
+    refreshTreeChoices().catch(()=>{});
+  };
+  window.addEventListener('focus', reconnectProgress);
+  window.addEventListener('online', reconnectProgress);
+  document.addEventListener('visibilitychange', reconnectProgress);
   reloadTimer = setInterval(() => {
-    pollTreeChanges().catch(() => {});
+    if (canRefresh()) pollTreeChanges().catch(() => {});
   }, 1400 * pace);
   setInterval(() => {
-    probeBackendConnection().catch(() => {});
+    if (canRefresh()) probeBackendConnection().catch(() => {});
   }, 12000 * pace);
   setInterval(() => {
-    loadMaintenanceStatus().catch(() => {});
+    if (canRefresh()) loadMaintenanceStatus().catch(() => {});
   }, 15000 * pace);
-  pollMainContextLifecycle().catch(() => {});
   setInterval(() => {
-    pollMainContextLifecycle().catch(() => {});
+    if (canRefresh()) pollMainContextLifecycle().catch(() => {});
   }, 8000 * pace);
 }
+
+// Queue editing uses the existing composer without overwriting its ordinary draft.
+document.addEventListener('chat-queue-before-edit',event=>{if(event.detail?.target?.kind==='node')cancelDirectRunEdit();});
+document.addEventListener('chat-queue-compose-change',()=>scheduleDirectRunDialogRender());
+els.directRunDialog?.addEventListener('close',()=>window.chatQueue?.leave?.(document.getElementById('directRunQueue')));
+
+// Node discussions use a dialog; reading discussions live beside their text.
+const deletedAnnotationThreads=new Set();
+let readingAnnotationsAvailable=false;
+const annotationSelection=snapshot=>Object.fromEntries(["treeId","path","nodeId","field","title","threadId","sectionId","reportId","prefix","suffix","start","end","sourceHash"].map(key=>[key,String(snapshot[key]??'')]));
+TaskTreeSelection.mount({
+  readOnly: () => offlineMode,
+  context(nodeId, field, display) {
+    const raw=nodes.find(n=>n.id===nodeId);if(!raw)return null;
+    const child=subtreePresentations.get(raw.subtreeFile)?.nodes.find(n=>n.id===nodeId);
+    let source=raw, path=workspaceMode==='subtree'?activeSubtreePath:'';
+    const plain=v=>String(v||'').replace(/\s+/g,' ').trim();
+    const shown=plain(display).replace(/…$/,'');
+    if(child && (!raw[field] || !plain(raw[field]).startsWith(shown)) && plain(child[field]).startsWith(shown)){source=child;path=raw.subtreeFile;}
+    const canonical=field==='title'?'Title':Object.entries(nodeFieldLabels).find(([,v])=>v===field)?.[0];
+    if(!canonical || !source[field])return null;
+    return {treeId:viewTreeId,path,nodeId,field:canonical,property:field,baseline:String(source[field]),title:source.title||nodeId};
+  },
+  agents: async(snapshot)=>{
+    const response=await fetch('/api/model-agents?tree='+encodeURIComponent(snapshot.treeId));
+    const data=await response.json();if(!response.ok)throw Error(data.error||'读取模型配置失败，可关闭后重试');
+    return Array.isArray(data.models)?data.models:[];
+  },
+  renderMarkdown: renderMarkdownLite,
+  currentTree:()=>viewTreeId,
+  reloadHistory:loadModelNodeConversations,
+  retrySave:flushModelNodeConversationsToServer,
+  history: snapshot => snapshot
+    ? (modelNodeTurns[`${snapshot.treeId}::${snapshot.path}::${snapshot.nodeId}`]||[])
+    : Object.entries(modelNodeTurns).flatMap(([key,turns])=>turns.filter(turn=>turn.selection?.treeId===viewTreeId || key.startsWith(viewTreeId+'::')).map(turn=>({...turn,scopeKey:key}))).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))),
+  assertAnnotationsReady(){if(!readingAnnotationsAvailable)throw Error('此服务正在等待空闲升级；现有讲解与讨论保留，升级后可添加批注。');},
+  async createAnnotation(snapshot){
+    appendModelNodeTurn(`${snapshot.treeId}::${snapshot.path}::${snapshot.nodeId}`,{id:snapshot.threadId,question:'批注',selection:{...annotationSelection(snapshot),quote:snapshot.quote,action:'annotation'},models:{}});
+    document.dispatchEvent(new Event('tasktree-discussions-changed'));
+    return flushModelNodeConversationsToServer().then(()=>'',error=>error.message);
+  },
+  collapseAnnotation(snapshot,collapsed){
+    const key=`${snapshot.treeId}::${snapshot.path}::${snapshot.nodeId}`;
+    for(const turn of modelNodeTurns[key]||[])if((turn.selection?.threadId||turn.id)===snapshot.threadId){turn.collapsed=collapsed;turn.pendingSave=true;}
+    persistModelNodeConversations();
+  },
+  async deleteAnnotation(snapshot){
+    const key=`${snapshot.treeId}::${snapshot.path}::${snapshot.nodeId}`;
+    deletedAnnotationThreads.add(snapshot.threadId);
+    const removed=(modelNodeTurns[key]||[]).filter(turn=>(turn.selection?.threadId||turn.id)===snapshot.threadId);
+    modelNodeTurns[key]=(modelNodeTurns[key]||[]).filter(turn=>!removed.includes(turn));
+    persistModelNodeConversationsToLocalStorage();
+    const operation=modelNodeConversationsSavePromise.catch(()=>{}).then(async()=>{
+      const response=await fetch('/api/model-conversations',{method:'DELETE',headers:{'content-type':'application/json'},body:JSON.stringify({nodeId:key,turnIds:removed.map(turn=>turn.id)})});
+      if(!response.ok)throw Error('批注未删除，请重试');
+    });
+    modelNodeConversationsSavePromise=operation;
+    try{await operation;}catch(error){deletedAnnotationThreads.delete(snapshot.threadId);modelNodeTurns[key]=[...(modelNodeTurns[key]||[]),...removed];persistModelNodeConversationsToLocalStorage();throw error;}
+    document.dispatchEvent(new Event('tasktree-discussions-changed'));
+  },
+  async run(snapshot, modelIds, request, signal) {
+    const historyKey=`${snapshot.treeId}::${snapshot.path}::${snapshot.nodeId}`;
+    const histories=Object.fromEntries(modelIds.map(id=>[id,buildModelConversationForApi(historyKey,id)]));
+    const response=await fetch('/api/model-agents/run',{method:'POST',headers:{'content-type':'application/json'},signal,
+      body:JSON.stringify({treeId:snapshot.treeId,nodeId:snapshot.nodeId,modelIds,question:request.prompt,histories,selectionMode:true,useKnowledgeSearch:true,includeWeb:true,contextNodeIds:[snapshot.nodeId],...(snapshot.field==='讲解正文'?{readingSectionId:snapshot.sectionId,readingReportId:snapshot.reportId||'main'}:{})})});
+    const data=await response.json();if(!response.ok)throw Error(data.error||'模型请求失败');
+    const results=Array.isArray(data.results)?data.results:[];
+    if(signal.aborted||snapshot.threadId&&deletedAnnotationThreads.has(snapshot.threadId))throw new DOMException('批注已删除或请求已取消','AbortError');
+    appendModelNodeTurn(historyKey,{question:request.question,collapsed:snapshot.threadId?(modelNodeTurns[historyKey]||[]).find(turn=>turn.selection?.action==='annotation')?.collapsed:false,selection:{...annotationSelection(snapshot),quote:snapshot.baseline.slice(snapshot.start,snapshot.end),action:request.rewrite?'rewrite':'discussion'},models:Object.fromEntries(results.map(r=>[r.id,{...r,answer:r.answer||'',error:r.error||''}]))});
+    document.dispatchEvent(new Event('tasktree-discussions-changed'));
+    return {results,save:flushModelNodeConversationsToServer().then(()=>'',error=>error.message)};
+  },
+  async apply(snapshot,replacement) {
+    if(dirty)throw Error('节点还有未保存的编辑；请先保存，再重新选择原文。改写建议会保留。');
+    const response=await fetch('/api/tree/selection',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...snapshot,replacement})});
+    const data=await response.json().catch(()=>({}));if(!response.ok)throw Error(response.status===404?'当前服务仍待升级；请在任务结束、服务更新后刷新页面。改写建议保留在历史讨论中。':data.error||'保存失败，改写建议已保留');
+    const currentPath=workspaceMode==='subtree'?activeSubtreePath:'';
+    if(snapshot.treeId===viewTreeId && snapshot.path===currentPath && !dirty) {
+      loadFromMarkdown(data.markdown,{fitView:false,markSaved:true,skipUserGraphStateLock:true,preserveLens:true});
+    } else if(snapshot.treeId===viewTreeId) {await refreshSubtreePresentations();}
+  }
+});

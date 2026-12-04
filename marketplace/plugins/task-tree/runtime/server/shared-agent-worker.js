@@ -1,4 +1,5 @@
 import net from 'node:net';
+import { createLineReceiver } from './line-receiver.js';
 import { spawn } from 'node:child_process';
 import { mkdir, chmod, lstat, unlink, rmdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -10,6 +11,8 @@ import { createTaskTreeAgentTools } from './task-tree-agent-tools.js';
 import { loadThreadDialogue, loadThreadContext, saveThreadDialogue } from './thread-dialogue-store.js';
 import { historySnapshot, createHistoryIndexCache, createHistorySession } from './history-retrieval.js';
 import { workerRuntimeRevision } from './runtime-revision.js';
+import {executionErrorDetails} from './execution-error.js';
+import {isEphemeralWorkspace} from './candidate-service-lifetime.js';
 
 // One executable-generation snapshot per process, not per request. New IDE
 // builds cannot attach to a broker still holding an old module/tool catalog;
@@ -23,6 +26,24 @@ export function sharedAgentSocket(codexHome = process.env.CODEX_HOME || path.joi
   // runtime after an IDE upgrade. All upgraded projects still share one broker.
   const digest = createHash('sha256').update(`${path.resolve(codexHome)}:runtime:${workerRevision}`).digest('hex').slice(0,20);
   return process.platform === 'win32' ? `\\\\.\\pipe\\task-tree-agent-${digest}` : path.join(os.tmpdir(), `task-tree-agent-${process.getuid()}`, `${digest}.sock`);
+}
+export const WORKER_STARTUP_TIMEOUT_MS = 30_000;
+
+// The broker is spawned detached, so a child that lives but never listens (a
+// module-load hang, an unremovable stale socket) cannot be detected from its
+// exit. Without a deadline this loop polls at 25 ms forever and the run stays
+// in `starting` until the user aborts it by hand.
+export async function waitForWorkerSocket(connectFn,{deadline,intervalMs=25,signal,startupError=()=>undefined}={}){
+  for(;;){
+    signal?.throwIfAborted();
+    const failure=startupError();
+    if(failure)throw failure;
+    try{return await connectFn();}catch(error){if(!['ENOENT','ECONNREFUSED'].includes(error.code))throw error;}
+    if(Date.now()>=deadline)throw Object.assign(
+      new Error(`全局工具 Worker 未在期限内就绪（等待 ${Math.round(WORKER_STARTUP_TIMEOUT_MS/1000)} 秒）；已停止等待，可重新发起任务。`),
+      {code:'WORKER_STARTUP_TIMEOUT'});
+    await new Promise(resolve=>setTimeout(resolve,intervalMs));
+  }
 }
 function connect(socketPath, signal) {
   return new Promise((resolve,reject) => {
@@ -57,12 +78,8 @@ async function openWorker(socketPath, signal) {
         child.on('error',error=>{startupError=error;});
         child.on('exit',(code,sig)=>{startupError ||= new Error(`全局工具 Worker 启动失败（${code ?? sig}）`);});
         child.unref();
-        for (;;) {
-          signal?.throwIfAborted();
-          if(startupError)throw startupError;
-          try { return await connect(socketPath, signal); } catch(error) { if (!['ENOENT','ECONNREFUSED'].includes(error.code)) throw error; }
-          await new Promise(resolve=>setTimeout(resolve,25));
-        }
+        return await waitForWorkerSocket(()=>connect(socketPath,signal),{
+          deadline:Date.now()+WORKER_STARTUP_TIMEOUT_MS,signal,startupError:()=>startupError});
       } finally { await rmdir(lock).catch(()=>{}); }
     } else {
       try { return await connect(socketPath, signal); } catch(error) { if (!['ENOENT','ECONNREFUSED'].includes(error.code)) throw error; }
@@ -71,18 +88,16 @@ async function openWorker(socketPath, signal) {
   }
 }
 function rpc(socket) {
-  let next=0, buffer='', closed=false;
+  let next=0, closed=false;
   const pending=new Map();
-  const fail=error=>{closed=true;for(const p of pending.values())p.reject(error);pending.clear();};
+  const fail=error=>{closed=true;receiver.clear();for(const p of pending.values())p.reject(error);pending.clear();};
   socket.setEncoding('utf8');
-  socket.on('data',chunk=>{
-    buffer+=chunk;
-    for(;;){const i=buffer.indexOf('\n');if(i<0)break;const line=buffer.slice(0,i);buffer=buffer.slice(i+1);
-      let response;try{response=JSON.parse(line);}catch{continue;}
-      const item=pending.get(response.id);if(!item)continue;pending.delete(response.id);
-      response.error ? item.reject(new Error(response.error)) : item.resolve(response.result);
-    }
+  const receiver=createLineReceiver(line=>{
+      let response;try{response=JSON.parse(line);}catch{return;}
+      const item=pending.get(response.id);if(!item)return;pending.delete(response.id);
+      response.error ? item.reject(Object.assign(new Error(response.error.message),response.error)) : item.resolve(response.result);
   });
+  socket.on('data',chunk=>receiver.write(chunk));
   socket.on('error',fail);socket.on('close',()=>fail(new Error('全局工具 Worker 连接已关闭')));
   return (method,params={})=>new Promise((resolve,reject)=>{
     if(closed)return reject(new Error('全局工具 Worker 连接已关闭'));
@@ -101,6 +116,8 @@ export async function createSharedAgentRuntime(options={}) {
     return {...ready,
       hooks:(event,input)=>request('hooks',{event,input}),
       call:(name,args)=>request('call',{name,args}),
+      pendingCommands:()=>request('pending_commands'),
+      interruptCommandWaits:()=>request('interrupt_command_waits'),
       loadDialogue:threadId=>request('load_dialogue',{threadId}),
       loadContext:threadId=>request('load_context',{threadId}),
       saveDialogue:(threadId,messages,contextCache)=>request('save_dialogue',{threadId,messages,...(contextCache?{contextCache}:{})}),
@@ -108,33 +125,84 @@ export async function createSharedAgentRuntime(options={}) {
         await request('history_open', snapshot);
         return (name,args,included) => request('history_query',{name,args,...(Array.isArray(included)?{included}:{})});
       },
-      close:async()=>{signal?.removeEventListener('abort',abort);socket.end();}
+      close:async()=>{
+        signal?.removeEventListener('abort',abort);
+        if (socket.destroyed) return;
+        await new Promise(resolve => {
+          const finish = () => { socket.removeListener('close', finish); resolve(); };
+          socket.once('close', finish);
+          socket.end();
+          // A peer that is already gone can leave a half-open socket forever.
+          setTimeout(() => { if (!socket.destroyed) socket.destroy(); }, 1500).unref?.();
+        });
+      }
     };
   } catch(error){signal?.removeEventListener('abort',abort);socket.destroy();throw error;}
 }
 export async function serveSharedAgentWorker(socketPath) {
   const bridges=new Map();let bridgeStarts=0;
   const historyCache = createHistoryIndexCache();
-  const treeBridgeFactory=async({cwd,environment})=>{
+  const treeBridgeFactory=async({cwd,environment,signal})=>{
     const key=JSON.stringify([cwd,environment.CODEX_HOME,environment.TASK_TREE_CONTEXT_TREE_FILE || '',environment.TASK_TREE_QUALITY_MODE === 'advisory' ? 'advisory' : 'strict']);
     let entry=bridges.get(key);
-    if(!entry){bridgeStarts++;entry=createTaskTreeAgentTools({cwd,environment:{...environment,TASK_TREE_EXECUTION_SCOPE:''}}).catch(error=>{bridges.delete(key);throw error;});bridges.set(key,entry);}
-    const bridge=await entry;
-    return {...bridge,close:async()=>{},call:async(name,args)=>{
+    if(!entry){
+      bridgeStarts++;entry={users:0};
+      entry.promise=createTaskTreeAgentTools({cwd,environment:{...environment,TASK_TREE_EXECUTION_SCOPE:''}})
+        .catch(error=>{if(bridges.get(key)===entry)bridges.delete(key);throw error;});
+      bridges.set(key,entry);
+    }
+    entry.users++;
+    let bridge;
+    try{bridge=await entry.promise;}catch(error){entry.users--;throw error;}
+    const session=bridge.createSession({signal});
+    let closed=false;
+    return {...session,close:async()=>{
+      if(closed)return;closed=true;entry.users--;
+      await session.close();
+      // Keep ordinary project caches warm, but do not retain one MCP/HTTP
+      // daemon for every finished, isolated candidate while other agents run.
+      if(isEphemeralWorkspace(cwd)&&entry.users===0&&bridges.get(key)===entry){
+        bridges.delete(key);await bridge.close();
+      }
+    },call:async(name,args)=>{
+      if(closed)throw new Error('任务树运行时已关闭');
       const scope=environment.TASK_TREE_EXECUTION_SCOPE;
       const supportsScope=bridge.tools.find(t=>t.function.name===name)?.function.parameters.properties?.scopeId;
       const scopedArgs=scope && supportsScope ? {...args,scopeId:scope} : args;
-      try{return await bridge.call(name,scopedArgs);}catch(error){if(/已关闭|退出/.test(error.message))bridges.delete(key);throw error;}
+      try{return await session.call(name,scopedArgs);}catch(error){if(/已关闭|退出/.test(error.message)&&bridges.get(key)===entry)bridges.delete(key);throw error;}
     }};
   };
-  const stats=()=>({pid:process.pid,bridgeCount:bridges.size,bridgeStarts,socketPath});
+  const idleGraceMs = Math.max(250, Number(process.env.TASK_TREE_WORKER_IDLE_GRACE_MS || 2500));
+  let activeRequests = 0;
+  let idleTimer = null;
+  let stopping = null;
+  const startedAt = new Date().toISOString();
+  const stats=()=>({
+    pid:process.pid, bridgeCount:bridges.size, bridgeStarts, socketPath,
+    runtimeRevision: workerRevision, startedAt,
+    activeSocketCount: sockets.size, activeRequestCount: activeRequests,
+    idleGraceMs, idleDeadline: idleTimer ? Date.now() + idleGraceMs : null
+  });
   const sockets=new Set();
+  const scheduleIdleStop = () => {
+    if (stopping || sockets.size || activeRequests || idleTimer) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (!sockets.size && !activeRequests) void stop();
+    }, idleGraceMs);
+    idleTimer.unref?.();
+  };
   const server=net.createServer(socket=>{
+    if (stopping) { socket.destroy(); return; }
     sockets.add(socket);socket.setEncoding('utf8');
-    const controller=new AbortController();let runtime, opening, settings, history, buffer='';
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+    const controller=new AbortController();let runtime, opening, settings, history;
     socket.on('error',()=>{});
-    socket.on('close',()=>{sockets.delete(socket);controller.abort();void runtime?.close();});
+    socket.on('close',()=>{
+      receiver.clear(); sockets.delete(socket); controller.abort(); void runtime?.close(); scheduleIdleStop();
+    });
     const handle=async message=>{
+      activeRequests++;
       try {
         let result;
         if(message.method==='status')result=stats();
@@ -143,10 +211,12 @@ export async function serveSharedAgentWorker(socketPath) {
           settings=message.params;
           opening=createAgentRuntime({...message.params,signal:controller.signal,treeBridgeFactory});
           runtime=await opening;
-          result={systemPrompt:runtime.systemPrompt,tools:runtime.tools,skillCount:runtime.skillCount,instructionSources:runtime.instructionSources,indexFile:runtime.indexFile,hookSources:runtime.hookSources,worker:stats()};
+          result={systemPrompt:runtime.systemPrompt,tools:runtime.tools,skillCount:runtime.skillCount,instructionSources:runtime.instructionSources,indexFile:runtime.indexFile,hookSources:runtime.hookSources,globalProfile:runtime.globalProfile,worker:stats()};
         } else {
           await opening;if(!runtime)throw new Error('Runtime not open');
           if(message.method==='call')result=await runtime.call(message.params.name,message.params.args);
+          else if(message.method==='pending_commands')result=runtime.pendingCommands();
+          else if(message.method==='interrupt_command_waits')result=runtime.interruptCommandWaits();
           else if(message.method==='load_dialogue')result=await loadThreadDialogue({codexHome:settings.codexHome || settings.environment?.CODEX_HOME || path.join(settings.homeDir || os.homedir(),'.codex'),threadId:message.params.threadId});
           else if(message.method==='load_context')result=await loadThreadContext({codexHome:settings.codexHome || settings.environment?.CODEX_HOME || path.join(settings.homeDir || os.homedir(),'.codex'),threadId:message.params.threadId});
           else if(message.method==='save_dialogue')result=await saveThreadDialogue({codexHome:settings.codexHome || settings.environment?.CODEX_HOME || path.join(settings.homeDir || os.homedir(),'.codex'),cwd:settings.cwd,threadId:message.params.threadId,messages:message.params.messages,contextCache:message.params.contextCache});
@@ -168,18 +238,30 @@ export async function serveSharedAgentWorker(socketPath) {
           } else throw new Error('Unknown worker request');
         }
         if(!socket.destroyed)socket.write(JSON.stringify({id:message.id,result})+'\n');
-      }catch(error){if(!socket.destroyed)socket.write(JSON.stringify({id:message.id,error:error.message})+'\n');}
+      }catch(error){if(!socket.destroyed)socket.write(JSON.stringify({id:message.id,error:{message:error.message,...executionErrorDetails(error)}})+'\n');}
+      finally { activeRequests--; scheduleIdleStop(); }
     };
-    socket.on('data',chunk=>{buffer+=chunk;for(;;){const i=buffer.indexOf('\n');if(i<0)break;const line=buffer.slice(0,i);buffer=buffer.slice(i+1);try{void handle(JSON.parse(line));}catch{socket.destroy();}}});
+    const receiver=createLineReceiver(line=>{try{void handle(JSON.parse(line));}catch{socket.destroy();}});
+    socket.on('data',chunk=>receiver.write(chunk));
   });
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(socketPath,resolve);});
   if(process.platform!=='win32')await chmod(socketPath,0o600);
   const stop=async()=>{
-    for(const socket of sockets)socket.destroy();server.close();
-    for(const entry of bridges.values()){try{await(await entry).close();}catch{}}
-    await unlink(socketPath).catch(()=>{});process.exit(0);
+    if (stopping) return stopping;
+    stopping = (async()=>{
+      if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+      for(const socket of sockets)socket.destroy();
+      await new Promise(resolve => server.close(() => resolve())).catch(()=>{});
+      for(const entry of bridges.values()){try{await(await entry.promise).close();}catch{}}
+      await unlink(socketPath).catch(()=>{});
+      process.exit(0);
+    })();
+    return stopping;
   };
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
+  // A cancelled startup can disappear before connecting. Such a broker never
+  // receives a socket-close event, but still needs the same idle lifecycle.
+  scheduleIdleStop();
   return server;
 }
 if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url) && process.argv[2]==='--serve') {

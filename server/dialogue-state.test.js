@@ -3,6 +3,13 @@ import { dialogueWithCompletionReceipt } from './dialogue-state.js';
 import assert from 'node:assert/strict';
 import { dialogueMessages, serializeDialogueState, restoreDialogueState } from './dialogue-state.js';
 
+test('an interrupted final review remains pending after dialogue persistence',()=>{
+  const review={verdict:'failed',status:'pending',reason:'账户额度不足，验收中断',failureCategory:'model-quota'};
+  const restored=restoreDialogueState(JSON.parse(JSON.stringify(serializeDialogueState({runs:[{id:'quota',status:'failed',review}]})))).runs[0];
+  assert.equal(restored.review.status,'pending');
+  assert.equal(restored.review.failureCategory,'model-quota');
+});
+
 test('stopped candidate and actionable review handback survive restart and receipt',()=>{
   const retainedWorkspaces=[{workspacePath:'/reserve/review',sourcePath:'/old/review',role:'review-candidate',private:'PRIVATE'}];
   const run={id:'r',status:'stopped',workspacePath:'/reserve/review',checkpoint:{workerPath:'/reserve/worker'},retainedWorkspaces,
@@ -26,10 +33,11 @@ test('failed review keeps exact missing input paths available for a later contin
 
 test('restart preserves review invalidation and numeric function metrics without tool bodies, prompts or reasoning',()=>{
   const timing={totalMs:1200,runtimeMs:2,model:'gpt-6.1-sol',
-    rounds:[{round:0,totalMs:1100,requestMs:1000,streamMs:100,toolCalls:1,prompt:'PRIVATE_PROMPT',tokenUsage:{inputTokens:12,outputTokens:3},attempts:[{status:200,endpoint:'PRIVATE_URL'}]}],
+    rounds:[{round:0,totalMs:1100,requestMs:1000,streamMs:100,firstDeltaMs:1001,streamWaitPhase:'generation-gap',streamTimeoutMs:120000,streamIdleMs:120005,streamChunks:14,streamProgress:3,toolCalls:1,prompt:'PRIVATE_PROMPT',tokenUsage:{inputTokens:12,outputTokens:3},attempts:[{status:200,endpoint:'PRIVATE_URL'}]}],
     tools:[{round:0,toolCallId:'PRIVATE_CALL_ID',toolName:'exec_command',executeMs:10,durationMs:15,arguments:'PRIVATE_CMD',result:'PRIVATE_BODY'}],
     hooks:[{event:'Stop',durationMs:5,reports:[{source:'hook-file',durationMs:5,stdout:'PRIVATE_HOOK'}]}],reasoning:'PRIVATE_THOUGHT'};
   timing.formatCorrections=[{round:3,detail:'PRIVATE_BAD_OUTPUT'}];
+  timing.functions=[{operation:'context.prepare',round:2,startedAt:'start',endedAt:'end',durationMs:2.4,status:'completed',messages:'PRIVATE_MESSAGES',arguments:'PRIVATE_ARGUMENTS'}];
   timing.receiptProjections=[{round:2,savedBytes:800000,duplicateReceipts:2,durationMs:3}];
   timing.summaryRequests=[{totalMs:4000,purpose:'tool-results',status:'completed',tokenUsage:{inputTokens:20000,outputTokens:1000},output:'PRIVATE_SUMMARY'}];
   timing.rounds[0].contextInput={estimatedInputTokens:200,rawEstimateTokens:210,basis:'local-estimate',prompt:'PRIVATE_CONTEXT'};
@@ -38,10 +46,18 @@ test('restart preserves review invalidation and numeric function metrics without
     review:{verdict:'pass',reason:'verified',dependencyScope:{complete:true,files:['facts.txt']}}};
   const restored=restoreDialogueState(JSON.parse(JSON.stringify(serializeDialogueState({runs:[run]})))).runs[0];
   assert.equal(restored.timing.rounds[0].requestMs,1000);
+  assert.equal(restored.timing.rounds[0].firstDeltaMs,1001);
+  assert.equal(restored.timing.rounds[0].streamWaitPhase,'generation-gap');
+  assert.equal(restored.timing.rounds[0].streamTimeoutMs,120000);
+  assert.equal(restored.timing.rounds[0].streamIdleMs,120005);
+  assert.equal(restored.timing.rounds[0].streamChunks,14);
+  assert.equal(restored.timing.rounds[0].streamProgress,3);
   assert.equal(restored.integrationTimings[0].file,'src/changed.js');
   assert.equal(restored.integrationTimings[1].timing.tools[0].executeMs,10);
   assert.equal(restored.integrationTimings[1].timing.hooks[0].durationMs,5);
   assert.equal(restored.timing.formatCorrections[0].round,3);
+  assert.deepEqual(restored.timing.functions,[{operation:'context.prepare',round:2,startedAt:'start',endedAt:'end',durationMs:2.4,status:'completed'}]);
+  assert.deepEqual(restored.integrationTimings[1].timing.functions,restored.timing.functions);
   assert.equal(restored.timing.receiptProjections[0].savedBytes,800000);
   assert.equal(restored.timing.summaryRequests[0].tokenUsage.inputTokens,20000);
   assert.equal(restored.timing.rounds[0].contextInput.estimatedInputTokens,200);
@@ -176,7 +192,7 @@ test('v2 serializer excludes tools, reasoning, events and internal runtime state
   assert.equal(saved.schema, 'task-tree-direct-state/v2');
   assert.equal(saved.runs[0].output, '部分答复');
   assert.deepEqual(saved.runs[0].messages, [user('开始')]);
-  assert.deepEqual(Object.keys(saved.runs[0]), ['id', 'treeId', 'projectRoot', 'treePath', 'nodeId', 'conversationId', 'prompt', 'messages', 'output', 'status', 'threadId', 'turnId', 'error', 'workspacePath', 'checkpoint', 'recoveryPending', 'recoveryHistory', 'workerCompleted', 'phase', 'reviewActivity', 'integrationTimings', 'changedFiles', 'appliedFiles', 'treeChanges', 'review', 'executionMode', 'parallel', 'createdAt', 'updatedAt']);
+  assert.deepEqual(Object.keys(saved.runs[0]), ['id', 'treeId', 'projectRoot', 'treePath', 'nodeId', 'conversationId', 'prompt', 'messages', 'output', 'status', 'threadId', 'turnId', 'error', 'workspacePath', 'checkpoint', 'recoveryPending', 'recoveryHistory', 'workerCompleted', 'phase', 'reviewActivity', 'integrationTimings', 'changedFiles', 'appliedFiles', 'treeChanges', 'review', 'executionMode', 'agentTracking', 'agentLinks', 'parallel', 'createdAt', 'updatedAt']);
   assert.deepEqual(Object.keys(saved.conversations[0]), ['id', 'nodeId', 'treeId', 'messages', 'activeRunId', 'threadId']);
   assert.doesNotMatch(JSON.stringify(saved), /SECRET_|PRIVATE_REASONING|tool_calls|reasoning_content/);
   assert.equal(run.status, 'running');
@@ -271,6 +287,16 @@ test('failed and stopped workspace receipts survive into dialogue without claimi
     assert.match(result.at(-1).content,/不能代表.*合入/);
     assert.equal(source.at(-1).content,'产物已经写好');
   }
+});
+
+test('retained receipt exposes the real failure after restart instead of only saying not merged',()=>{
+  const run={id:'network-outage',status:'failed',error:'模型网络连接暂时失败（UND_ERR_CONNECT_TIMEOUT）',phase:'model',
+    checkpoint:{workerPath:'/project/备用/worker'},appliedFiles:[]};
+  const restored=restoreDialogueState(serializeDialogueState({runs:[run]})).runs[0];
+  const result=dialogueWithCompletionReceipt([{role:'user',content:'继续工作'}],restored);
+  assert.match(result.at(-1).content,/失败原因：模型网络连接暂时失败（UND_ERR_CONNECT_TIMEOUT）/);
+  assert.match(result.at(-1).content,/发生阶段：model/);
+  assert.match(result.at(-1).content,/未合入成果回执/);
 });
 
 test('host receipt names the owning project/tree and actual persisted node fields across restart',()=>{

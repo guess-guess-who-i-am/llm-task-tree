@@ -1,0 +1,180 @@
+{
+  "fixture": "/var/folders/q1/fjylgh7x6cx04ljtdp550ls40000gn/T/gateway-recovery-live-joJEiq",
+  "status": "failed",
+  "timing": {
+    "startedAt": "2026-10-08T13:32:18.887Z",
+    "requestMs": null,
+    "totalMs": 600009,
+    "provider": "deepseek",
+    "rounds": [
+      {
+        "round": 1,
+        "startedAt": "2026-10-08T13:32:20.524Z",
+        "requestMs": null,
+        "streamMs": null,
+        "totalMs": 598372,
+        "toolCalls": 0,
+        "requestBytes": 40826,
+        "model": "deepseek-v4.1-flash",
+        "attempts": [
+          {
+            "attempt": 1,
+            "startedAt": "2026-10-08T13:32:20.524Z",
+            "status": 524,
+            "requestMs": 127686,
+            "responseHeaders": {
+              "server": "cloudflare",
+              "cf-ray": "a47582e0bffd2ab5-LAX",
+              "retry-after": "120"
+            },
+            "totalMs": 127689,
+            "retryDelayMs": 120000
+          },
+          {
+            "attempt": 2,
+            "startedAt": "2026-10-08T13:36:28.216Z",
+            "status": 524,
+            "requestMs": 125975,
+            "responseHeaders": {
+              "server": "cloudflare",
+              "cf-ray": "a47588e51b5f1172-LAX",
+              "retry-after": "120"
+            },
+            "totalMs": 125977,
+            "retryDelayMs": 120000
+          },
+          {
+            "attempt": 3,
+            "startedAt": "2026-10-08T13:40:34.196Z",
+            "status": null,
+            "requestMs": 104700,
+            "responseHeaders": {},
+            "errorCode": "20"
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "round": 0,
+        "toolCallId": "host-task_tree_read",
+        "toolName": "task_tree_read",
+        "startedAt": "2026-10-08T13:32:20.518Z",
+        "preHookMs": 0,
+        "executeMs": 0,
+        "postHookMs": 0,
+        "durationMs": 0,
+        "endedAt": "2026-10-08T13:32:20.518Z"
+      },
+      {
+        "round": 0,
+        "toolCallId": "host-task_tree_focus",
+        "toolName": "task_tree_focus",
+        "startedAt": "2026-10-08T13:32:20.518Z",
+        "preHookMs": 1,
+        "executeMs": 4,
+        "postHookMs": 1,
+        "durationMs": 6,
+        "endedAt": "2026-10-08T13:32:20.524Z"
+      }
+    ],
+    "runtimeMs": 63,
+    "workerPid": 58630,
+    "hooks": [
+      {
+        "event": "SessionStart",
+        "toolCallId": null,
+        "durationMs": 121
+      },
+      {
+        "event": "UserPromptSubmit",
+        "toolCallId": null,
+        "durationMs": 1444
+      },
+      {
+        "event": "PreToolUse",
+        "toolCallId": "host-task_tree_focus",
+        "durationMs": 1
+      },
+      {
+        "event": "PostToolUse",
+        "toolCallId": "host-task_tree_focus",
+        "durationMs": 1
+      }
+    ],
+    "readWaves": [
+      {
+        "round": 0,
+        "wave": 1,
+        "width": 2,
+        "itemIds": [
+          "host-task_tree_focus",
+          "host-task_tree_read"
+        ],
+        "startedAt": "2026-10-08T13:32:20.518Z",
+        "endedAt": "2026-10-08T13:32:20.524Z",
+        "durationMs": 6.283582999999908,
+        "failed": 1,
+        "executions": [
+          {
+            "itemId": "host-task_tree_focus",
+            "index": 0,
+            "startedAt": "2026-10-08T13:32:20.518Z",
+            "endedAt": "2026-10-08T13:32:20.524Z",
+            "durationMs": 6.219209000000092,
+            "failed": false,
+            "status": "fulfilled"
+          },
+          {
+            "itemId": "host-task_tree_read",
+            "index": 1,
+            "startedAt": "2026-10-08T13:32:20.518Z",
+            "endedAt": "2026-10-08T13:32:20.518Z",
+            "durationMs": 0.05579099999999926,
+            "failed": true,
+            "status": "fulfilled"
+          }
+        ]
+      }
+    ]
+  },
+  "notifications": [
+    {
+      "type": "tool/completed",
+      "name": "task_tree_read",
+      "ok": false
+    },
+    {
+      "type": "tool/completed",
+      "name": "task_tree_focus",
+      "ok": true
+    },
+    {
+      "type": "model/request-retrying",
+      "round": 1,
+      "attempt": 1,
+      "nextAttempt": 2,
+      "maxAttempts": 3,
+      "status": 524,
+      "delayMs": 120000,
+      "message": "模型网关返回 HTTP 524，正在恢复；120.0 秒后重试（第 2/3 次请求），不会重跑已完成的工具。",
+      "threadId": "deepseek-6f4eb729-f8c1-48c6-9614-bb2735d3498e",
+      "turnId": "turn-2206d266-5b47-4d43-a7a6-971fcf6b4833"
+    },
+    {
+      "type": "model/request-retrying",
+      "round": 1,
+      "attempt": 2,
+      "nextAttempt": 3,
+      "maxAttempts": 3,
+      "status": 524,
+      "delayMs": 120000,
+      "message": "模型网关返回 HTTP 524，正在恢复；120.0 秒后重试（第 3/3 次请求），不会重跑已完成的工具。",
+      "threadId": "deepseek-6f4eb729-f8c1-48c6-9614-bb2735d3498e",
+      "turnId": "turn-2206d266-5b47-4d43-a7a6-971fcf6b4833"
+    }
+  ],
+  "assertions": {},
+  "failure": "live provider did not complete\n+ actual - expected\n\n+ 'failed'\n- 'completed'\n",
+  "providerStatus": null
+}

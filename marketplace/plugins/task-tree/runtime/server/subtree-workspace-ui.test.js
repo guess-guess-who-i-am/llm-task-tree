@@ -7,12 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { findChromium } from './graph-render.js';
+import { parseTreeNodeFields } from './tree-quality.js';
 
 const source = path.resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(import.meta.url)('../prototype/swimlane-view/node_modules/playwright');
 const main = '# LLM Task Graph\n## ROOT - 项目总目标\n- Problem: 保留主树并独立操作子树\n## N1 - 身体底盘\n- Folded: true\n- SubtreeFile: subtrees/N1.md\n- SubtreeCount: 3\n## N2 - 兄弟分支\n- Problem: 不应被修改\n# GraphState\n- Current: ROOT\n- Next: N2\n# Edges\n## E1 - 底盘\n- Endpoints: ROOT, N1\n## E2 - 兄弟\n- Endpoints: ROOT, N2\n';
 const sub = '# LLM Task Graph Subtree\n> Fold root: N1\n## N1 - 身体底盘\n- Problem: 保持健康\n## N1_A - 睡眠\n- Problem: 建立作息\n- NextIdea: 保存睡眠记录\n## N1_B - 时间\n- Problem: 安排时间\n# GraphState\n- Current: N1\n- Next: N1_A\n# Edges\n## EA - 睡眠\n- Endpoints: N1, N1_A\n## EB - 时间\n- Endpoints: N1, N1_B\n';
-let root, child, browser, base, gateway;
+let root, runtimeHome, child, browser, base, gateway;
 const attachmentModelRequests = [];
 let cancelledFixtureStreams = 0;
 test('agent guidance HTTP endpoint persists receipts, deduplicates and distinguishes invalid, missing and finished targets',async()=>{
@@ -186,7 +187,14 @@ test('node dialogue stops live output independently, edits and resends with atta
   assert.equal(await page.locator('#directRunStopBtn').isVisible(), false);
   assert.equal((await post('/api/codex/run/' + first.id + '/stop', { treeId: 'method', nodeId: 'N2' })).status, 200, 'repeat stop is idempotent');
   const durable = JSON.parse(await readFile(path.join(root, '.task-tree-direct-state.json'), 'utf8'));
-  assert.equal(durable.conversations.find(c => c.nodeId === 'N2').messages.at(-1).content, '停止前的部分中文输出');
+  const stoppedMessage=durable.conversations.find(c=>c.nodeId==='N2').messages.at(-1);
+  const stoppedRun=durable.runs.find(run=>run.id===first.id);
+  assert.equal(stoppedMessage.role,'assistant');
+  assert.ok(stoppedMessage.content.startsWith('停止前的部分中文输出\n\n【未合入成果回执】'));
+  assert.ok(stoppedMessage.content.includes(first.id));
+  assert.ok(stoppedMessage.content.includes(JSON.stringify(stoppedRun.workspacePath||stoppedRun.checkpoint.workerPath)));
+  assert.match(stoppedMessage.content,/状态：已停止/);
+  assert.match(stoppedMessage.content,/先核对并复用原候选/);
   await page.reload(); if (await page.locator('#projectOverviewDialog').evaluate(el => el.open)) await page.locator('#projectOverviewClose').click();
   await page.locator('#directRunReopenBtn').click(); await page.locator('#directRunConversationSelect').selectOption(first.id);
   await page.locator('#directRunMessageInput').fill('LATER_TURN_TO_BE_REPLACED'); await page.locator('#directRunSendBtn').click();
@@ -202,11 +210,14 @@ test('node dialogue stops live output independently, edits and resends with atta
   await page.locator('#directRunSendBtn').click(); const resent = await (await resentResponse).json();
   await page.waitForFunction(() => document.querySelector('#directRunDialogStatus').textContent.includes('执行完成'));
   const request = attachmentModelRequests.at(-1), payloadText = JSON.stringify(request.messages);
-  assert.ok(payloadText.includes(changed)); assert.match(payloadText, /EDIT_ORIGINAL_ATTACHMENT_FULL_TEXT/);
+  assert.ok(payloadText.includes(changed)); assert.match(payloadText, /编辑原附件.txt/);
+  assert.doesNotMatch(payloadText, /EDIT_ORIGINAL_ATTACHMENT_FULL_TEXT/);
   assert.doesNotMatch(payloadText, /LATER_TURN_TO_BE_REPLACED|停止前的部分中文输出/);
   const backups = await (await import('node:fs/promises')).readdir(path.join(root, '.task-tree-dialogue-backups'));
   const backup = JSON.parse(await readFile(path.join(root, '.task-tree-dialogue-backups', backups.find(n => n.endsWith('-edited.json'))), 'utf8'));
-  assert.match(JSON.stringify(backup), /LATER_TURN_TO_BE_REPLACED/);
+  assert.equal(backup.schema, 'task-tree-dialogue-recovery/v1');
+  assert.ok(backup.runs.some(run=>run.id===resent.id || run.id===first.id), 'recovery keeps exact run/workspace references');
+  assert.doesNotMatch(JSON.stringify(backup), /LATER_TURN_TO_BE_REPLACED/, 'recovery index does not duplicate chat bodies');
   assert.equal((await post('/api/codex/run', { treeId: 'method', nodeId: 'N2', progress: true, prompt: '旧页面编辑', sourceRunId: first.id, editMessageIndex: 0 })).status, 409);
   for (const index of [1, -1, 999, '0']) assert.equal((await post('/api/codex/run', { treeId: 'method', nodeId: 'N2', progress: true, prompt: '错误索引', sourceRunId: resent.id, editMessageIndex: index })).status, 400);
   assert.equal((await post('/api/codex/run', { treeId: 'method', nodeId: 'N2', progress: true, prompt: ' ', sourceRunId: resent.id, editMessageIndex: 0 })).status, 400);
@@ -349,10 +360,10 @@ test('node next-step editors directly accept pasted images, dropped documents an
   const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/codex/run' && r.request().method() === 'POST');
   await page.locator('[data-focus-lens-action="run-agent"]').click(); await response;
   await page.waitForFunction(() => document.querySelector('#directRunDialogStatus').textContent.includes('执行完成'));
-  const request = attachmentModelRequests.findLast(r => r.messages.some(m => Array.isArray(m.content) && m.content.filter(c => c.type === 'image_url').length === 2));
-  assert.ok(request, 'both images must reach the model before the execution-choice reply');
-  assert.match(JSON.stringify(request), /DIRECT_EDITOR_DOCUMENT_|LOCAL_DOCUMENT_FULL_TEXT_END/);
-  assert.ok(request.messages.some(m => Array.isArray(m.content) && m.content.filter(c => c.type === 'image_url').length === 2));
+  const request = attachmentModelRequests.at(-1);
+  assert.ok(request, 'materials must reach the model as source references');
+  assert.match(JSON.stringify(request), /原件：|完整文字：/);
+  assert.doesNotMatch(JSON.stringify(request), /data:image|DIRECT_EDITOR_DOCUMENT_|LOCAL_DOCUMENT_FULL_TEXT_END/);
 });
 
 test('node execution waits for every in-flight material save and submits once with the saved contents', async t => {
@@ -388,7 +399,8 @@ test('node execution waits for every in-flight material save and submits once wi
   await page.waitForFunction(() => document.querySelector('#directRunDialogStatus').textContent.includes('执行完成'));
   assert.equal(sends, 1, 'duplicate clicks during saving create only one execution');
   const input = JSON.stringify(attachmentModelRequests.at(-1).messages);
-  assert.match(input, /WAIT_MATERIAL_CONTENT_等待资料一/); assert.match(input, /WAIT_MATERIAL_CONTENT_等待资料二/);
+  assert.match(input, /等待资料一.txt/); assert.match(input, /等待资料二.txt/);
+  assert.doesNotMatch(input, /WAIT_MATERIAL_CONTENT_/);
 });
 
 test('failed material save reports failure instead of silently executing without the material', async t => {
@@ -487,7 +499,8 @@ test('node materials survive reload, select execution payloads and join a draft 
   await page.locator('#directRunUseMaterials').uncheck();
   await page.locator('#directRunSendBtn').click();
   await page.waitForFunction(() => document.querySelector('#directRunDialogStatus').textContent.includes('执行完成'));
-  assert.ok(JSON.stringify(attachmentModelRequests.at(-1)).includes('NODE_LIBRARY_DOCUMENT_123'), 'explicit draft attachment reaches provider');
+  assert.ok(JSON.stringify(attachmentModelRequests.at(-1)).includes('节点资料.md'), 'explicit draft source reference reaches provider');
+  assert.doesNotMatch(JSON.stringify(attachmentModelRequests.at(-1)), /NODE_LIBRARY_DOCUMENT_123/);
   await page.locator('#directRunMessageInput').fill('本轮不使用节点资料');
   await page.locator('#directRunSendBtn').click();
   await page.waitForFunction(() => !document.querySelector('#directRunSendBtn').disabled);
@@ -501,9 +514,9 @@ test('node materials survive reload, select execution payloads and join a draft 
   await page.locator('[data-node-id="N1_A"] [data-action="run-direct"]').dispatchEvent('click');
   await directResponse;
   await page.waitForFunction(() => document.querySelector('#directRunDialogStatus').textContent.includes('执行完成'));
-  assert.ok(JSON.stringify(attachmentModelRequests.at(-1)).includes('NODE_LIBRARY_DOCUMENT_123'), 'direct execution automatically includes enabled library');
+  assert.ok(JSON.stringify(attachmentModelRequests.at(-1)).includes('节点资料.md'), 'direct execution automatically includes enabled library reference');
   await page.locator('#directRunDeleteBtn').click();
-  await page.waitForFunction(() => document.querySelector('#directRunConversationMeta').textContent.includes('暂无节点对话'));
+  await page.waitForFunction(() => document.querySelector('#directRunTranscript').textContent.includes('从节点右上角'));
   assert.equal((await (await fetch(base + '/api/node/materials' + query)).json()).materials.length, 1, 'deleting chat does not delete library');
   await page.locator('#directRunDialogClose').click();
   await page.locator('[data-node-id="N1_A"] [data-action="materials"]').dispatchEvent('click');
@@ -539,7 +552,8 @@ test('node materials survive reload, select execution payloads and join a draft 
   assert.equal(crossTree.status, 403);
   assert.equal((await (await fetch(base + '/api/node/materials?treeId=method&nodeId=N2')).json()).materials.length, 0);
 });
-test('explicit local JPEG paths are sent in the first request and persist as scoped attachments without conversion', async t => {
+test('explicit local JPEG paths become first-request source references and persist without conversion', async t => {
+  const treeBefore = await readFile(path.join(root, 'task-tree.md'), 'utf8');
   t.after(() => fetch(base + '/api/codex/conversation?treeId=method&nodeId=N2', { method: 'DELETE' }));
   const require = createRequire(import.meta.url);
   const { createCanvas } = createRequire(require.resolve('pdfjs-dist/package.json'))('@napi-rs/canvas');
@@ -559,15 +573,16 @@ test('explicit local JPEG paths are sent in the first request and persist as sco
   }
   assert.equal(completed.status, 'completed', completed.error);
   const request = attachmentModelRequests[previousCount];
-  const user = request.messages.find(m => m.role === 'user' && Array.isArray(m.content));
-  assert.equal(user?.content.find(c => c.type === 'image_url')?.image_url.url, `data:image/jpeg;base64,${bytes.toString('base64')}`);
+  assert.doesNotMatch(JSON.stringify(request), /data:image|image_url/);
+  assert.match(JSON.stringify(request), /view_image|原件：/);
   const durable = JSON.parse(await readFile(path.join(root, '.task-tree-direct-state.json'), 'utf8'));
   assert.ok(durable.conversations.find(c => c.nodeId === 'N2').messages.find(m => m.role === 'user').attachments?.length, 'durable dialogue must retain the original image reference');
   assert.ok(!completed.events.some(e => e.toolName === 'exec_command'), 'no sips or format conversion');
-  assert.equal(await readFile(path.join(root, 'task-tree.md'), 'utf8'), main);
+  assert.equal(await readFile(path.join(root, 'task-tree.md'), 'utf8'), treeBefore);
 });
 before(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'subtree-workspace-ui-'));
+  runtimeHome = await mkdtemp(path.join(os.tmpdir(), 'subtree-workspace-codex-'));
   await mkdir(path.join(root, 'subtrees')); await writeFile(path.join(root, 'task-tree.md'), main);
   await writeFile(path.join(root, 'subtrees/N1.md'), sub);
   await mkdir(path.join(root, 'trees'));
@@ -582,7 +597,7 @@ before(async () => {
     if (body.tool_choice === 'required' && body.tools?.some(t => t.function.name === 'task_tree_continue_single')) {
       attachmentModelRequests.push(body);
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({choices:[{finish_reason:'tool_calls',message:{tool_calls:[{id:'mode-fixture',type:'function',function:{name:'task_tree_continue_single',arguments:JSON.stringify({reason:'只读资料与界面回归，无独立交付分支',nextCheckpoint:'接收资料并返回回答'})}}]}}]}));return;
+      res.end(JSON.stringify({choices:[{finish_reason:'tool_calls',message:{tool_calls:[{id:'mode-fixture',type:'function',function:{name:'task_tree_continue_single',arguments:JSON.stringify({category:'tiny_mechanical',scope:'接收单条资料并返回固定确认',evidence:['UI夹具只验证资料接收与一句确认'],reason:'只读资料与界面回归，无独立交付分支',nextCheckpoint:'接收资料并返回回答'})}}]}}]}));return;
     }
     if (body.messages.some(m => m.role === 'user' && typeof m.content === 'string' && m.content.includes('【功能验收】'))) {
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -606,7 +621,7 @@ before(async () => {
   });
   await new Promise(resolve => gateway.listen(0, '127.0.0.1', resolve));
   child = spawn(process.execPath, [path.join(source, 'server.js')], { cwd: source,
-    env: { ...process.env, CODEX_HOME: path.join(root, '.codex'), PORT: '0', TASK_TREE_PROJECT_ROOT: root, TASK_TREE_NO_OPEN: '1',
+    env: { ...process.env, CODEX_HOME: runtimeHome, PORT: '0', TASK_TREE_PROJECT_ROOT: root, TASK_TREE_NO_OPEN: '1',
       TASK_TREE_GLOBAL_ENV_FILE: path.join(root, '.env'), TASK_TREE_API_CONNECTIONS_FILE: path.join(root, 'api-connections.json'),
       MODEL_AGENT_MAIN_FALLBACK_BASE_URLS: '', MODEL_AGENT_MAIN_FALLBACK_MODELS: '',
       MODEL_AGENT_MAIN_BASE_URL: `http://127.0.0.1:${gateway.address().port}`, MODEL_AGENT_MAIN_API_KEY: 'fixture', MODEL_AGENT_MAIN_MODEL: 'fixture' }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -624,10 +639,11 @@ after(async () => {
   await browser?.close();
   if (child && child.exitCode === null) { const stopped = new Promise(resolve => child.once('exit', resolve)); child.kill(); await stopped; }
   await new Promise(resolve => gateway?.close(resolve));
+  if (runtimeHome) await rm(runtimeHome, { recursive: true, force: true });
   if (root) await rm(root, { recursive: true, force: true, maxRetries: 2 });
 });
 
-test('real upload UI sends document contents, supports attachment-only messages and restores file links', async t => {
+test('real upload UI sends source references, supports attachment-only messages and restores file links', async t => {
   const response = await fetch(base + '/api/codex/run', { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ treeId: 'method', nodeId: 'N2', progress: true, prompt: '建立测试对话，不调用工具。' }) });
   assert.equal(response.status, 202);
@@ -641,7 +657,8 @@ test('real upload UI sends document contents, supports attachment-only messages 
   await page.locator('#directRunSendBtn').click();
   await page.waitForFunction(() => document.querySelector('#directRunTranscript')?.querySelector('.directRunSavedAttachment'));
   await page.waitForFunction(() => !document.querySelector('#directRunSendBtn')?.disabled);
-  assert.ok(attachmentModelRequests.some(r => JSON.stringify(r.messages).includes('ATTACHMENT_UI_SENTINEL_987')));
+  assert.ok(attachmentModelRequests.some(r => JSON.stringify(r.messages).includes('测试说明.md')));
+  assert.ok(attachmentModelRequests.every(r => !JSON.stringify(r.messages).includes('ATTACHMENT_UI_SENTINEL_987')));
   assert.equal(await page.locator('.directRunSavedAttachment').innerText(), '▤ 测试说明.md');
   const url = await page.locator('.directRunSavedAttachment').getAttribute('href');
   assert.match(await (await fetch(base + url)).text(), /ATTACHMENT_UI_SENTINEL_987/);
@@ -683,7 +700,8 @@ test('real upload UI sends document contents, supports attachment-only messages 
   await page.unroute('**/api/codex/run');
   await page.locator('#directRunSendBtn').click();
   await page.waitForFunction(() => document.querySelectorAll('.directRunSavedAttachment img').length === 2 && !document.querySelector('#directRunSendBtn').disabled);
-  assert.ok(attachmentModelRequests.some(r => r.messages.some(m => Array.isArray(m.content) && m.content.filter(c => c.type === 'image_url').length === 2)));
+  assert.ok(attachmentModelRequests.some(r => /原件：/.test(JSON.stringify(r))));
+  assert.ok(attachmentModelRequests.every(r => !/data:image/.test(JSON.stringify(r))));
   await page.screenshot({ path: path.join(source, 'artifacts/chat-attachments.png') });
   await page.locator('#directRunFileInput').setInputFiles({ name: '未发送.txt', mimeType: 'text/plain', buffer: Buffer.from('unsent draft') });
   await page.waitForFunction(() => document.querySelector('#directRunAttachments')?.textContent.includes('已就绪'));
@@ -714,6 +732,49 @@ async function enter(page) {
   await page.waitForFunction(() => document.querySelector('#workspaceBanner')?.getAttribute('aria-busy') === 'false');
 }
 
+test('nested return goes one level at a time, including a refreshed deep link on desktop and mobile', async t => {
+  const parent = sub.replace('## N1_A - 睡眠\n', '## N1_A - 睡眠\n- Folded: true\n- SubtreeFile: subtrees/N1_A.md\n- SubtreeCount: 1\n');
+  const leaf = '# LLM Task Graph Subtree\n> Fold root: N1_A\n## N1_A - 睡眠\n- Problem: 深层目标\n## N1_DEEP - 深层资料\n- Problem: 保留层次\n# GraphState\n- Current: N1_A\n- Next: N1_DEEP\n# Edges\n## DEEP_EDGE - 内容\n- Endpoints: N1_A, N1_DEEP\n';
+  await writeFile(path.join(root,'subtrees/N1.md'), parent);
+  await writeFile(path.join(root,'subtrees/N1_A.md'), leaf);
+  t.after(async()=>{
+    await writeFile(path.join(root,'subtrees/N1.md'),sub);
+    await rm(path.join(root,'subtrees/N1_A.md'),{force:true});
+  });
+  const idle = page => page.waitForFunction(()=>document.querySelector('#workspaceBanner')?.getAttribute('aria-busy')==='false');
+  // The existing auto-layout/save normalizes formatting and adds geometry.
+  // Check every substantive field so navigation cannot lose or move content.
+  const semantics = markdown => parseTreeNodeFields(markdown).map(node=>({id:node.id,title:node.title,
+    fields:Object.fromEntries(Object.entries(node.fields).filter(([key,value])=>!['Position','Size'].includes(key)&&String(value).trim())
+      .map(([key,value])=>[key,String(value).trim()]))}));
+  for (const width of [1440,390]) {
+    const page=await pageFor(t,width);
+    await enter(page);
+    await page.locator('[data-node-id="N1_A"] [data-action="edit-subtree"]').dispatchEvent('click');
+    await page.waitForSelector('[data-node-id="N1_DEEP"]');await idle(page);
+    assert.match(await page.locator('#workspaceBannerExitBtn').getAttribute('title'), /subtrees\/N1\.md/);
+    await page.locator('#workspaceBannerExitBtn').click();
+    await page.waitForSelector('[data-node-id="N1_B"]');await idle(page);
+    assert.equal(new URL(page.url()).searchParams.get('subtree'),'subtrees/N1.md');
+    assert.equal(await page.locator('[data-node-id="ROOT"]').count(),0);
+    assert.equal(await page.locator('[data-node-id="N1_A"] [data-action="edit-subtree"]').evaluate(el=>el===document.activeElement),true);
+    await page.locator('[data-node-id="N1_A"] [data-action="edit-subtree"]').dispatchEvent('click');
+    await page.waitForSelector('[data-node-id="N1_DEEP"]');await idle(page);
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.waitForSelector('[data-node-id="N1_DEEP"]');await idle(page);
+    await page.locator('#workspaceBannerExitBtn').click();
+    await page.waitForSelector('[data-node-id="N1_B"]');await idle(page);
+    assert.equal(new URL(page.url()).searchParams.get('subtree'),'subtrees/N1.md');
+    await page.locator('#workspaceBannerExitBtn').click();
+    await page.waitForSelector('[data-node-id="ROOT"]');await idle(page);
+    assert.equal(new URL(page.url()).searchParams.has('subtree'),false);
+    assert.equal(await readFile(path.join(root,'task-tree.md'),'utf8'),main);
+    assert.deepEqual(semantics(await readFile(path.join(root,'subtrees/N1.md'),'utf8')),semantics(parent));
+    assert.deepEqual(semantics(await readFile(path.join(root,'subtrees/N1_A.md'),'utf8')),semantics(leaf));
+    await page.close();
+  }
+});
+
 test('subtree owns focus cache; editing its current node never changes parent focus', async t => {
   const page = await pageFor(t);
   const previous = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.includes('userGraphState'))));
@@ -740,6 +801,101 @@ test('folded-root lens can enter the independent subtree and navigate its childr
   assert.equal(await page.locator('.focusLensNodeId').innerText(), 'N1');
   await page.locator('[data-focus-lens-node="N1_A"]').first().click();
   assert.equal(await page.locator('.focusLensNodeId').innerText(), 'N1_A');
+});
+
+test('focus lens keeps three long desktop panes independently scrollable and uses one readable mobile scroll', async t => {
+  const file = path.join(root, 'task-tree.md');
+  const original = await readFile(file, 'utf8');
+  const children = Array.from({ length: 35 }, (_, i) => `N1_C${i}`);
+  const fixture = [
+    '# LLM Task Graph',
+    `## ROOT - ${'完整上游说明，不能挡住当前节点。'.repeat(85)}`,
+    '## N1 - 长正文与很多后续节点',
+    '- Problem: 三栏都能看到开头和结尾，互不带走其它栏',
+    '- Approach:',
+    ...Array.from({ length: 65 }, (_, i) => `  第${i + 1}段：因为需要保留完整信息，所以用滚动查看，而不是裁掉。`),
+    '- Input: 详情输入尾部标记',
+    '- Output: 详情输出尾部标记',
+    ...children.map((id, i) => `## ${id} - 第${i + 1}个后续节点，点击后应从顶部开始看`),
+    '# GraphState', '- Current: ROOT', '- Next: N1',
+    '# Edges', '## EP - 上游', '- Endpoints: ROOT, N1',
+    ...children.map((id, i) => `## EC${i}\n- Endpoints: N1, ${id}`)
+  ].join('\n');
+  await writeFile(file, fixture);
+  try {
+    const page = await pageFor(t);
+    await page.locator('#focusLensOpenBtn').click();
+    if (await page.locator('.focusLensNodeId').innerText() !== 'N1') {
+      await page.locator('[data-focus-lens-node="N1"]').click();
+    }
+    const body = page.locator('.focusLensBody');
+    const center = page.locator('.focusLensCenter');
+    const before = page.locator('.focusLensRelations--before');
+    const afterPane = page.locator('.focusLensRelations--after');
+    for (const width of [1440, 1024]) {
+      await page.setViewportSize({ width, height: 844 });
+      await body.evaluate(el => { for (const pane of el.children) pane.scrollTop = 0; });
+      assert.equal(await body.evaluate(el => el.scrollHeight <= el.clientHeight + 1), true,
+        'desktop body must not scroll all three panes out of view together');
+      assert.equal(await afterPane.locator('.focusLensRelation').first().evaluate(el =>
+        el.querySelector('strong').getBoundingClientRect().width >= el.clientWidth * 0.8), true,
+      'long node IDs must not squeeze relation titles into a one-character-wide strip');
+      const centerTop = await center.evaluate(el => el.getBoundingClientRect().top);
+      for (const pane of [before, center, afterPane]) {
+        assert.equal(await pane.getAttribute('tabindex'), '0', 'scroll panes must support keyboard navigation');
+        const dimensions = await pane.evaluate(el => ({ name: el.className, visible: el.clientHeight, full: el.scrollHeight }));
+        assert.ok(dimensions.full > dimensions.visible + 1, JSON.stringify(dimensions));
+        assert.ok(['auto', 'scroll'].includes(await pane.evaluate(el => getComputedStyle(el).overflowY)));
+        await pane.focus();
+        await page.keyboard.press('End');
+        await page.waitForFunction(() => {
+          const el = document.activeElement;
+          return el.scrollTop >= el.scrollHeight - el.clientHeight - 1;
+        });
+        assert.equal(await body.evaluate(el => el.scrollTop), 0);
+        assert.equal(await center.evaluate(el => el.getBoundingClientRect().top), centerTop,
+          'scrolling a pane must never move the center card out of the viewport');
+        if (pane === afterPane) assert.equal(await pane.evaluate(el =>
+          el.querySelector('.focusLensRelation:last-child').getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom - 58),
+        true, 'the final relation must remain above the floating conversation button');
+        await pane.evaluate(el => { el.scrollTop = 0; });
+      }
+      await afterPane.hover();
+      await page.mouse.wheel(0, 900);
+      await page.waitForFunction(() => document.querySelector('.focusLensRelations--after').scrollTop > 0);
+      assert.equal(await center.evaluate(el => el.scrollTop), 0, 'right-side wheel scrolling must not scroll the center');
+      if (await page.locator('.focusLensDetails').getAttribute('open') === null) {
+        await page.locator('.focusLensDetails > summary').click();
+      }
+      await page.locator('.focusLensDetailRow').last().scrollIntoViewIfNeeded();
+      assert.match(await center.innerText(), /详情输出尾部标记/);
+      assert.equal(await body.evaluate(el => el.scrollTop), 0);
+      // A rerender after changing a node action must keep the reading location.
+      if (await page.locator('.focusLensActionsMenu').getAttribute('open') === null) {
+        await page.locator('.focusLensActionsMenu > summary').click();
+      }
+      await center.evaluate(el => { el.scrollTop = 260; });
+      const savedTop = await center.evaluate(el => el.scrollTop);
+      await page.locator('[data-focus-lens-action="set-current"]').dispatchEvent('click');
+      assert.equal(await center.evaluate(el => el.scrollTop), savedTop);
+      assert.equal(await page.locator('.focusLensDetails').getAttribute('open'), '');
+    }
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.equal(await body.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+      assert.equal(await body.evaluate(el => el.scrollHeight > el.clientHeight), true);
+      await page.locator(`[data-focus-lens-node="${children.at(-1)}"]`).scrollIntoViewIfNeeded();
+      assert.equal(await body.evaluate(el => el.scrollTop > 0), true);
+      assert.equal(await center.evaluate(el => el.scrollHeight <= el.clientHeight + 1), true,
+        'mobile uses one outer scroll instead of a short nested center scroll');
+    }
+    await page.setViewportSize({ width: 1440, height: 844 });
+    await page.locator(`[data-focus-lens-node="${children.at(-1)}"]`).click();
+    assert.equal(await page.locator('.focusLensNodeId').innerText(), children.at(-1));
+    assert.equal(await center.evaluate(el => el.scrollTop), 0, 'a different node starts at its top');
+  } finally {
+    await writeFile(file, original);
+  }
 });
 
 test('focus lens shows the full approach with line breaks on main and subtree at desktop and mobile widths', async t => {
@@ -782,13 +938,17 @@ test('focus lens shows the full approach with line breaks on main and subtree at
           range.selectNodeContents(el);
           range.setStart(el.firstChild, el.textContent.length - 25);
           const rect = range.getBoundingClientRect();
-          el.closest('.focusLensBody').scrollTop += rect.bottom - el.closest('.focusLensBody').getBoundingClientRect().bottom + 20;
+          const center = el.closest('.focusLensCenter');
+          const scroll = getComputedStyle(center).overflowY === 'scroll' ? center : el.closest('.focusLensBody');
+          scroll.scrollTop += rect.bottom - scroll.getBoundingClientRect().bottom + 20;
         });
         assert.equal(await text.evaluate(el => {
           const range = document.createRange();
           range.selectNodeContents(el);
           range.setStart(el.firstChild, el.textContent.length - 25);
-          const rect = range.getBoundingClientRect(), body = el.closest('.focusLensBody').getBoundingClientRect();
+          const center = el.closest('.focusLensCenter');
+          const scroll = getComputedStyle(center).overflowY === 'scroll' ? center : el.closest('.focusLensBody');
+          const rect = range.getBoundingClientRect(), body = scroll.getBoundingClientRect();
           return rect.top >= body.top && rect.bottom <= body.bottom;
         }), true, 'the tail must be reachable by scrolling');
         if (mode === 'main' && width === 390) await page.screenshot({ path: path.join(os.tmpdir(), 'task-tree-focus-lens-full-approach.png') });
@@ -797,6 +957,63 @@ test('focus lens shows the full approach with line breaks on main and subtree at
     } finally {
       await writeFile(file, original);
     }
+  }
+});
+
+test('ordinary canvas can unfold subtrees in every tree on desktop and mobile without SVG export', async t => {
+  for (const treeId of ['method', 'reference']) for (const width of [1440, 390]) {
+    const file = path.join(root, treeId === 'method' ? 'task-tree.md' : 'trees/reference.md');
+    await writeFile(file, main);
+    await writeFile(path.join(root, 'subtrees/N1.md'), sub);
+    const page = await pageFor(t, width);
+    try {
+      if (treeId !== 'method') {
+        await page.goto(`${base}/?tree=${treeId}`, { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('[data-node-id="N1"]');
+      }
+      await page.evaluate(() => {
+        graphView.scale = 1;
+        applyGraphTransform();
+      });
+      const button = page.locator('[data-node-id="N1"] .subtreeNavigation [data-action="toggle-fold"]');
+      assert.equal(await button.isVisible(), true, `${treeId}: normal canvas must expose unfold at ${width}px`);
+      await button.scrollIntoViewIfNeeded();
+      if (treeId === 'reference') await page.screenshot({ path: path.join(os.tmpdir(), `subtree-unfold-normal-${width}.png`) });
+      await button.click();
+      await page.waitForSelector('[data-node-id="N1_A"]');
+      const saved = await readFile(file, 'utf8');
+      assert.match(saved, /## N1_A - 睡眠/);
+      assert.match(saved, /## N2 - 兄弟分支/);
+      assert.doesNotMatch(saved, /SubtreeFile: subtrees\/N1.md/);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('[data-node-id="N1_A"]');
+    } finally {
+      await page.close();
+      await writeFile(file, main);
+      await writeFile(path.join(root, 'subtrees/N1.md'), sub);
+    }
+  }
+});
+
+test('unfold keeps the subtree and folded canvas when the parent save fails', async t => {
+  const page = await pageFor(t);
+  let deletes = 0;
+  await page.route('**/api/tree?*', route => route.request().method() === 'PUT'
+    ? route.fulfill({ status: 400, json: { error: '测试保存失败' } }) : route.continue());
+  await page.route('**/api/subtree-file?*', route => {
+    if (route.request().method() === 'DELETE') deletes++;
+    return route.continue();
+  });
+  try {
+    await page.evaluate(() => handleSubtreeAction('toggle-fold', 'N1').catch(error => setSaveState(error.message)));
+    assert.equal(deletes, 0, 'never remove the only subtree copy before its parent is saved');
+    assert.equal(await readFile(path.join(root, 'subtrees/N1.md'), 'utf8'), sub);
+    assert.equal(await page.locator('[data-node-id="N1"] [data-action="edit-subtree"]').count(), 1);
+    assert.equal(await page.evaluate(() => nodes.some(node => node.id === 'N1_A')), false);
+    assert.match(await page.locator('#saveState').innerText(), /测试保存失败/);
+  } finally {
+    await writeFile(path.join(root, 'task-tree.md'), main);
+    await writeFile(path.join(root, 'subtrees/N1.md'), sub);
   }
 });
 
@@ -843,7 +1060,7 @@ test('compact subtree navigation stays in the existing header on desktop and mob
     const back = page.locator('#workspaceBannerExitBtn');
     await page.waitForFunction(() => document.querySelector('#workspaceBannerExitBtn')?.disabled === false);
     assert.equal(await back.isVisible(), true);
-    assert.match(await back.innerText(), /返回主树/);
+    assert.match(await back.innerText(), /返回上一层/);
     const bounds = await back.boundingBox();
     assert.ok(bounds.height >= 28 && bounds.height <= 34 && bounds.width <= 140);
     assert.equal(await page.locator('#workspaceBanner button:visible').count(), 1);

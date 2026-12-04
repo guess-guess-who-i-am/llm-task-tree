@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,readFile,chmod,rm} from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import {gitCommand,gitCommandToFile,createGitWorkspaceManager} from './parallel-worktree.js';
+
+test('Git machine diagnostics have a fixed locale without changing parent locale or Unicode data',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'git-locale-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const bin=path.join(root,'bin'),source=path.join(root,'source');await mkdir(bin);await mkdir(source);
+  await writeFile(path.join(bin,'git'),'#!/bin/sh\nif [ "$LC_ALL" != C ]; then echo "fatal: 不是 git 仓库" >&2; exit 128; fi\nexec /usr/bin/git "$@"\n');
+  await chmod(path.join(bin,'git'),0o755);
+  const previous=Object.fromEntries(['PATH','LANG','LANGUAGE','LC_ALL'].map(k=>[k,process.env[k]]));
+  Object.assign(process.env,{PATH:bin+path.delimiter+previous.PATH,LANG:'zh_CN.UTF-8',LANGUAGE:'zh_CN',LC_ALL:'zh_CN.UTF-8'});
+  t.after(()=>{for(const [k,v] of Object.entries(previous)){if(v===undefined)delete process.env[k];else process.env[k]=v;}});
+  const env={LC_ALL:'zh_CN.UTF-8',LANGUAGE:'zh_CN'};
+  const diagnostic=e=>e.code===128&&/not a git repository/i.test(e.cause?.stderr||'');
+  await assert.rejects(gitCommand(source,['ls-files'],{env}),diagnostic);
+  await assert.rejects(gitCommandToFile(source,['ls-files'],path.join(root,'git-output'),{env}),diagnostic);
+  await writeFile(path.join(source,'输入.txt'),'原始资料');
+  await writeFile(path.join(source,'.task-tree-review-inputs.json'),JSON.stringify({schema:1,paths:['输入.txt']}));
+  const manager=createGitWorkspaceManager({projectRoot:root}),receipt=await manager.captureReviewInputs(source);
+  assert.ok(receipt.paths.includes('输入.txt'));
+  await manager.releaseReviewInputs([receipt]);
+  assert.equal(await readFile(path.join(source,'输入.txt'),'utf8'),'原始资料');
+  assert.equal(process.env.LC_ALL,'zh_CN.UTF-8');
+  await gitCommand(source,['init','-q']);
+  await gitCommand(source,['add','输入.txt']);
+  assert.equal(await gitCommand(source,['ls-files','-z']),'输入.txt\0');
+  await gitCommandToFile(source,['ls-files','-z'],path.join(root,'git-output'));
+  assert.equal(await readFile(path.join(root,'git-output'),'utf8'),'输入.txt\0');
+});

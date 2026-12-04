@@ -19,7 +19,7 @@
     <details><summary>高级设置（通常无需填写）</summary>
     <label>用户名<input name="user" autocomplete="off"></label><label>SSH 端口<input name="port" type="number" min="1" max="65535"></label>
     <label>本机私钥路径<input name="identityFile" placeholder="仅指定路径，不上传私钥"></label>
-    <label>远程 Node 路径<input name="nodePath" placeholder="自动发现 ~/.local/bin/node 或 PATH 中的 node"></label>
+    <label>远程 Node 路径<input name="nodePath" placeholder="留空自动发现；旧版本自动准备专用 Node 22"></label>
     <label>远程全局环境文件<input name="globalEnvFile" placeholder="~/.config/task-tree/.env（服务器上的文件）"></label></details>
     <p data-status role="status" aria-live="polite"></p>
     <footer><button type="submit" data-connect>连接并打开</button><button type="button" data-save>保存连接</button><button type="button" data-disconnect>断开隧道</button></footer></form>`;
@@ -58,6 +58,16 @@
         ({ job } = await request(`/api/remote-ssh/jobs/${encodeURIComponent(job.id)}`));
       }
       if (job.status !== 'completed') throw new Error(job.error || job.message);
+      if (job.updatePending) {
+        // Keep the warning visible here: the preserved remote runtime may have
+        // an older UI which cannot display this new version receipt itself.
+        show(job.warning || '远程运行时待更新；已保留原服务和运行成果。');
+        const link = document.createElement('a');
+        link.href = remoteUrl(job.url, job.profileId);
+        link.textContent = '继续打开保留的远程服务';
+        status.append(document.createElement('br'), link);
+        return;
+      }
       show(`已连接 ${job.hostname} · ${job.root}`);
       location.assign(remoteUrl(job.url, job.profileId));
     } catch (error) { show(error.message); }

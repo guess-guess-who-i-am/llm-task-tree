@@ -17,13 +17,15 @@ for(const outcome of ['pass','failed','stopped'])test(`IDE publishes live review
     const body=JSON.parse(raw);
     if(body.tool_choice==='required'&&body.tools?.some(tool=>tool.function.name==='task_tree_continue_single')) {
       res.writeHead(200,{'content-type':'application/json'});
-      res.end(JSON.stringify({choices:[{message:{tool_calls:[{id:'single-readonly',type:'function',function:{name:'task_tree_continue_single',arguments:JSON.stringify({reason:'单一只读说明无需拆分',nextCheckpoint:'解释当前树用途'})}}]},finish_reason:'tool_calls'}]}));
+      res.end(JSON.stringify({choices:[{message:{tool_calls:[{id:'single-readonly',type:'function',function:{name:'task_tree_continue_single',arguments:JSON.stringify({category:'tiny_mechanical',scope:'读取既有树字段并原样说明用途',evidence:['用户只要求当前树用途的一句说明'],reason:'单一只读说明无需拆分',nextCheckpoint:'解释当前树用途'})}}]},finish_reason:'tool_calls'}]}));
       return;
     }
     if(!body.tools?.some(tool=>tool.function.name==='completion_review_submit')) {
       workerCalls++;
       res.writeHead(200,{'content-type':'application/json'});
-      res.end(JSON.stringify({choices:[{message:{content:'当前树记录任务状态。执行者工作已结束，结果待宿主整合验收。'},finish_reason:'stop'}]}));
+      const content=workerCalls===1?'当前树记录任务状态。执行者工作已结束，结果待宿主整合验收。'
+        :'已补充字段说明：Problem记录目标，CurrentResult记录当前已核实状态。';
+      res.end(JSON.stringify({choices:[{message:{content},finish_reason:'stop'}]}));
       return;
     }
     reviewCalls++;
@@ -80,7 +82,10 @@ for(const outcome of ['pass','failed','stopped'])test(`IDE publishes live review
   const final=await poll(run=>['completed','failed','stopped'].includes(run.status));
   assert.equal(final.status,outcome==='pass'?'completed':outcome);
   assert.equal(final.progress.estimatedRemainingMs,0);
-  assert.equal(reviewCalls,1);assert.equal(workerCalls,1);
+  assert.equal(reviewCalls,outcome==='failed'?2:1);assert.equal(workerCalls,outcome==='failed'?3:1);
   if(outcome!=='stopped')assert.equal(final.review.verdict,outcome);
-  if(outcome==='failed')assert.match(final.error,/根因/);
+  if(outcome==='failed'){
+    assert.match(final.error,/根因/);assert.equal(final.review.repairStatus,'no-progress');
+    assert.equal(final.appliedFiles.length,0,'answer-only repairs must not fabricate files');
+  }
 });

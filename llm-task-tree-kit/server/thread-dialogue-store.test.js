@@ -8,17 +8,14 @@ import { loadThreadDialogue, saveThreadDialogue, archiveThreadDialogue } from '.
 
 const newThread = () => `deepseek-${randomUUID()}`;
 
-test('deletion clears live lookup and keeps a recoverable full text archive', async () => {
+test('deletion clears live lookup without retaining a hidden full text archive', async () => {
   const codexHome = await mkdtemp(path.join(os.tmpdir(), 'thread-dialogue-delete-'));
   const threadId = newThread();
   const messages = [{ role: 'user', content: '完整历史' }];
   await saveThreadDialogue({ codexHome, threadId, messages });
   await archiveThreadDialogue({ codexHome, threadId });
   assert.deepEqual(await loadThreadDialogue({ codexHome, threadId }), []);
-  const folder = path.join(codexHome, 'task-tree-dialogues', 'deleted');
-  const files = await readdir(folder);
-  assert.equal(files.length, 1);
-  assert.deepEqual(JSON.parse(await readFile(path.join(folder, files[0]), 'utf8')).messages, messages);
+  assert.deepEqual(await readdir(path.join(codexHome,'task-tree-dialogues')),[]);
 });
 
 test('rejects invalid ids before any path access', async () => {

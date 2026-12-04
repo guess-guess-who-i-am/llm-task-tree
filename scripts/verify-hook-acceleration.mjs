@@ -1,0 +1,24 @@
+import {readFile,writeFile} from 'node:fs/promises';
+import {spawn} from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+const root=path.resolve(import.meta.dirname,'..');
+const codex=path.join(os.homedir(),'.codex');
+const data=JSON.parse(await readFile(path.join(root,'docs/tree-history-parallel-20261012.json'),'utf8'));
+const selected=data.cases.find(c=>c.id==='small-w4-r0');
+const load=async id=>JSON.parse(await readFile(path.join(codex,'task-tree-dialogues',`${id}.json`),'utf8'));
+const worker=await load(selected.parallelRun.jobs[0].threadId);
+const review=await load('deepseek-15d4bbca-6147-4501-9359-8da236675ff4');
+const cases=[{label:'worker',query:worker.messages.findLast(m=>m.role==='user'&&typeof m.content==='string').content},{label:'review',query:review.messages.findLast(m=>m.role==='user'&&typeof m.content==='string'&&m.content.includes('【独立合并检查】')).content}];
+const entry=path.join(codex,'worktrees/2d89/ai-engineering-governance-template/codex-profile/mac/hooks/graph_skill_index.py');
+const results=await Promise.all(cases.map(async item=>{
+ const process=spawn(path.join(codex,'tools/graph-tool-call-venv/bin/python'),[path.join(root,'scripts/verify-hook-acceleration.py')],{stdio:['pipe','pipe','pipe']});
+ let out='',err='';process.stdout.setEncoding('utf8').on('data',chunk=>{out+=chunk;for(const line of chunk.split('\n'))if(line.startsWith('{"progress"'))console.log(item.label,line)});process.stderr.setEncoding('utf8').on('data',c=>err+=c);
+ process.stdin.end(JSON.stringify({entry,query:item.query}));
+ const code=await new Promise((resolve,reject)=>{process.once('close',resolve);process.once('error',reject)});
+ if(code)throw Error(`${item.label}: ${code}: ${err}`);
+ return {...item,query:undefined,bytes:Buffer.byteLength(item.query),sha256:createHash('sha256').update(item.query).digest('hex'),report:out.split('\n').filter(Boolean).map(JSON.parse).find(v=>v.report).report};
+}));
+await writeFile(path.join(root,'docs/hook-acceleration-final-aba-20261012.json'),JSON.stringify({date:new Date().toISOString(),results},null,2)+'\n');
+console.log(JSON.stringify(results.map(({label,report})=>({label,runs:report.runs}))));

@@ -3,9 +3,11 @@
  * The shell entry point stays small; filesystem and JSON work live here so paths and encoding
  * behave the same on Linux, macOS, WSL, and Windows Node.
  */
-import { chmod, cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile as writeBytes } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
+import {refreshProjectSharedContext} from '../server/shared-project-context.js';
 
 const [projectArg, kitArg, stubArg] = process.argv.slice(2);
 if (!projectArg || !kitArg) throw new Error("usage: node install-linux-project.mjs <project-root> <kit-dir> [stub-dir]");
@@ -14,6 +16,30 @@ const projectRoot = path.resolve(projectArg);
 const kitDir = path.resolve(kitArg);
 const stubDir = path.resolve(stubArg || path.join(projectRoot, "llm-task-tree"));
 const configFile = path.join(stubDir, "task-tree.config.json");
+
+// Reinstalling an unchanged shared release must not allocate disk contents.
+// Write changed files beside their destination, then rename: ENOSPC must leave
+// the previous configuration usable, never truncate it in place.
+async function writeFile(file, value, encoding) {
+  const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value, encoding);
+  const previous = await readFile(file).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+  if (previous?.equals(bytes)) return;
+  const mode = await stat(file).then(info => info.mode & 0o777).catch(error => { if (error.code === 'ENOENT') return 0o644; throw error; });
+  const temporary = file + '.' + randomUUID() + '.tmp';
+  try {
+    await writeBytes(temporary, bytes, { mode, flag: 'wx' });
+    await rename(temporary, file);
+  } finally { await rm(temporary, { force: true }); }
+}
+
+async function syncRules(source, target) {
+  await mkdir(target, { recursive: true });
+  for (const entry of await readdir(source, { withFileTypes: true })) {
+    const from = path.join(source, entry.name), to = path.join(target, entry.name);
+    if (entry.isDirectory()) await syncRules(from, to);
+    else if (entry.isFile()) await writeFile(to, await readFile(from));
+  }
+}
 
 // Archives and cross-platform copy tools can discard POSIX mode bits. Restore the shared entry
 // points before generating project stubs that execute them.
@@ -156,7 +182,7 @@ cursor.mcpServers = { ...(cursor.mcpServers || {}), task_tree: {
 } };
 await writeFile(cursorMcp, `${JSON.stringify(cursor, null, 2)}\n`, "utf8");
 const cursorRulesSource = path.join(kitDir, "templates", "cursor-rules");
-if (existsSync(cursorRulesSource)) await cp(cursorRulesSource, path.join(cursorDir, "rules"), { recursive: true, force: true });
+if (existsSync(cursorRulesSource)) await syncRules(cursorRulesSource, path.join(cursorDir, "rules"));
 
 const ignoreFile = path.join(projectRoot, ".gitignore");
 const ignoreTemplate = path.join(kitDir, "templates", "gitignore.append");
@@ -166,8 +192,6 @@ const additions = existsSync(ignoreTemplate) ? (await readFile(ignoreTemplate, "
 const missing = additions.filter((line) => !currentIgnore.split(/\r?\n/).includes(line));
 if (missing.length) await writeFile(ignoreFile, `${currentIgnore.replace(/\s*$/, "\n")}${missing.join("\n")}\n`, "utf8");
 
-if (existsSync(path.join(kitDir, "AGENTS.task-tree.md"))) await cp(path.join(kitDir, "AGENTS.task-tree.md"), path.join(stubDir, "AGENTS.task-tree.md"), { force: true });
-if (existsSync(path.join(kitDir, "AGENTS.node-writing.md"))) await cp(path.join(kitDir, "AGENTS.node-writing.md"), path.join(stubDir, "AGENTS.node-writing.md"), { force: true });
-if (existsSync(path.join(kitDir, "skills"))) await cp(path.join(kitDir, "skills"), path.join(stubDir, "skills"), { recursive: true, force: true });
+await refreshProjectSharedContext({projectRoot,kitDir,stubDir});
 
 console.log(JSON.stringify({ ok: true, projectRoot, kitDir, stubDir, cursorMcp, createdTree: existsSync(path.join(projectRoot, "task-tree.md")) }, null, 2));

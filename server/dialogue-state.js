@@ -1,9 +1,12 @@
+import {agentLinkState} from './agent-turn-activity.js';
+import {hostAssignmentMetadata} from './active-user-history.js';
 // Durable context deliberately excludes transient tool calls/results and reasoning.
 export function dialogueMessages(messages) {
   return (Array.isArray(messages) ? messages : [])
     .filter(message => message && ['user', 'assistant'].includes(message.role)
       && typeof message.content === 'string' && message.content.trim().length > 0)
-    .map(({ role, content, attachments, presentation }) => ({ role, content,
+    .map(({ role, content, attachments, presentation, hostAssignment }) => ({ role, content,
+      ...(role==='user'&&hostAssignmentMetadata(hostAssignment)?{hostAssignment:hostAssignmentMetadata(hostAssignment)}:{}),
       ...(role === 'assistant' && presentation ? {presentation:dialoguePresentation(presentation)} : {}),
       ...(role === 'user' && Array.isArray(attachments) && attachments.length ? { attachments: attachments.map(({ id, name, kind, size, warning, url }) => ({ id, name, kind, size, warning, url })) } : {}) }));
 }
@@ -11,7 +14,10 @@ export function dialogueMessages(messages) {
 // Display metadata is text only, never reasoning or transient tool payloads.
 export function dialoguePresentation(value) {
   return {process:typeof value?.process === 'string' ? value.process : '',
-    answer:typeof value?.answer === 'string' ? value.answer : ''};
+    answer:typeof value?.answer === 'string' ? value.answer : '',
+    ...(Array.isArray(value?.preMaintenanceReports)&&value.preMaintenanceReports.length
+      ?{preMaintenanceReports:value.preMaintenanceReports.filter(item=>item&&typeof item.text==='string'&&item.text.trim()
+        &&Number.isInteger(item.round)&&item.round>0).map(({text,round})=>({text,round}))}:{})};
 }
 
 export function dialogueHasRunOutput(messages,run) {
@@ -29,12 +35,18 @@ export function dialogueHasRunOutput(messages,run) {
 export function dialogueWithCompletionReceipt(messages, run) {
   const result = dialogueMessages(messages);
   const retained = run?.workspacePath || run?.checkpoint?.workerPath;
-  if (['failed','stopped'].includes(run?.status) && retained) {
+  if (['failed','blocked','stopped'].includes(run?.status) && retained) {
+    // Repair receipts contain full runtime state. Chat/export needs recovery
+    // locations only, just like durable dialogue state; never stringify jobs.
+    const candidates=[...new Map(retainedWorkspaceList(run.retainedWorkspaces)
+      .map(item=>[JSON.stringify(item),item])).values()];
     const receipt = ['【未合入成果回执】',
-      `运行：${run.id || '未记录'}；状态：${run.status === 'failed' ? '失败' : '已停止'}。`,
+      `运行：${run.id || '未记录'}；状态：${run.status === 'failed' ? '失败' : run.status==='blocked'?'待补充条件':'已停止'}。`,
+      ...(['failed','blocked'].includes(run.status) && run.error ? [`${run.status==='blocked'?'待补充条件':'失败原因'}：${run.error}`] : []),
+      ...(run.status === 'failed' && run.phase ? [`发生阶段：${run.phase}`] : []),
       `候选工作区（最后记录位置，复用前须核对存在性）：${JSON.stringify(retained)}`,
       ...(run.checkpoint?.workerPath&&run.checkpoint.workerPath!==retained?[`原执行者工作区：${JSON.stringify(run.checkpoint.workerPath)}`]:[]),
-      ...(run.retainedWorkspaces?.length?[`其它保留候选：${JSON.stringify(run.retainedWorkspaces)}`]:[]),
+      ...(candidates.length?[`其它保留候选：${JSON.stringify(candidates)}`]:[]),
       '执行者报告不能代表成果已经合入当前主项目；继续时先核对并复用原候选，不要把主目录中不存在误判为产物丢失或直接重新提取。'].join('\n');
     const last = result.at(-1);
     if (last?.role === 'assistant') {
@@ -73,6 +85,7 @@ const retainedWorkspace = value => value && typeof value === 'object' && typeof 
 const retainedWorkspaceList = value => (Array.isArray(value) ? value : []).map(retainedWorkspace).filter(Boolean);
 const reviewOutcome = review => review ? {
   verdict: text(review.verdict), reason: text(review.reason),
+  ...(review.status ? {status:text(review.status)} : {}),
   ...(Array.isArray(review.issues)?{issues:review.issues.map(issue=>({id:text(issue.id),problem:text(issue.problem),...(Array.isArray(issue.files)?{files:issue.files.map(text)}:{}),...(Array.isArray(issue.inputPaths)?{inputPaths:issue.inputPaths.map(text)}:{}),...(issue.acceptanceCriteria?{acceptanceCriteria:text(issue.acceptanceCriteria)}:{})}))}:{}),
   ...(review.repairStatus?{repairStatus:text(review.repairStatus)}:{}),
   ...(review.failureCategory ? {failureCategory:text(review.failureCategory)} : {}),
@@ -102,6 +115,7 @@ const delegationJob = value => {
     taskId: text(value.taskId), nodeId: text(value.nodeId), title: text(value.title),
     instruction: text(value.instruction), workEstimate: text(value.workEstimate),
     writeSet: stringList(value.writeSet), dependsOn: stringList(value.dependsOn),
+    ...(Array.isArray(value.inputPaths)?{inputPaths:stringList(value.inputPaths)}:{}),
     deliverables: (Array.isArray(value.deliverables) ? value.deliverables : []).map(deliveryContractItem).filter(Boolean),
     acceptanceCriteria: stringList(value.acceptanceCriteria)
   };
@@ -150,27 +164,28 @@ const numbers=value=>Object.fromEntries(Object.entries(value||{}).filter(([,v])=
 const list=value=>Array.isArray(value)?value:[];
 const toolMetric=value=>fields(value,['round','toolName','startedAt','endedAt','preHookMs','executeMs','postHookMs','durationMs']);
 const hookReports=values=>(Array.isArray(values)?values:[]).map(value=>fields(value,['source','event','ok','blocked','startedAt','endedAt','durationMs']));
-const roundMetric=value=>({...fields(value,['round','requestMs','streamMs','totalMs','toolCalls','requestBytes','model','failedStage','errorCode','finishReason','outputChars','reasoningChars']),
+const roundMetric=value=>({...fields(value,['round','requestMs','streamMs','firstDeltaMs','totalMs','toolCalls','requestBytes','model','failedStage','errorCode','finishReason','outputChars','reasoningChars','streamWaitPhase','streamTimeoutMs','streamIdleMs','streamChunks','streamProgress']),
   ...(value?.contextInput?{contextInput:{...numbers(value.contextInput),...fields(value.contextInput,['basis'])}}:{}),
   ...(value?.tokenUsage?{tokenUsage:numbers(value.tokenUsage)}:{}),
-  ...(value?.attempts?{attempts:list(value.attempts).map(a=>fields(a,['attempt','status','durationMs','requestMs','totalMs','errorCode']))}:{})});
+  ...(value?.attempts?{attempts:list(value.attempts).map(a=>fields(a,['requestId','requestSha256','requestBytes','startedAt','attempt','status','durationMs','requestMs','totalMs','errorCode']))}:{}),
+  ...(value?.providerResponse?{providerResponse:{ids:list(value.providerResponse.ids).map(text),models:list(value.providerResponse.models).map(text)}}:{})});
 const performanceTiming=value=>value?{
   ...fields(value,['startedAt','requestMs','totalMs','provider','model','initialModel','runtimeMs']),
   ...(value.contextBudget?{contextBudget:fields(value.contextBudget,['windowTokens','compactionThresholdTokens','windowSource','thresholdSource'])}:{}),
   rounds:list(value.rounds).map(roundMetric),tools:list(value.tools).map(toolMetric),
+  ...(value.functions?{functions:list(value.functions).map(f=>fields(f,['operation','round','startedAt','endedAt','durationMs','status']))}:{}),
   hooks:list(value.hooks).map(h=>({...fields(h,['event','durationMs']),reports:hookReports(h.reports)})),
   ...(value.usage?{usage:numbers(value.usage)}:{}),
   ...(value.formatCorrections?{formatCorrections:list(value.formatCorrections).map(c=>fields(c,['round']))}:{}),
   ...(value.continuations?{continuations:list(value.continuations).map(c=>fields(c,['round','reason','maintenanceOnly','issueCount']))}:{}),
   ...(value.receiptProjections?{receiptProjections:list(value.receiptProjections).map(c=>fields(c,['round','savedBytes','duplicateReceipts','durationMs']))}:{}),
-  ...(value.summaryRequests?{summaryRequests:list(value.summaryRequests).map(c=>({...fields(c,['requestMs','streamMs','totalMs','purpose','status','errorCode','outputChars','outputBytes','reasoningChars']),
-    ...(c.tokenUsage?{tokenUsage:numbers(c.tokenUsage)}:{})}))}:{}),
+  ...(value.summaryRequests?{summaryRequests:list(value.summaryRequests).map(c=>({...roundMetric(c),...fields(c,['purpose','status','outputBytes'])}))}:{}),
   ...(value.compactions?{compactions:list(value.compactions).map(c=>fields(c,['phase','durationMs','beforeTokens','afterTokens','errorCode']))}:{})
 }:undefined;
 const integrationTimings = values => (Array.isArray(values)?values:[])
-  .filter(value=>['review-stage','review','review-invalidated','review-input','review-scope','review-dependencies',
-    'review-dependency-receipt','review-dependency-clarification','review-model-round','review-tool','review-hook'].includes(value?.role))
-  .map(value=>({...fields(value,['role','operation','attempt','candidateId','durationMs','status','errorCode','file','reason','phase','strategy','event','promptChars','promptBytes','changedFiles','deferredFiles','branchCount']),
+  .filter(value=>['repair','review-stage','review','review-invalidated','review-input','review-scope','review-dependencies',
+    'review-dependency-receipt','review-dependency-clarification','review-model-round','review-tool','review-hook','delegation-workspace'].includes(value?.role))
+  .map(value=>({...fields(value,['role','operation','attempt','taskId','runId','sourceEvent','candidateId','durationMs','status','errorCode','file','reason','phase','strategy','event','startedAt','endedAt','promptChars','promptBytes','changedFiles','deferredFiles','branchCount']),
     ...(Array.isArray(value.changedFiles)?{changedFiles:value.changedFiles.map(text)}:{}),
     ...(Array.isArray(value.reviewScopeFiles)?{reviewScopeFiles:value.reviewScopeFiles.map(text)}:{}),
     ...(value.dependencyScope?{dependencyScope:{complete:value.dependencyScope.complete===true,files:list(value.dependencyScope.files).map(text)}}:{}),
@@ -238,7 +253,7 @@ export function serializeDialogueState({ runs, conversations } = {}) {
       treePath: text(run.treePath),
       nodeId: text(run.nodeId),
       conversationId: text(run.conversationId),
-      prompt: text(run.prompt),
+      prompt: text(run.prompt), ...(run.queueMessageId?{queueMessageId:text(run.queueMessageId)}:{}),
       messages: dialogueMessages(run.messages),
       output: text(run.output) || text(run.streams?.agentMessage?.text),
       ...(run.presentation ? {presentation:dialoguePresentation(run.presentation)} : {}),
@@ -246,10 +261,11 @@ export function serializeDialogueState({ runs, conversations } = {}) {
       threadId: text(run.threadId),
       turnId: text(run.turnId),
       error: text(run.error),
+      ...(Array.isArray(run.cleanupWarnings)?{cleanupWarnings:run.cleanupWarnings.map(w=>({workspacePath:text(w.workspacePath),code:text(w.code),message:text(w.message)}))}:{}),
       workspacePath: text(run.workspacePath),
       ...(Array.isArray(run.retainedWorkspaces)?{retainedWorkspaces:retainedWorkspaceList(run.retainedWorkspaces)}:{}),
       checkpoint: run.checkpoint ? {
-        ...Object.fromEntries(['runId','workerPath','integrationPath','snapshotCommit','runDir','indexPath'].map(key=>[key,text(run.checkpoint[key])])),
+        ...Object.fromEntries(['runId','workerPath','integrationPath','snapshotCommit','publicationCommit','runDir','indexPath'].map(key=>[key,text(run.checkpoint[key])])),
         ...(pendingDelegationState(run.checkpoint.pendingDelegation) ? { pendingDelegation: pendingDelegationState(run.checkpoint.pendingDelegation) } : {}),
         ...(delegationCheckpoint(run.checkpoint.delegationCheckpoint) ? { delegationCheckpoint: delegationCheckpoint(run.checkpoint.delegationCheckpoint) } : {})
       } : null,
@@ -266,12 +282,17 @@ export function serializeDialogueState({ runs, conversations } = {}) {
         changes:(Array.isArray(changes)?changes:[]).map(change=>Object.fromEntries(['kind','nodeId','title','field','before','after'].map(key=>[key,text(change[key])]))) }))} : {}),
       review: reviewOutcome(run.review),
       executionMode: text(run.executionMode),
+      agentTracking:run.agentTracking===true,
+      agentLinks:agentLinkState(run.agentLinks),
       ...(Array.isArray(run.reviewScopeFiles) ? {reviewScopeFiles:run.reviewScopeFiles.map(text)} : {}),
       parallel: run.parallel ? { id: text(run.parallel.id), status: text(run.parallel.status), reason: text(run.parallel.reason),
+        origin:text(run.parallel.origin),
         ...(Number.isInteger(run.parallel.ownerMessageIndex)&&run.parallel.ownerMessageIndex>=0?{ownerMessageIndex:run.parallel.ownerMessageIndex}:{}),
         ...(run.parallel.recoveryRequestedAt?{recoveryRequestedAt:text(run.parallel.recoveryRequestedAt)}:{}),
         coordination:run.parallel.coordination?{phase:text(run.parallel.coordination.phase),taskId:text(run.parallel.coordination.taskId),action:text(run.parallel.coordination.action),message:text(run.parallel.coordination.message),updatedAt:text(run.parallel.coordination.updatedAt)}:null,
-        jobs: (run.parallel.jobs || []).map(job => ({ taskId: text(job.taskId), title: text(job.title), status: text(job.status), error: text(job.error), output: text(job.output) })) } : null,
+        repairJobs:(run.parallel.repairJobs||[]).map(job=>({taskId:text(job.taskId),sourceTaskId:text(job.sourceTaskId),role:'repair',title:text(job.title),summary:text(job.summary),status:text(job.status),error:text(job.error),startedAt:text(job.startedAt),finishedAt:text(job.finishedAt),activity:job.activity})),
+        jobs: (run.parallel.jobs || []).map(job => ({ taskId: text(job.taskId), title: text(job.title), status: text(job.status), error: text(job.error), output: text(job.output),startedAt:text(job.startedAt),finishedAt:text(job.finishedAt),
+          ...(Number.isSafeInteger(job.appliedFileCount)?{appliedFileCount:job.appliedFileCount}:{}) })) } : null,
       createdAt: text(run.createdAt),
       updatedAt: text(run.updatedAt),
     })),

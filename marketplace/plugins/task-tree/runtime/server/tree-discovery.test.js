@@ -55,6 +55,21 @@ test('registering an existing tree preserves content and metadata; invalid regis
   assert.equal(await readFile(registryFile,'utf8'),'{broken');
 });
 
+test('explicitly requested trees stay user-visible while execution-only trees stay out of the catalog', async t => {
+  const projectRoot=await fixture(t),registryFile=path.join(projectRoot,'task-trees.json');
+  const requested=await addTree({projectRoot,registryFile,input:{id:'requested-plan',title:'用户要求的新树',role:'method',userRequested:true,createFile:true}});
+  const temporary=await addTree({projectRoot,registryFile,input:{id:'parallel-run-123',title:'临时执行树',role:'reference',runtimeKind:'parallel-run',createFile:true}});
+  const scratch=await addTree({projectRoot,registryFile,input:{id:'scratch-run',title:'内部临时树',role:'reference',runtimeKind:'temporary',createFile:true}});
+  const registry=await loadTreeRegistry({projectRoot,registryFile});
+  assert.equal(registry.trees.find(tree=>tree.id===requested.tree.id).userRequested,true);
+  assert.equal(registry.trees.find(tree=>tree.id===temporary.tree.id).runtimeKind,'parallel-run');
+  assert.equal(registry.trees.find(tree=>tree.id===scratch.tree.id).runtimeKind,'temporary');
+  const normalCatalog=registry.trees.filter(tree=>!tree.runtimeKind);
+  assert.ok(normalCatalog.some(tree=>tree.id==='requested-plan'));
+  assert.ok(!normalCatalog.some(tree=>tree.id==='parallel-run-123'));
+  assert.ok(!normalCatalog.some(tree=>tree.id==='scratch-run'));
+});
+
 test('project discovery finds installed desktop workspaces without Windows installer records', async t => {
   const homeDir = await fixture(t);
   const desktop = path.join(homeDir,'Desktop');

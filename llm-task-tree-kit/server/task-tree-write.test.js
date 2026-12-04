@@ -6,6 +6,7 @@ import {mkdtemp,readFile,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createTaskTreeAgentTools} from './task-tree-agent-tools.js';
+import {readRequestText} from './test-request-body.js';
 
 const source = path.resolve(import.meta.dirname,'..');
 const main = '# LLM Task Graph\n\n## ROOT - 生活目标\n- Problem: 持续获得体验并守住生活底线。\n- NextIdea: 展开身体子树。\n\n## N9 - 身体底盘\n- Problem: 怎样先养好身体？\n- Approach: 优先建立睡眠、习惯和时间安排。\n- NextIdea: 展开三个可推进的行动。\n\n## N10 - 收入系统\n- Problem: 如何形成可持续收入？\n\n# GraphState\n- Current: ROOT\n- Next: ROOT\n- NextPlan: 用户备忘\n\n# Edges\n## E1 - 底盘\n- Endpoints: ROOT, N9\n## E2 - 收入\n- Endpoints: ROOT, N10\n';
@@ -15,20 +16,25 @@ test('real IDE tool boundary rejects subtree-as-main and links correct subtree w
   const cwd=await mkdtemp(path.join(os.tmpdir(),'tree-write-regression-'));
   const home=await mkdtemp(path.join(os.tmpdir(),'tree-write-home-'));
   await writeFile(path.join(cwd,'task-tree.md'),main);
+  await writeFile(path.join(cwd,'requirements.md'),'本轮验证子树保存：保留生活目标与收入系统，展开身体底盘。');
   let call, seen=[];
   const provider=http.createServer(async(req,res)=>{
-    let raw='';for await(const c of req)raw+=c;const body=JSON.parse(raw);seen.push(body);
+    const raw=await readRequestText(req);const body=JSON.parse(raw);seen.push(body);
     const text=body.messages.map(message=>typeof message.content==='string'?message.content:'').join('\n');
+    if(body.tools?.some(tool=>tool.function.name==='task_tree_inspect_first')&&!body.tools.some(tool=>tool.function.name==='task_tree_continue_single')){
+      res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{message:{tool_calls:[{id:'fixture-read',type:'function',function:{name:'read_file',arguments:JSON.stringify({path:'requirements.md'})}}]},finish_reason:'tool_calls'}]}));
+      return;
+    }
     if(body.tool_choice==='required'&&body.tools?.some(tool=>tool.function.name==='task_tree_continue_single')){
-      res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{message:{tool_calls:[{id:'fixture-mode',type:'function',function:{name:'task_tree_continue_single',arguments:JSON.stringify({reason:'定点工具边界验证，无独立交付分支',nextCheckpoint:'调用指定工具并核对真实回执'})}}]},finish_reason:'tool_calls'}]}));
+      res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{message:{tool_calls:[{id:'fixture-mode',type:'function',function:{name:'task_tree_continue_single',arguments:JSON.stringify({category:'tiny_mechanical',scope:'指定工具的一次定点回写',evidence:['夹具给定唯一节点字段及固定值'],reason:'定点工具边界验证，无独立交付分支',nextCheckpoint:'调用指定工具并核对真实回执'})}}]},finish_reason:'tool_calls'}]}));
       return;
     }
     if(body.tools?.some(tool=>tool.function.name==='completion_review_submit')){
       res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{message:{content:null,tool_calls:[{id:'fixture-review',type:'function',function:{name:'completion_review_submit',arguments:JSON.stringify({verdict:'pass',reason:'隔离候选已核对',evidence:['工具回执与树文件一致'],dependencyScope:{complete:false,files:[]}})}}]},finish_reason:'tool_calls'}]}));
       return;
     }
-    const last=body.messages.at(-1);
-    const message=last.role==='tool' && last.name===call.name?{content:'测试结束'}:{content:null,tool_calls:[{id:'fixture',type:'function',function:{name:call.name,arguments:JSON.stringify(call.args)}}]};
+    const last=body.messages.findLast(message=>message.role==='tool');
+    const message=last?.name===call.name&&last.tool_call_id==='fixture'?{content:'测试结束'}:{content:null,tool_calls:[{id:'fixture',type:'function',function:{name:call.name,arguments:JSON.stringify(call.args)}}]};
     res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}]}));
   });
   await new Promise(r=>provider.listen(0,'127.0.0.1',r));
@@ -42,23 +48,31 @@ test('real IDE tool boundary rejects subtree-as-main and links correct subtree w
   async function invoke(name,args,treeId='method',expectFailure=false){
     call={name,args};seen=[];
     const accepted=await(await fetch(url+'/api/codex/run',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({progress:true,nodeId:'N9',treeId,prompt:'边界回归验证',conversationId:crypto.randomUUID()})})).json();
-    for(let i=0;i<300;i++){
+    // Git preparation and the independent reviewer share the host with other
+    // integration tests. Count wall time, not 300 fast HTTP polls (~6 seconds).
+    const deadline=Date.now()+30000;
+    let lastRun;
+    while(Date.now()<deadline){
       const {run}=await(await fetch(url+'/api/codex/run/'+accepted.id)).json();
+      lastRun=run;
       if(!['starting','running'].includes(run.status)){
         if(expectFailure && run.status==='failed') return {ok:false,error:run.error};
         assert.equal(run.status,'completed',run.error);
-        return JSON.parse(seen.find(b=>b.messages.at(-1)?.role==='tool' && b.messages.at(-1).name===call.name).messages.at(-1).content);
+        return JSON.parse(seen.flatMap(b=>b.messages).find(message=>message.role==='tool'&&message.name===call.name&&message.tool_call_id==='fixture').content);
       }
       await new Promise(r=>setTimeout(r,20));
     }
-    throw new Error('Fixture execution did not finish');
+    throw new Error(`Fixture execution did not finish: ${JSON.stringify({tool:name,status:lastRun?.status,phase:lastRun?.phase,error:lastRun?.error})}`);
   }
   const wrong=await invoke('task_tree_write',{markdown:subtree,reason:'错误子树覆盖'});
   assert.equal(wrong.ok,false,'subtree payload must be rejected before touching main tree');
   assert.equal(await readFile(path.join(cwd,'task-tree.md'),'utf8'),main);
   const mcp=await createTaskTreeAgentTools({cwd,environment:{CODEX_HOME:home}});
   t.after(()=>mcp.close());
-  await assert.rejects(mcp.call('task_tree_write',{path:'subtrees/N9-subtree.md',markdown:subtree,reason:'MCP错误path'}),/path/);
+  // The SDK validates additional properties before dispatching the write. Its
+  // public error message need not name the rejected property.
+  await assert.rejects(mcp.call('task_tree_write',{path:'subtrees/N9-subtree.md',markdown:subtree,reason:'MCP错误path'}),/MCP 工具输入无效.*additional properties/);
+  assert.equal(await readFile(path.join(cwd,'task-tree.md'),'utf8'),main,'schema rejection must have no write side effect');
   await assert.rejects(mcp.call('task_tree_write',{markdown:subtree,reason:'MCP子树误覆盖'}),/子树/);
   assert.equal(await readFile(path.join(cwd,'task-tree.md'),'utf8'),main);
   const pathError=await invoke('task_tree_write',{path:'subtrees/N9-subtree.md',markdown:subtree,reason:'错传path'});

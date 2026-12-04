@@ -102,13 +102,14 @@ try {
     let requests = 0;
     await page.route('**/app.js*', async route => {
       requests++;
-      if (requests === 1) await new Promise(resolve => setTimeout(resolve, 5400));
+      await new Promise(resolve => setTimeout(resolve, 8000));
       await route.continue().catch(() => {});
     });
     await page.goto(url + '?snapshot=1', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.taskTreeBoot?.state === 'ready', null, { timeout: 12000 });
     await ready(page);
     await page.waitForTimeout(600);
-    assert.equal(requests, 2);
+    assert.equal(requests, 1, 'a healthy SSH download must finish without restart');
     assert.deepEqual(errors, [], 'timed-out script must never execute a second time');
     assert.equal(await page.locator('.graphNode').count(), 1);
   });
@@ -126,6 +127,79 @@ try {
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => document.querySelector('#pageBootStatus')?.dataset.state === 'failed', null, { timeout: 7000 });
     assert.match(await page.locator('#pageBootStatus').textContent(), /fixture startup exception/);
+  });
+  await check('backend-timeout-isolation', async page => {
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await ready(page);
+    await page.evaluate(() => loadKnowledgeConfig());
+    await page.evaluate(() => { setSaveState('尚有未保存的修改'); knowledgeError = '保留已有知识库状态'; });
+    await page.route('**/api/project', async route => {
+      await new Promise(resolve => setTimeout(resolve, 4500));
+      await route.continue().catch(() => {});
+    });
+    assert.equal(await page.evaluate(() => probeBackendConnection()), false);
+    assert.equal(await page.locator('#saveState').textContent(), '尚有未保存的修改', 'a heartbeat timeout must not overwrite save state');
+    assert.equal(await page.evaluate(() => knowledgeError), '保留已有知识库状态', 'a heartbeat is not a knowledge request');
+    await page.unroute('**/api/project');
+    assert.equal(await page.evaluate(() => probeBackendConnection()), true);
+    assert.equal(await page.locator('#backendConnectionState').isVisible(), false, 'successful reconnect clears only its own warning');
+  });
+  await check('backend-outage-recovery', async page => {
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await ready(page);
+    await page.route('**/api/project', route => route.fulfill({ status: 503, json: { error: 'fixture restart' } }));
+    await page.evaluate(async () => { await probeBackendConnection(); await probeBackendConnection(); });
+    assert.match(await page.locator('#backendConnectionState').textContent(), /中断.*重连/);
+    assert.match(await page.locator('#backendConnectionState').getAttribute('title'), /\/api\/project.*503/);
+    assert.equal(await page.locator('.graphNode').count(), 1, 'outage must preserve readable nodes');
+    await page.unroute('**/api/project');
+    // Exercise the real scheduled poll, not a manual recovery or snapshot page.
+    await page.waitForFunction(() => document.querySelector('#backendConnectionState')?.hidden === true, null, { timeout: 15000 });
+    assert.equal(await page.locator('.graphNode').count(), 1);
+  });
+  await check('backend-single-flight', async page => {
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await ready(page);
+    let requests = 0;
+    await page.route('**/api/project', async route => {
+      requests++;
+      await new Promise(resolve => setTimeout(resolve, 500));
+      await route.continue();
+    });
+    assert.deepEqual(await page.evaluate(() => Promise.all([probeBackendConnection(), probeBackendConnection(), probeBackendConnection()])), [true, true, true]);
+    assert.equal(requests, 1, 'concurrent heartbeat callers share one pending request');
+  });
+  await check('tree-poll-single-flight', async page => {
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await ready(page);
+    let requests = 0;
+    await page.route('**/api/tree?*', async route => {
+      requests++;
+      await new Promise(resolve => setTimeout(resolve, 500));
+      await route.continue();
+    });
+    await page.evaluate(() => Promise.all([pollTreeChanges(), pollTreeChanges(), pollTreeChanges()]));
+    assert.equal(requests, 1, 'slow tree reads must not accumulate on the SSH tunnel');
+  });
+  await check('startup-poll-isolation', async page => {
+    let catalogs = 0;
+    await page.route('**/api/trees?*', async route => {
+      catalogs++;
+      if (catalogs === 1) await new Promise(resolve => setTimeout(resolve, 6500));
+      await route.continue().catch(() => {});
+    });
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.taskTreeBoot?.state === 'ready', null, { timeout: 12000 });
+    assert.equal(catalogs, 1, 'background catalog polling must wait for initial view ownership');
+    assert.equal(await page.locator('.graphNode').count(), 1, 'slow startup must not silently open an empty tree');
+  });
+  await check('tree-background-update', async page => {
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await ready(page);
+    try {
+      await writeFile(path.join(fixture, 'task-tree.md'), tree.replace('# GraphState', '## SECOND - 自动更新\n- Problem: 保留阅读中的节点并读取新成果。\n\n# GraphState'));
+      await page.waitForFunction(() => document.querySelectorAll('.graphNode').length === 2, null, { timeout: 5000 });
+    } finally { await writeFile(path.join(fixture, 'task-tree.md'), tree); }
   });
   await check('cache-policy', async () => {
     for (const pathname of ['/', '/styles.css', '/app.js']) {

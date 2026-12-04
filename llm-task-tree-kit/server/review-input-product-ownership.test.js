@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {chmod,mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import {createGitWorkspaceManager} from './parallel-worktree.js';
+import {captureReviewInputs} from './review-input-materials.js';
+
+test('old read-only inputs cannot replace modified or deleted Git products, but still restore missing data',async t=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'review-product-ownership-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ await mkdir(path.join(root,'mixed'));
+ await writeFile(path.join(root,'mixed/service.java'),'original source');
+ await writeFile(path.join(root,'mixed/deleted.java'),'obsolete source');
+ const workspace=createGitWorkspaceManager({projectRoot:root});
+ const prepared=await workspace.prepare('ownership');
+ await writeFile(path.join(root,'mixed/data.csv'),'input data');
+ const inputs=await workspace.captureReviewInputs(root,{paths:['mixed']});
+ const worker=await workspace.createWorker('ownership','worker',prepared.snapshotCommit);
+ await writeFile(path.join(worker,'mixed/service.java'),'real implementation');
+ await rm(path.join(worker,'mixed/deleted.java'));
+ const receipt=await workspace.materializeReviewInputs(worker,[inputs],{register:true});
+ assert.equal(await readFile(path.join(worker,'mixed/service.java'),'utf8'),'real implementation');
+ await assert.rejects(readFile(path.join(worker,'mixed/deleted.java')),{code:'ENOENT'});
+ assert.equal(await readFile(path.join(worker,'mixed/data.csv'),'utf8'),'input data');
+ assert.deepEqual(receipt.copiedPaths,['mixed/data.csv']);
+ await rm(path.join(worker,'mixed/data.csv'));
+ await writeFile(path.join(worker,'mixed/data.csv'),'different input');
+ const conflict=await workspace.materializeReviewInputs(worker,[inputs]);
+ assert.deepEqual(conflict.conflicts.map(item=>item.path),['mixed/data.csv']);
+ assert.equal(await readFile(path.join(worker,'mixed/data.csv'),'utf8'),'different input');
+});
+
+test('an exact input registration cannot resurrect or block a deleted Git product on resume',async t=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'review-deleted-registration-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ await writeFile(path.join(root,'DESIGN.md'),'original design');
+ const workspace=createGitWorkspaceManager({projectRoot:root});const prepared=await workspace.prepare('deleted');
+ const inputs=await captureReviewInputs({sourceRoot:root,paths:['DESIGN.md']});
+ const worker=await workspace.createWorker('deleted','worker',prepared.snapshotCommit);
+ await rm(path.join(worker,'DESIGN.md'));
+ await workspace.materializeReviewInputs(worker,[inputs],{register:true});
+ const captured=await workspace.captureReviewInputs(worker);
+ assert.equal(captured.fileCount,0);
+ await assert.rejects(readFile(path.join(worker,'DESIGN.md')),{code:'ENOENT'});
+});
+
+test('resumed authored edits to declared source survive stale inputs and remain deliverable after manager reconstruction',async t=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'review-authored-input-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ await writeFile(path.join(root,'.gitignore'),'src/\n');await mkdir(path.join(root,'src'));
+ await writeFile(path.join(root,'src/Service.java'),'original source');
+ await writeFile(path.join(root,'src/Data.java'),'unchanged dependency');
+ const workspace=createGitWorkspaceManager({projectRoot:root});const prepared=await workspace.prepare('authored');
+ const inputs=await workspace.captureReviewInputs(root,{paths:['src']});
+ const worker=await workspace.createWorker('authored','worker',prepared.snapshotCommit);
+ await workspace.materializeReviewInputs(worker,[inputs],{register:true});
+ await chmod(path.join(worker,'src/Service.java'),0o644);await writeFile(path.join(worker,'src/Service.java'),'real implementation');
+ const fresh=createGitWorkspaceManager({projectRoot:root});
+ const result=await fresh.materializeReviewInputs(worker,[inputs],{register:true,writablePaths:['src/Service.java']});
+ assert.deepEqual(result.promotedProducts,['src/Service.java']);
+ assert.equal(await readFile(path.join(worker,'src/Service.java'),'utf8'),'real implementation');
+ const again=createGitWorkspaceManager({projectRoot:root});
+ assert.deepEqual((await again.inspectChanges(worker,prepared.snapshotCommit)).changedFiles,['src/Service.java']);
+ const captured=await again.captureReviewInputs(worker);
+ const manifest=JSON.parse(await readFile(captured.manifestPath,'utf8'));
+ assert.deepEqual(manifest.files.map(f=>f.path),['src/Data.java']);
+ const commit=await again.commit(worker,'preserve implementation',prepared.snapshotCommit);
+ assert.notEqual(commit,prepared.snapshotCommit);
+ const restored=await again.createWorker('authored','consumer',commit);
+ assert.equal(await readFile(path.join(restored,'src/Service.java'),'utf8'),'real implementation');
+ await assert.rejects(readFile(path.join(restored,'src/Data.java')),{code:'ENOENT'});
+});

@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,writeFile,readFile,mkdir,rm,chmod,stat} from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import {createGitWorkspaceManager,gitCommand} from './parallel-worktree.js';
+
+const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
+test('checkpoint racing cold storage never commits a partly removed checkout as business deletions',async t=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'checkpoint-compaction-'));
+ const marker=path.join(root,'removing'),release=path.join(root,'release'),prior=process.env.PATH;
+ let compacting,checkpointing;
+ t.after(async()=>{process.env.PATH=prior;await writeFile(release,'release');await Promise.allSettled([compacting,checkpointing]);await rm(root,{recursive:true,force:true});});
+ await writeFile(path.join(root,'source.bin'),Buffer.from([0,1,2,3]));
+ const manager=createGitWorkspaceManager({projectRoot:root}),state=await manager.prepare('race');
+ const worker=await manager.createWorker('race','finished',state.snapshotCommit);
+ await writeFile(path.join(worker,'result.txt'),'completed actual result');
+ const bin=path.join(root,'bin');await mkdir(bin);
+ await writeFile(path.join(bin,'git'),'#!/bin/sh\nif [ "$1" = worktree ] && [ "$2" = remove ] && [ "$4" = '+quote(worker)+' ]; then\n rm '+quote(path.join(worker,'source.bin'))+'\n touch '+quote(marker)+'\n while [ ! -f '+quote(release)+' ]; do sleep 0.01; done\nfi\nexec /usr/bin/git "$@"\n');
+ await chmod(path.join(bin,'git'),0o755);process.env.PATH=bin+path.delimiter+prior;
+ compacting=manager.compactWorkspace(worker);
+ for(let i=0;i<1000&&!await stat(marker).catch(()=>false);i++)await new Promise(r=>setTimeout(r,5));
+ assert.ok(await stat(marker).catch(()=>false),'must exercise the real partial removal gap');
+ const another=createGitWorkspaceManager({projectRoot:root});
+ checkpointing=another.checkpointWorkspace(worker);
+ const early=await Promise.race([checkpointing.then(x=>({receipt:x}),e=>({error:e.message})),new Promise(r=>setTimeout(()=>r('pending'),60))]);
+ await writeFile(release,'release');const stored=await compacting;const receipt=await checkpointing;
+ assert.equal(early,'pending','checkpoint must wait for the whole cold-storage transaction');
+ assert.equal(receipt.commit,stored.productCommit,'use the verified cold-storage product, never a partially missing filesystem');
+ assert.equal((await gitCommand(root,['show',receipt.commit+':source.bin'],{encoding:'buffer'})).length,4);
+ assert.equal(await gitCommand(root,['show',receipt.commit+':result.txt']),'completed actual result');
+ await another.restoreWorkspace(worker,{checkpointCommit:receipt.commit});
+ assert.equal(await readFile(path.join(worker,'result.txt'),'utf8'),'completed actual result');
+ assert.deepEqual(await readFile(path.join(worker,'source.bin')),Buffer.from([0,1,2,3]));
+});
+
+test('cold storage waits for an in-flight checkpoint inventory before removing any source',async t=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'checkpoint-before-compaction-'));
+ const marker=path.join(root,'reading'),release=path.join(root,'release'),removed=path.join(root,'removed'),prior=process.env.PATH;
+ let compacting,checkpointing;
+ t.after(async()=>{process.env.PATH=prior;await writeFile(release,'release');await Promise.allSettled([compacting,checkpointing]);await rm(root,{recursive:true,force:true});});
+ await writeFile(path.join(root,'source.bin'),Buffer.from([0,1,2,3]));
+ const manager=createGitWorkspaceManager({projectRoot:root}),state=await manager.prepare('race');
+ const worker=await manager.createWorker('race','finished',state.snapshotCommit);
+ await writeFile(path.join(worker,'result.txt'),'completed actual result');
+ const bin=path.join(root,'bin');await mkdir(bin);
+ await writeFile(path.join(bin,'git'),'#!/bin/sh\nif [ "$1" = ls-files ] && [ "$2" = --others ] && [ "$3" = --ignored ]; then\n touch '+quote(marker)+'\n while [ ! -f '+quote(release)+' ]; do sleep 0.01; done\nfi\nif [ "$1" = worktree ] && [ "$2" = remove ]; then touch '+quote(removed)+'; fi\nexec /usr/bin/git "$@"\n');
+ await chmod(path.join(bin,'git'),0o755);process.env.PATH=bin+path.delimiter+prior;
+ checkpointing=manager.checkpointWorkspace(worker,{owner:'original-owner'});
+ for(let i=0;i<1000&&!await stat(marker).catch(()=>false);i++)await new Promise(r=>setTimeout(r,5));
+ assert.ok(await stat(marker).catch(()=>false));
+ compacting=createGitWorkspaceManager({projectRoot:root}).compactWorkspace(worker);
+ const early=await Promise.race([compacting.then(()=>false),new Promise(r=>setTimeout(()=>r('pending'),60))]);
+ assert.equal(early,'pending');assert.equal(await stat(removed).catch(()=>false),false);
+ await writeFile(release,'release');const receipt=await checkpointing;const stored=await compacting;
+ assert.ok(receipt.ownerRef);assert.equal(await gitCommand(root,['rev-parse',receipt.commit+'^{tree}']),await gitCommand(root,['rev-parse',stored.productCommit+'^{tree}']));
+ assert.equal(await gitCommand(root,['show',receipt.commit+':result.txt']),'completed actual result');
+});
+
+test('a recreated directory without Git never hides newer user files behind an old storage receipt',async t=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'checkpoint-recreated-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ await writeFile(path.join(root,'source.txt'),'source');
+ const manager=createGitWorkspaceManager({projectRoot:root}),state=await manager.prepare('saved');
+ const worker=await manager.createWorker('saved','worker',state.snapshotCommit);
+ await writeFile(path.join(worker,'result.txt'),'saved result');
+ const stored=await manager.compactWorkspace(worker);assert.equal(stored.removed,true);
+ await mkdir(worker,{recursive:true});await writeFile(path.join(worker,'newer.txt'),'new user edit after compaction');
+ await assert.rejects(manager.checkpointWorkspace(worker),error=>error.code==='WORKSPACE_GIT_ENTRY_MISSING'||/Git|git/.test(error.message));
+ assert.equal(await readFile(path.join(worker,'newer.txt'),'utf8'),'new user edit after compaction');
+ assert.equal((await manager.storedWorkspace(worker)).productCommit,stored.productCommit);
+});

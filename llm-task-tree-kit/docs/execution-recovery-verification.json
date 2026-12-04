@@ -1,0 +1,11 @@
+{
+  "date": "2026-10-14",
+  "source": {"tests": 208, "passed": 208, "failed": 0, "durationMs": 21059.534958},
+  "installedKit": {"tests": 175, "passed": 175, "failed": 0, "durationMs": 29190.145709},
+  "sourceEvidence": "docs/execution-recovery-source.log",
+  "installedEvidence": "docs/execution-recovery-installed.log",
+  "deployment": {"address": "http://127.0.0.1:5518/", "httpStatus": 200, "flowDrift": false, "activeRunsBeforeRestart": 0, "implementationCopiesEqual": 24},
+  "verifiedBoundaries": ["invalid terminal prose and tool arguments corrected without task-tool replay", "length and incomplete SSE continue", "partial socket failure preserves text", "incomplete tool calls never execute", "three request attempts then session-level recovery", "API idle timeout and user cancellation still stop", "summary piece retries once and cache replacement remains atomic", "old save errors clear after success", "repair baseline invalidation starts new check", "dirty worker checkpoint survives restart", "completed branch does not restart", "completed direct worker resumes only final checking", "real IDE HTTP startup recovery and one final acceptance"],
+  "testGateway": "local HTTP fixture; not production provider reliability or business-quality measurement",
+  "remainingBoundaries": ["irreducible provider context rejection", "invalid authentication or configuration", "missing original workspace or baseline", "persistent disk failure", "Hook and final repair failure policies unchanged", "external side effects cannot be guaranteed exactly-once across process crash"]
+}

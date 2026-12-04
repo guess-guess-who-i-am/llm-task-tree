@@ -9,6 +9,24 @@ const failedResult = result => Boolean(result && typeof result === 'object' && (
   result.status === 'timeout' || result.status === 'timed_out'
 ));
 
+// Share leaf capacity across nested read batches. Batch wrappers must not hold
+// a permit while waiting for their children, or a full pool would deadlock.
+// The caller owns dependency barriers; this limiter never retries or caches.
+export function createReadLimiter(width, {signal} = {}) {
+  const limit=validWidth(width),queue=[];
+  let active=0;
+  const drain=()=>{
+    while(active<limit&&queue.length){
+      const {operation,resolve,reject}=queue.shift();
+      if(signal?.aborted){reject(signal.reason);continue;}
+      active++;
+      Promise.resolve().then(()=>{signal?.throwIfAborted();return operation();})
+        .then(resolve,reject).finally(()=>{active--;drain();});
+    }
+  };
+  return operation=>new Promise((resolve,reject)=>{queue.push({operation,resolve,reject});drain();});
+}
+
 /**
  * Execute an already-proven independent read set. Writes, ordering barriers and
  * dependencies belong to the caller; this function neither guesses nor retries.

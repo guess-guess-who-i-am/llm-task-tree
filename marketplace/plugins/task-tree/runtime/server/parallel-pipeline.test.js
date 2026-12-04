@@ -8,6 +8,7 @@ import path from 'node:path';
 import { createParallelCodexCoordinator, deriveParallelGoal } from './codex-coordinator.js';
 import { createGitWorkspaceManager } from './parallel-worktree.js';
 import { createTaskTreeAgentTools } from './task-tree-agent-tools.js';
+import { registerReviewInputs } from './review-input-materials.js';
 
 const exec = promisify(execFile);
 const tree = id => `# LLM Task Graph\n## ROOT - 项目\n- Problem: 完成项目\n## ${id} - 阶段\n- Problem: 完成独立结果\n# GraphState\n- Current: ${id}\n- Next: ${id}\n# Edges\n`;
@@ -28,6 +29,66 @@ async function fixture(t, initialized = false) {
   }
   return root;
 }
+
+test('real Git producer-consumer experiment shares one download, overlaps independent analyses, then reports',async t=>{
+  const root=await fixture(t,true);
+  const calls=[],progress=[];let active=0,peak=0,release;
+  const both=new Promise(resolve=>{release=resolve;});
+  const coordinator=createParallelCodexCoordinator({projectRoot:root,startTurn:async options=>{
+    const id=options.prompt.match(/^Task id: (.+)$/m)?.[1];calls.push(id);
+    if(id==='download')await writeFile(path.join(options.cwd,'package.txt'),'single package');
+    else if(['analysis','independent'].includes(id)){
+      assert.equal(await readFile(path.join(options.cwd,'package.txt'),'utf8'),'single package','host must materialize upstream result before consumer launch');
+      active++;peak=Math.max(peak,active);if(active===2)release();await both;
+      await writeFile(path.join(options.cwd,`${id}.md`),'verified analysis');active--;
+    }else if(id==='report'){
+      for(const file of ['analysis.md','independent.md'])assert.equal(await readFile(path.join(options.cwd,file),'utf8'),'verified analysis');
+      await writeFile(path.join(options.cwd,'report.md'),'assembled report');
+    }else throw new Error(`unexpected model task ${id}`);
+    return {status:'completed',output:`${id} actual output saved`};
+  },reviewTurn:async()=>({status:'completed',output:'{"verdict":"pass","reason":"四份落盘产物已核对"}'})});
+  const started=await coordinator.start([
+    {taskId:'download',nodeId:'SOURCE',instruction:'下载一次公共输入',deliverables:[{path:'package.txt',mode:'update'}]},
+    {taskId:'analysis',nodeId:'SOURCE',instruction:'读取公共输入分析机制',inputPaths:['package.txt'],deliverables:[{path:'analysis.md',mode:'update'}]},
+    {taskId:'independent',nodeId:'SOURCE',instruction:'读取公共输入独立分析接口',inputPaths:['package.txt'],deliverables:[{path:'independent.md',mode:'update'}]},
+    {taskId:'report',nodeId:'SOURCE',instruction:'汇总真实分析成果',inputPaths:['analysis.md','independent.md'],deliverables:[{path:'report.md',mode:'update'}]}
+  ],{incremental:true,finalReviewOnly:true,onProgress:update=>progress.push(update)});
+  const done=await coordinator.wait(started.id);await coordinator.drain();
+  assert.equal(done.status,'accepted',done.error);assert.equal(calls.filter(id=>id==='download').length,1);
+  assert.equal(peak,2,'dependency repair must not serialize independent consumers');assert.equal(calls.at(-1),'report');
+  assert.equal(await readFile(path.join(root,'report.md'),'utf8'),'assembled report');
+  assert.ok(progress.some(update=>update.jobs?.some(job=>job.workerCompleted&&job.integrationPhase?.name==='integrating')));
+  const view=await coordinator.get(started.id,{view:'progress'});
+  assert.ok(view.jobs.every(job=>job.integrationPhase&&job.workerCompleted));
+});
+
+test('dependent workers inherit ignored inputs registered by their completed producer',async t=>{
+  const root=await fixture(t,true);
+  await writeFile(path.join(root,'.gitignore'),'intake/\n');
+  const workspace=createGitWorkspaceManager({projectRoot:root});
+  const calls=[];
+  const coordinator=createParallelCodexCoordinator({projectRoot:root,workspace,startTurn:async options=>{
+    const id=options.prompt.match(/^Task id: (.+)$/m)?.[1];calls.push(id);
+    if(id==='prepare-input'){
+      const source=path.join(options.cwd,'intake/normalized/wechat');
+      await mkdir(source,{recursive:true});
+      await writeFile(path.join(source,'messages.json'),'normalized source material');
+      await registerReviewInputs(options.cwd,{action:'register',paths:['intake/normalized/wechat']});
+    }else if(id==='consume-input'){
+      assert.equal(await readFile(path.join(options.cwd,'intake/normalized/wechat/messages.json'),'utf8'),'normalized source material');
+      await writeFile(path.join(options.cwd,'analysis.md'),'analysis based on handed-off material');
+    }
+    return {status:'completed',output:`${id} 完成`};
+  },reviewTurn:async()=>({status:'completed',output:'{"verdict":"pass","reason":"忽略输入已通过依赖收据交接并用于分析"}'})});
+  const run=await coordinator.start([
+    {taskId:'prepare-input',nodeId:'SOURCE',instruction:'生成并登记本地规范化资料'},
+    {taskId:'consume-input',nodeId:'SOURCE',instruction:'读取前置任务的规范化资料并完成分析',dependsOn:['prepare-input'],inputPaths:['intake/normalized/wechat']}
+  ],{incremental:true,finalReviewOnly:true});
+  const done=await coordinator.wait(run.id);await coordinator.drain();
+  assert.equal(done.status,'accepted',done.error);
+  assert.deepEqual(calls,['prepare-input','consume-input']);
+  assert.equal(await readFile(path.join(root,'analysis.md'),'utf8'),'analysis based on handed-off material');
+});
 
 test('final checker can read the complete host assignment and evidence manifest without copied reports in prompt',async t=>{
   const root=await fixture(t,true);
@@ -51,6 +112,46 @@ test('final checker can read the complete host assignment and evidence manifest 
   const done=await coordinator.wait(run.id);await coordinator.drain();
   assert.equal(done.status,'accepted',done.error);assert.equal(checks,1);
   assert.ok(!done.result.appliedFiles.some(file=>file.endsWith('coordination-evidence.json')));
+});
+
+test('direct node delegation always delivers the selected source node after every terminal branch integrates',async t=>{
+  const root=await fixture(t,true);
+  await writeFile(path.join(root,'task-tree.md'),tree('SOURCE').replace('- Problem: 完成独立结果','- Problem: 完成独立结果\n- CurrentResult: 旧状态'));
+  const calls=[],order=[];let active=0,peak=0,release,ready;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const both=new Promise(resolve=>{ready=resolve;});
+  const coordinator=createParallelCodexCoordinator({projectRoot:root,startTurn:async options=>{
+    const id=options.prompt.match(/^Task id: (.+)$/m)?.[1];calls.push(id);
+    if(id==='left'||id==='right'){
+      active++;peak=Math.max(peak,active);if(active===2)ready();await gate;
+      await writeFile(path.join(options.cwd,`${id}.txt`),`${id} finished`);active--;order.push(id);
+    }else if(id==='source-tree-delivery'){
+      assert.ok(order.includes('left')&&order.includes('right'),'summary starts only after both terminal results integrate');
+      const treeFile=path.join(options.cwd,'task-tree.md');
+      const before=await readFile(treeFile,'utf8');
+      const {patchNodeFields}=await import('./tree-node-patch.js');
+      const {markdown}=patchNodeFields(before,'SOURCE',{CurrentResult:'左右模块均已完成并通过验证。',NextIdea:'进入整体验收。'});
+      await writeFile(treeFile,markdown);order.push('summary');
+    }else throw new Error(`unexpected task ${id}`);
+    return {status:'completed',output:`${id} actual delivery`};
+  },reviewTurn:async options=>{
+    const treeFile=await readFile(path.join(options.cwd,'task-tree.md'),'utf8');
+    assert.match(treeFile,/左右模块均已完成并通过验证/,'final reviewer must inspect source-node delivery in merged candidate');
+    return {status:'completed',output:'{"verdict":"pass","reason":"两分支成果与来源节点回写均已核对"}'};
+  }});
+  const run=await coordinator.start([
+    {taskId:'left',nodeId:'SOURCE',instruction:'完成左模块',deliverables:[{path:'left.txt',mode:'update'}]},
+    {taskId:'right',nodeId:'SOURCE',instruction:'完成右模块',deliverables:[{path:'right.txt',mode:'update'}]}
+  ],{incremental:true,finalReviewOnly:true,treeId:'method',subtree:'task-tree.md',nodeId:'SOURCE',ensureSourceTreeDelivery:true});
+  await both;assert.equal(peak,2,'business branches remain concurrent');release();
+  const done=await coordinator.wait(run.id);await coordinator.drain();
+  assert.equal(done.status,'accepted',done.error);
+  assert.deepEqual(calls.slice(0,2).sort(),['left','right']);
+  assert.equal(calls[2],'source-tree-delivery');
+  assert.equal(order.at(-1),'summary');
+  assert.equal(done.deliveryTarget.status,'applied');
+  assert.ok(done.deliveryTarget.treeChanges.length>0);
+  assert.match(await readFile(path.join(root,'task-tree.md'),'utf8'),/左右模块均已完成并通过验证/);
 });
 
 test('coordinator sends a missing declared artifact back only to its owner before final acceptance',async t=>{
@@ -92,14 +193,22 @@ test('a context-summary failure rotates only the affected worker from its durabl
   assert.equal(done.jobs.find(job=>job.taskId==='A').contextGeneration,2);
 });
 
-test('unchanged missing delivery terminates honestly after one targeted remedy, without a whole-run retry',async t=>{
+test('missing delivery is not attempt-capped; an evidenced inability closes it without final acceptance', {timeout:30000},async t=>{
   const root=await fixture(t,true);let calls=0,checks=0;
-  const coordinator=createParallelCodexCoordinator({projectRoot:root,startTurn:async()=>{calls++;return {status:'completed',output:'只输出文字，没有落盘'};},
+  const coordinator=createParallelCodexCoordinator({projectRoot:root,startTurn:async options=>{
+    calls++;
+    if(calls===3){
+      await assert.rejects(readFile(path.join(options.cwd,'required-user-sample.txt')),e=>e.code==='ENOENT');
+      await options.toolHandler('task_tree_delivery_blocked',{reason:'验收必需的用户样本未提供，不能伪造',evidence:['实际读取 required-user-sample.txt 返回 ENOENT']});
+    }
+    return {status:'completed',output:'只输出文字，没有落盘'};
+  },
     reviewTurn:async()=>{checks++;return {status:'completed',output:'{"verdict":"pass","reason":"不应到这里"}'};}});
   const run=await coordinator.start([{taskId:'A',nodeId:'SOURCE',instruction:'必须写result.txt',deliverables:[{path:'result.txt',mode:'update'}]}],{incremental:true,finalReviewOnly:true});
   const done=await coordinator.wait(run.id);await coordinator.drain();
-  assert.equal(done.status,'failed');assert.equal(calls,2);assert.equal(checks,0);
-  assert.match(done.error,/result.txt.*不存在/);assert.equal(done.coordination.phase,'blocked');
+  assert.equal(done.status,'failed');assert.equal(calls,3);assert.equal(checks,0);
+  assert.match(done.error,/用户样本未提供/);assert.equal(done.coordination.phase,'blocked');
+  assert.match(done.jobs[0].deliveryBlocker.evidence[0],/ENOENT/);
 });
 
 test('final-only pipeline publishes reviewer progress while completed workers remain pending acceptance',async t=>{
@@ -108,12 +217,22 @@ test('final-only pipeline publishes reviewer progress while completed workers re
   const hold=new Promise(resolve=>{release=resolve;});
   const ready=new Promise(resolve=>{started=resolve;});
   t.after(()=>release());
-  const progress=[];let checks=0;
+  const progress=[];let checks=0,repairs=0;
   const coordinator=createParallelCodexCoordinator({projectRoot:root,
     startTurn:async options=>{await writeFile(path.join(options.cwd,'result.txt'),'真实产物');return {status:'completed',output:'本轮全部完成'};},
     reviewTurn:async options=>{
       checks++;options.onNotification({method:'tool/started',params:{toolName:'read_file'}});
-      started();await hold;return {status:'completed',output:'{"verdict":"failed","reason":"目标尚未完整实现","rootCause":"缺少指定交付物","solution":"补齐交付物"}'};
+      started();await hold;
+      if(checks===1){
+        await assert.rejects(readFile(path.join(options.cwd,'missing.txt')),{code:'ENOENT'});
+        return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'缺少指定交付物',issues:[{id:'missing',problem:'缺少 missing.txt',files:['missing.txt'],acceptanceCriteria:'missing.txt 内容为补齐'}]})};
+      }
+      assert.equal(await readFile(path.join(options.cwd,'missing.txt'),'utf8'),'补齐');
+      return {status:'completed',output:'{"verdict":"pass","reason":"执行者已补齐交付物"}'};
+    },repairTurn:async options=>{
+      repairs++;assert.match(options.prompt,/原 Task id: A/);
+      await writeFile(path.join(options.cwd,'missing.txt'),'补齐');
+      return {status:'completed',output:'missing.txt 已补齐'};
     }});
   const run=await coordinator.start([{taskId:'A',nodeId:'SOURCE',instruction:'完成完整任务'}],{incremental:true,finalReviewOnly:true,onProgress:p=>progress.push(p)});
   await ready;
@@ -121,7 +240,9 @@ test('final-only pipeline publishes reviewer progress while completed workers re
   assert.equal(pending.status,'checking');assert.equal(pending.jobs[0].status,'completed');
   assert.ok(progress.some(p=>p.event==='final_review_progress'&&p.detail.notification.params.toolName==='read_file'));
   release();const finished=await coordinator.wait(run.id);await coordinator.drain();
-  assert.equal(finished.status,'failed');assert.equal(checks,1);assert.equal(await readFile(path.join(root,'result.txt'),'utf8'),'真实产物');
+  assert.equal(finished.status,'accepted',finished.error);assert.equal(checks,2);assert.equal(repairs,1);
+  assert.equal(await readFile(path.join(root,'result.txt'),'utf8'),'真实产物');
+  assert.equal(await readFile(path.join(root,'missing.txt'),'utf8'),'补齐');
 });
 
 test('parallel snapshot initializes a plain project and an unborn Git repository without staging user files', async t => {
@@ -160,22 +281,37 @@ test('a failed model result cannot be committed, integrated or reported as compl
   assert.equal(commits, 0);
 });
 
-test('incremental branch receipts include final-review repairs and verification evidence', { timeout: 30000 }, async t => {
+test('incremental branch receipts include owner repairs and read-only recheck evidence', { timeout: 30000 }, async t => {
   const root = await fixture(t, true);
   const evidence = ['实际运行验证返回42'];
+  let workers=0,repairs=0,checks=0;
   const coordinator = createParallelCodexCoordinator({ projectRoot: root,
     startTurn: async options => {
+      if(options.prompt.includes('【执行阶段修复回交】')){
+        repairs++;assert.equal(options.threadId,'worker-A');
+        assert.equal(await readFile(path.join(options.cwd,'original.txt'),'utf8'),'完成\n');
+        await writeFile(path.join(options.cwd,'verified.mjs'),'console.log(42);\n');
+        assert.equal((await exec(process.execPath,['verified.mjs'],{cwd:options.cwd})).stdout.trim(),'42');
+        return {status:'completed',output:'verified.mjs 已补齐并实际运行返回42'};
+      }
+      workers++;
       await writeFile(path.join(options.cwd, 'original.txt'), '完成\n');
-      return { status: 'completed', output: 'original.txt 已完成' };
+      await options.onAccepted?.({threadId:'worker-A',turnId:'turn-A'});
+      return { status: 'completed', threadId:'worker-A', output: 'original.txt 已完成' };
     }, reviewTurn: async options => {
-      await writeFile(path.join(options.cwd, 'verified.mjs'), 'console.log(42);\n');
+      checks++;assert.match(options.prompt,/只读验收者/);
+      if(checks===1){
+        await assert.rejects(readFile(path.join(options.cwd,'verified.mjs')),{code:'ENOENT'});
+        return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'缺少可运行验证产物',issues:[{id:'verification',problem:'缺少 verified.mjs',files:['verified.mjs'],acceptanceCriteria:'执行 verified.mjs 返回42'}]})};
+      }
       assert.equal((await exec(process.execPath, ['verified.mjs'], { cwd: options.cwd })).stdout.trim(), '42');
-      return { status: 'completed', output: JSON.stringify({ verdict: 'pass', reason: '补齐验证产物', evidence }) };
+      return { status: 'completed', output: JSON.stringify({ verdict: 'pass', reason: '执行者已补齐验证产物', evidence }) };
     }
   });
   const run = await coordinator.start([{ taskId: 'A', nodeId: 'SOURCE', instruction: '交付原始与验证产物' }], { incremental: true, finalReviewOnly:false });
   const finished = await coordinator.wait(run.id); await coordinator.drain();
   assert.equal(finished.status, 'accepted', finished.error);
+  assert.equal(workers,1);assert.equal(repairs,1);assert.equal(checks,2);
   assert.ok(finished.jobs[0].changedFiles.includes('verified.mjs'));
   assert.ok(finished.jobs[0].appliedFiles.includes('verified.mjs'));
   assert.deepEqual(finished.jobs[0].review.evidence, evidence);
@@ -230,7 +366,7 @@ test('an independent pipeline reviewer sees the integrated Git candidate and can
   }
 });
 
-test('the final pipeline reviewer repairs and verifies in one session before application', { timeout: 30000 }, async t => {
+test('the final pipeline reviewer returns defects to the original owner and rechecks before application', { timeout: 30000 }, async t => {
   const root = await fixture(t, true);
   let reviews = 0, repairs = 0;
   const coordinator = createParallelCodexCoordinator({
@@ -243,12 +379,18 @@ test('the final pipeline reviewer repairs and verifies in one session before app
     },
     reviewTurn: async options => {
       reviews++;
-      assert.match(options.prompt, /有缺陷就修复并复验/);
-      await writeFile(path.join(options.cwd, 'repair.txt'), '补齐\n');
-      return { status: 'completed', output: JSON.stringify({ verdict: 'pass', reason: '已补齐并验证' }) };
+      assert.match(options.prompt, /只读验收者/);
+      if(reviews===1){
+        await assert.rejects(readFile(path.join(options.cwd,'repair.txt')),{code:'ENOENT'});
+        return {status:'completed',output:JSON.stringify({verdict:'failed',reason:'缺少补齐产物',issues:[{id:'repair',problem:'缺少 repair.txt',files:['repair.txt'],acceptanceCriteria:'repair.txt 内容为补齐'}]})};
+      }
+      assert.equal(await readFile(path.join(options.cwd,'repair.txt'),'utf8'),'补齐\n');
+      return { status: 'completed', output: JSON.stringify({ verdict: 'pass', reason: '执行者已补齐，独立复验通过' }) };
     },
     repairTurn: async options => {
       repairs++;
+      assert.equal(options.threadId,'worker-A');assert.match(options.prompt,/原 Task id: A/);
+      assert.equal(await readFile(path.join(options.cwd,'original.txt'),'utf8'),'原成果\n');
       await writeFile(path.join(options.cwd, 'repair.txt'), '补齐\n');
       return { status: 'completed', output: '已修复' };
     }
@@ -259,8 +401,8 @@ test('the final pipeline reviewer repairs and verifies in one session before app
   const finished = await coordinator.get(run.id);
   assert.equal(finished.status, 'accepted', finished.error);
   assert.equal(finished.review.status, 'passed');
-  assert.equal(reviews, 1);
-  assert.equal(repairs, 0);
+  assert.equal(reviews, 2);
+  assert.equal(repairs, 1);
   assert.deepEqual(finished.result.appliedFiles.sort(), ['original.txt', 'repair.txt']);
   assert.equal(await readFile(path.join(root, 'repair.txt'), 'utf8'), '补齐\n');
 });
@@ -348,7 +490,8 @@ test('selected tree becomes eight real editable branch subtrees, runs concurrent
   assert.equal(finished.sourceTree.path, 'trees/selected.md');
   const registry = JSON.parse(await readFile(path.join(root, 'task-trees.json'), 'utf8'));
   assert.equal(registry.activeMethod, 'method', 'do not move the human project focus');
-  assert.ok(registry.trees.some(item => item.id === finished.branchTree.id));
+  assert.ok(registry.trees.some(item => item.id === finished.branchTree.id && item.runtimeKind === 'parallel-run'),'execution-only trees belong to the runtime registry, not user business trees');
+  assert.ok(!registry.trees.some(item => item.id === finished.branchTree.id && !item.runtimeKind));
   const runTree = await readFile(path.join(root, finished.branchTree.path), 'utf8');
   assert.equal((runTree.match(/- SubtreeFile:/g) || []).length, 8);
   assert.equal(new Set(finished.jobs.map(j => j.executionNodeId)).size, 8);
@@ -360,6 +503,60 @@ test('selected tree becomes eight real editable branch subtrees, runs concurrent
   assert.equal((await exec('git', ['ls-files', '--unmerged'], { cwd: root })).stdout, '');
 });
 
+test('single-branch automatic plans write verified status back to the exact selected source tree', { timeout: 30000 }, async t => {
+  const root = await fixture(t, true);
+  await mkdir(path.join(root, 'trees'));
+  const selectedTree = tree('SELECTED').replace('- Problem: 完成独立结果', '- Problem: 完成独立结果\n- CurrentResult: 尚未完成\n- NextIdea: 待推进');
+  await writeFile(path.join(root, 'trees/selected.md'), selectedTree);
+  await writeFile(path.join(root, 'task-trees.json'), JSON.stringify({ activeMethod: 'method', trees: [
+    { id: 'method', role: 'method', path: 'task-tree.md', title: '主树' },
+    { id: 'selected', role: 'reference', path: 'trees/selected.md', title: '用户选中的业务树' }
+  ] }));
+  let workerCalls = 0;
+  const coordinator = createParallelCodexCoordinator({ projectRoot: root,
+    startTurn: async options => {
+      if (options.prompt.includes('Automatic Parallel Planner')) {
+        return { threadId: 'planner', output: JSON.stringify({ summary: '一个业务分支', jobs: [
+          { taskId: 'analysis', nodeId: 'SELECTED', title: '业务分析', instruction: '完成并验证业务分析', deliverables: [{ path: 'analysis.md', mode: 'update' }] }
+        ] }) };
+      }
+      const taskId = options.prompt.match(/^Task id: (.+)$/m)?.[1];
+      if (taskId === 'analysis') {
+        workerCalls++;
+        assert.equal(options.environment.TASK_TREE_CONTEXT_TREE_FILE, 'trees/selected.md');
+        assert.equal(options.environment.TASK_TREE_CONTEXT_NODE_ID, 'SELECTED');
+        assert.match(options.prompt, /treeId=selected；文件=trees\/selected\.md；节点=SELECTED/);
+        await writeFile(path.join(options.cwd, 'analysis.md'), '经验证的业务分析结果');
+        const sourcePath = path.join(options.cwd, 'trees/selected.md');
+        const markdown = await readFile(sourcePath, 'utf8');
+        assert.match(markdown, /- CurrentResult: 尚未完成/);
+        assert.match(markdown, /- NextIdea: 待推进/);
+        await writeFile(sourcePath, markdown
+          .replace('- CurrentResult: 尚未完成', '- CurrentResult: 业务分析已完成并通过独立验收。')
+          .replace('- NextIdea: 待推进', '- NextIdea: 按证据推进下一项业务工作。'));
+        assert.match(await readFile(sourcePath, 'utf8'), /业务分析已完成并通过独立验收/);
+      } else {
+        assert.equal(taskId, 'analysis');
+        await writeFile(path.join(options.cwd, 'analysis.md'), '经验证的业务分析结果');
+      }
+      return { status: 'completed', threadId: `thread-${taskId}`, output: `${taskId} 已完成实际写入` };
+    },
+    reviewTurn: async () => ({ status: 'completed', output: '{"verdict":"pass","reason":"已检查分析产物和来源树节点回写"}' })
+  });
+  const run = await coordinator.plan({ objective: '完成一个业务分析', treeId: 'selected', nodeId: 'SELECTED', ensureSourceTreeDelivery: true });
+  const finished = await coordinator.wait(run.id); await coordinator.drain();
+  assert.equal(finished.status, 'accepted', finished.error);
+  assert.equal(workerCalls, 1, 'the existing terminal worker must deliver the source node without a redundant agent');
+  assert.equal(finished.deliveryTarget.treeId, 'selected');
+  assert.equal(finished.deliveryTarget.path, 'trees/selected.md');
+  assert.equal(finished.deliveryTarget.nodeId, 'SELECTED');
+  assert.equal(finished.deliveryTarget.status, 'applied');
+  assert.deepEqual(finished.deliveryTarget.appliedFiles, ['trees/selected.md']);
+  assert.ok(finished.deliveryTarget.treeChanges.length > 0, 'the exact source-tree node change must be in the merge receipt');
+  assert.match(await readFile(path.join(root, 'trees/selected.md'), 'utf8'), /业务分析已完成并通过独立验收/);
+  assert.equal(await readFile(path.join(root, 'task-tree.md'), 'utf8'), tree('SOURCE'), 'delivery must not silently switch or edit another tree');
+});
+
 test('new branches are materialized before scheduling and start before the original branches finish', { timeout: 30000 }, async t => {
   const root = await fixture(t, true);
   let release, started, extraStarted;
@@ -367,10 +564,10 @@ test('new branches are materialized before scheduling and start before the origi
   const firstReady = new Promise(resolve => { started = resolve; });
   const extraReady = new Promise(resolve => { extraStarted = resolve; });
   let count = 0;
-  const jobs = ['a', 'b'].map(taskId => ({ taskId, nodeId: 'SOURCE', title: taskId, instruction: '独立结果', writeSet: [], dependsOn: [] }));
+  const jobs = ['a', 'b'].map(taskId => ({ taskId, nodeId: 'SOURCE', title: taskId, instruction: `交付独立结果${taskId}`, writeSet: [], dependsOn: [] }));
   const coordinator = createParallelCodexCoordinator({ projectRoot: root, startTurn: async options => {
     if (options.prompt.includes('Automatic Parallel Planner')) return { output: JSON.stringify({ jobs }) };
-    if (options.prompt.includes('Single Parallel Branch Planner')) return { output: JSON.stringify({ job: { ...jobs[0], taskId: 'extra' } }) };
+    if (options.prompt.includes('Single Parallel Branch Planner')) return { output: JSON.stringify({ job: { ...jobs[0], taskId: 'extra',instruction:'交付追加独立成果extra' } }) };
     const id = options.prompt.match(/^Task id: (.+)$/m)[1];
     const relative = options.prompt.match(/^Branch subtree: (.+)$/m)[1];
     await readFile(path.join(options.cwd, relative));

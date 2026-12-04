@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp,writeFile,readFile,rm,access} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,rm,access,readdir} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -26,6 +26,7 @@ test('raw subtree HTTP save validates IDs before creating, backing up or overwri
   const valid=await save(target,markdown);
   assert.equal(valid.status,200,await valid.text());
   assert.equal(await readFile(path.join(root,target),'utf8'),markdown,'ASCII IDs and Chinese titles/text remain accepted');
+  const backupsBefore=await readdir(path.join(root,'versions/subtrees')).catch(()=>[]);
   for(const invalid of [markdown.replaceAll('DOC_S05_DESIGN','DOC_S05_设计方案'),markdown.replaceAll('DOC_S05_DESIGN','DOC_S05.1'),markdown.replace('## E_DESIGN -','## E_设计 -')]) {
     for(const file of [target,'subtrees/invalid-new.md']) {
       const response=await save(file,invalid);
@@ -33,10 +34,15 @@ test('raw subtree HTTP save validates IDs before creating, backing up or overwri
       assert.match((await response.json()).error,/ID/);
       assert.equal(await readFile(path.join(root,target),'utf8'),markdown);
       await assert.rejects(access(path.join(root,'subtrees/invalid-new.md')),{code:'ENOENT'});
-      await assert.rejects(access(path.join(root,'versions/subtrees')),{code:'ENOENT'});
+      // A rejected write must not add a backup of its own. Earlier accepted
+      // writes already created per-subtree backup folders, so compare the
+      // listing before and after instead of demanding an empty tree.
+      assert.deepEqual(await readdir(path.join(root,'versions/subtrees')).catch(()=>[]),
+        backupsBefore, 'a rejected subtree write leaves no new backup');
       assert.equal(await readFile(path.join(root,'task-tree.md'),'utf8'),main);
     }
   }
+  const backupsBeforeMalformed=await readdir(path.join(root,'versions/subtrees')).catch(()=>[]);
   for(const title of ['## DOC_S13_药品业务入口','## DOC_S05_DESIGN','## DOC_S05_DESIGN -','## DOC_S05_DESIGN -   ']) {
     const malformed=markdown.replace('## DOC_S05_DESIGN - 中文标题与事实',title);
     for(const endpoint of ['/api/subtree-file','/api/subtree-file/fold']) {
@@ -46,7 +52,8 @@ test('raw subtree HTTP save validates IDs before creating, backing up or overwri
         assert.match((await response.json()).error,/节点标题/);
         assert.equal(await readFile(path.join(root,target),'utf8'),markdown);
         await assert.rejects(access(path.join(root,'subtrees/malformed-new.md')),{code:'ENOENT'});
-        await assert.rejects(access(path.join(root,'versions/subtrees')),{code:'ENOENT'});
+        assert.deepEqual(await readdir(path.join(root,'versions/subtrees')).catch(()=>[]),backupsBeforeMalformed,
+          'a rejected malformed write leaves no new backup');
         assert.equal(await readFile(path.join(root,'task-tree.md'),'utf8'),main);
       }
     }

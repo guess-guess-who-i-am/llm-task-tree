@@ -1,46 +1,21 @@
 ---
 name: task-tree-subtree-run
-description: >-
-  Parallel subtree Workers for Codex. Workers MAY read full task-tree.md when
-  main tree is mostly folded stubs; must NOT read other subtrees or write main
-  tree detail. Merge via UI unfold only.
+description: Run authorized parallel subtree work while preserving stable business topics and explicit execution scopes. Use for subtree Workers; do not use without an assigned subtree task.
 ---
 
-# Task Tree Subtree Run (v2)
+# 并行子树执行
 
-## 读树策略（修订）
+子树按实际问题归属，执行分支按运行记录归属。两者不必一一新增：再次修改同一主题，应更新其已有节点和所属子树，保留原节点 ID，不为本轮编辑、整体修改、返修或分工另造内容容器。
 
-**可以读 `task-tree.md` 全文**，当主树以折叠 stub 为主（通常 ~3k token）。用于：
+先复用已提供的主树目录和来源节点。需要细节时读取该主题的真实子树；跨主题改动可按本次任务读取相关节点，不无条件读取全部子树，也不因资料位于另一子树就禁止核对。不能只按相似标题覆盖内容。
 
-- ROOT 总目标
-- 各包 stub 的 Completion / AssignedTo
-- 边关系（避免抢别包活）
+本轮有执行 scope 时，按其 target/writable 节点执行；没有 scope 时，按用户最新要求和所分配任务操作。保持全局 GraphState 焦点。确有独立问题、输入输出和完成依据的新主题才能新增节点，挂在所属主题下；被替代的内容应原位更正或按明确整理范围归并。
 
-**始终禁止：**
+IDE 自动执行时，业务改动直接保存到隔离工作区中的真实主题文件，由宿主按实际 Git 变更整合。P_ 执行树由宿主记录状态，从运行窗口打开，不要求 Worker 把业务内容另写进去，也不要求用户手动展开才合入。
 
-- Read 其它 `subtrees/*.md`
-- Write `task-tree.md` 节点详文（Problem/Approach/CaseStudy…）
-- 改全局 GraphState（Worker 只用子树内 GraphState）
+用户明确采用手工分包时，按实际分配的子树范围保存；展开/折叠只是内容存储与画布操作，不代表本轮执行完成。工具写入回执才是已保存依据。
 
-**合并：** 人操作 UI **⊞ 展开**；Agent 不整包写回主树。
+## 用户原话
 
-可选摘要：`POST /api/subtree-file/sync-stub`（4 字段）。
-
-## API
-
-```bash
-curl "http://127.0.0.1:<port>/api/subtree-file/agent-context?path=subtrees/N6-subtree.md"
-```
-
-主树很大且未折叠时，用 `mapMarkdown` 代替读整树。
-
-## Prompt 模板
-
-- Worker v2：`docs/subtree-parallel/prompts/worker-v2.md`
-- 步骤：`docs/subtree-parallel/WORKFLOW.md`
-- 实验：`docs/subtree-parallel/EXPERIMENT.md`
-
-## 与 chain-run
-
-- 并行子树：读主树索引 + 写子树
-- 链式 loop：仍用 `chain-step`，不读整树
+“相同的内容都类似归纳在一起”
+“这一次编辑的流程或者下一次编辑流程这种东西就不应该直接单独加一个节点”

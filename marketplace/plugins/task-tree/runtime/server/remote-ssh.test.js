@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import {gunzipSync} from 'node:zlib';
 import { buildRemoteBundle, createRemoteSshManager, normalizeSshProfile, runProcess, shellQuote, sshArguments } from './remote-ssh.js';
 import { bootstrapRemoteWorkspace } from '../scripts/remote-workspace-bootstrap.mjs';
 
@@ -20,14 +21,33 @@ test('runtime archive contains protocols and assets, excludes project data and c
   const bundle = await buildRemoteBundle(path.resolve(import.meta.dirname, '..'));
   try {
     const files = await runProcess('tar', ['-tzf', bundle.archive]);
+    // bsdtar on macOS hides AppleDouble entries from its listing; inspect the
+    // actual tar headers that GNU tar on Linux receives instead.
+    const tar=gunzipSync(await readFile(bundle.archive));
+    for(let offset=0;offset+512<=tar.length;){
+      const header=tar.subarray(offset,offset+512),name=header.subarray(0,100).toString().replace(/\0.*$/s,'');
+      if(!name)break;
+      assert.ok(!name.split('/').some(part=>part.startsWith('._')),'runtime archive must exclude macOS metadata sidecars that alter Linux revision identity');
+      const size=parseInt(header.subarray(124,136).toString().replace(/\0.*$/s,'').trim()||'0',8);
+      offset+=512+Math.ceil(size/512)*512;
+    }
     for (const file of ['server.js','public/remote-ssh.js','scripts/remote-workspace-bootstrap.mjs','AGENTS.task-tree.md','AGENTS.node-writing.md','templates/task-tree.starter.md','skills/task-tree-grill/SKILL.md']) assert.ok(files.includes('./'+file), file);
     assert.doesNotMatch(files, /(?:^|\/)\.env|api-connections\.json|\.ssh\/|\.git\/|\.test\.js|\.\/task-tree\.md|\/steps\/|\/worker\//m);
     const manifest=JSON.parse(await runProcess('tar',['-xOzf',bundle.archive,'./package.json']));
     const lock=JSON.parse(await runProcess('tar',['-xOzf',bundle.archive,'./package-lock.json']));
+    const checkout=path.resolve(import.meta.dirname,'..');
+    const canonical=await readFile(path.join(checkout,'llm-task-tree-kit/server/execution-reassessment.js')).then(()=>path.join(checkout,'llm-task-tree-kit'),()=>checkout);
+    assert.equal(await runProcess('tar',['-xOzf',bundle.archive,'./server/execution-reassessment.js']),
+      await readFile(path.join(canonical,'server/execution-reassessment.js'),'utf8'),'remote bundles must use the canonical Kit runtime');
     assert.equal(manifest.dependencies['@vscode/ripgrep'],lock.packages['node_modules/@vscode/ripgrep'].version);
     for(const arch of ['x64','arm64'])assert.deepEqual(lock.packages[`node_modules/@vscode/ripgrep-linux-${arch}`].os,['linux'],
       'SSH installs must resolve remote Linux binaries rather than copying a macOS executable');
   } finally { await rm(bundle.temporary, { recursive:true, force:true }); }
+});
+
+test('SSH output preserves Unicode split between process chunks',async()=>{
+  const code='const b=Buffer.from("中文回执");process.stdout.write(b.subarray(0,1));setTimeout(()=>process.stdout.write(b.subarray(1)),30);';
+  assert.equal(await runProcess(process.execPath,['-e',code]),'中文回执');
 });
 
 test('parallel connection requests share deployment, persisted aliases survive manager recreation, identity mismatch fails', async () => {

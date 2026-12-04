@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { requestDeepSeekPlanner, buildPlannerPrompt } from './codex-coordinator.js';
+import {readRequestText} from './test-request-body.js';
 
 test('production planner request runs the shared global Hook and includes its full context', async t => {
   const projectRoot=await mkdtemp(path.join(os.tmpdir(),'tree-planner-global-'));
@@ -15,7 +16,7 @@ test('production planner request runs the shared global Hook and includes its fu
   await writeFile(path.join(codexHome,'hooks.json'),JSON.stringify({hooks:{UserPromptSubmit:[{hooks:[{type:'command',command:`'${process.execPath}' '${hook}'`}]}]}}));
   let captured;
   const server=http.createServer(async(req,res)=>{
-    let raw='';for await(const c of req)raw+=c;captured=JSON.parse(raw);
+    const raw=await readRequestText(req);captured=JSON.parse(raw);
     res.writeHead(200,{'content-type':'application/json'});
     res.end(JSON.stringify({choices:[{finish_reason:'tool_calls',message:{content:'计划已生成',tool_calls:[{id:'plan-submit',type:'function',function:{name:'structured_result_submit',arguments:'{"summary":"test","coverage":[],"jobs":[]}'}}]}}]}));
   });
@@ -34,7 +35,7 @@ test('production planner request runs the shared global Hook and includes its fu
   assert.equal(JSON.parse(result.output).summary,'test');
   assert.match(JSON.stringify(captured.messages),/PLANNER_USER_ACCEPTANCE/);
   // The latest reply may survive, but unrelated earlier narration may not.
-  assert.equal(result.timing.historyProjection.policy,'tree-user-history/v1');
+  assert.equal(result.timing.historyProjection.policy,'tree-user-history/v3');
   assert.match(captured.messages[0].content,/PLANNER_GLOBAL_RULE/);
   assert.match(captured.messages[0].content,/PLANNER_HOOK_UserPromptSubmit/);
   assert.equal(captured.response_format,undefined);
@@ -54,7 +55,7 @@ test('production planner can opt into full main-tree and subtree reads after the
   await writeFile(path.join(projectRoot, 'subtrees/N1.md'), 'FULL_SUBTREE_DETAIL');
   const captured = [];
   const server = http.createServer(async (req, res) => {
-    let raw = ''; for await (const c of req) raw += c;
+    const raw=await readRequestText(req);
     captured.push(JSON.parse(raw));
     const read = [['task_tree_read', {}], ['read_file', { path: 'subtrees/N1.md' }]][captured.length - 1];
     const message = read ? { content: '', tool_calls: [{ id: `r${captured.length}`, type: 'function', function: { name: read[0], arguments: JSON.stringify(read[1]) } }] }

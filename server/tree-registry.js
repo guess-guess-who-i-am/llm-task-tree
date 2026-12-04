@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile, readdir, rename, unlink } from "node:fs/promises";
+import { mkdir, readFile, writeFile, readdir, rename, unlink, stat } from "node:fs/promises";
 import { createHash, randomUUID } from 'node:crypto';
 import path from "node:path";
 import { isDeepStrictEqual } from 'node:util';
@@ -27,6 +27,16 @@ function safeRelativeMarkdownPath(projectRoot, value) {
   const root = path.resolve(projectRoot);
   if (resolved !== root && !resolved.startsWith(`${root}${path.sep}`)) throw new Error("tree path escapes project root");
   return path.relative(root, resolved).replace(/\\/g, "/");
+}
+
+// Parallel branch trees are durable recovery evidence, not user-managed
+// reference trees. Older runs predate runtimeKind, so recognize their stable
+// on-disk naming contract when loading the registry.
+function isLegacyParallelRunTree(id, treePath, planPath) {
+  const stem = String(id || '').trim();
+  return /^parallel-[A-Za-z0-9-]+$/.test(stem)
+    && String(treePath || '') === `trees/${stem}.md`
+    && String(planPath || '') === `trees/${stem}.plan.json`;
 }
 
 export function defaultTreeRegistry() {
@@ -58,13 +68,18 @@ export function normalizeTreeRegistry(projectRoot, raw) {
     const role = ["method", "background", "architecture", "experiments", "reference"].includes(candidate.role)
       ? candidate.role
       : "reference";
+    const planPath=typeof candidate.planPath === 'string' && candidate.planPath ? candidate.planPath : '';
+    const runtimeKind=['parallel-run','temporary'].includes(candidate.runtimeKind) ? candidate.runtimeKind
+      : isLegacyParallelRunTree(id,treePath,planPath) ? 'parallel-run' : '';
     trees.push({
       id,
       title: String(candidate.title || id).trim() || id,
       role,
       path: treePath,
       description: String(candidate.description || "").trim(),
-      ...(typeof candidate.planPath === 'string' && candidate.planPath ? { planPath: candidate.planPath } : {}),
+      ...(planPath ? {planPath} : {}),
+      ...(runtimeKind ? {runtimeKind} : {}),
+      ...(candidate.userRequested === true ? {userRequested:true} : {}),
       editable: candidate.editable !== false,
       flowEnabled: role === "method" && candidate.flowEnabled !== false
     });
@@ -96,7 +111,25 @@ async function readRegistryState(projectRoot, registryFile, discover = true) {
   }) : [];
   for (const entry of entries.sort((a,b) => a.name.localeCompare(b.name))) {
     const relative = `trees/${entry.name}`;
-    if (!entry.isFile() || !entry.name.endsWith('.md') || registry.trees.some(t => t.path === relative)) continue;
+    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+    const stem = entry.name.slice(0, -3), planPath = `trees/${stem}.plan.json`;
+    let plan;
+    if (/^parallel-[A-Za-z0-9-]+$/.test(stem)) {
+      try {
+        const candidate = JSON.parse(await readFile(path.join(projectRoot, planPath), 'utf8'));
+        if (candidate.schema === 'parallel-branch-plan/v1' && `parallel-${candidate.runId}` === stem) plan = candidate;
+      } catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; }
+    }
+    const runtimeFields = plan ? {runtimeKind:'parallel-run', planPath, flowEnabled:false} : {};
+    const existing = registry.trees.find(t => t.path === relative);
+    if (existing) {
+      Object.assign(existing, runtimeFields);
+      if (plan && existing.description === '已有独立任务树') {
+        existing.description = `来源：${plan.sourceTree?.path || 'task-tree.md'}`;
+        if (plan.goal?.immediate) existing.title = `并行：${plan.goal.immediate}`;
+      }
+      continue;
+    }
     const markdown = await readFile(path.join(projectRoot,relative),'utf8').catch(error => { if(error.code === 'ENOENT')return ''; throw error; });
     const root = markdown.match(/^## ([\w-]+) - (.+)$/m);
     if (!root || !/^# GraphState\s*$/m.test(markdown) || !/^# Edges\s*$/m.test(markdown) || /^>\s*Fold root:/mi.test(markdown)) continue;
@@ -107,15 +140,47 @@ async function readRegistryState(projectRoot, registryFile, discover = true) {
     const base = cleanId(entry.name.slice(0,-3)) || `tree-${createHash('sha256').update(relative).digest('hex').slice(0,12)}`;
     let id = base, suffix = 1;
     while (registry.trees.some(t => t.id === id)) id = `${base.slice(0,70)}-${suffix++}`;
-    registry.trees.push({id,title:root[2].trim(),role:'reference',path:relative,description:'已有独立任务树',editable:true,flowEnabled:false});
+    registry.trees.push({id,title:plan?.goal?.immediate ? `并行：${plan.goal.immediate}` : root[2].trim(),role:'reference',path:relative,
+      description:plan ? `来源：${plan.sourceTree?.path || 'task-tree.md'}` : '已有独立任务树',editable:true,flowEnabled:false,...runtimeFields});
   }
   return {raw,registry};
 }
 
+// Discovery (readdir of trees/ plus one readFile per unseen tree) used to run
+// on every registry read, and every API handler reads the registry first,
+// behind one shared promise chain. Under a parallel run that serialized all
+// traffic. A registry entry only ever changes when a file appears or
+// disappears, so the directory's own stat is a sufficient invalidation signal:
+// editing an existing tree's prose never changed its entry before either.
+const discoveryCache = new Map();
+
+async function registrySignature(projectRoot, registryFile) {
+  const [fileInfo, dirInfo] = await Promise.all([
+    stat(registryFile).catch(error => { if (error.code === 'ENOENT') return null; throw error; }),
+    stat(path.join(projectRoot, 'trees')).catch(error => { if (error.code === 'ENOENT') return null; throw error; })
+  ]);
+  const stamp = info => info ? `${info.mtimeMs}:${info.size}:${info.ino}` : 'absent';
+  return `${stamp(fileInfo)}|${stamp(dirInfo)}`;
+}
+
+// Callers only read the registry, but a shared object would let one request
+// change what the next one sees. Copy the tree records, not the whole JSON.
+function copyRegistry(registry) {
+  return {...registry, trees: (registry.trees || []).map(tree => ({...tree}))};
+}
+
 export async function loadTreeRegistry({ projectRoot, registryFile, create = true }) {
   const load = async () => {
+    const signature = await registrySignature(projectRoot, registryFile);
+    const cached = discoveryCache.get(path.resolve(registryFile));
+    if (cached && cached.signature === signature) return copyRegistry(cached.registry);
     const {raw,registry} = await readRegistryState(projectRoot,registryFile);
     if (create && !isDeepStrictEqual(raw,registry)) await saveTreeRegistry({registryFile,registry});
+    // Re-stat after a save so the cached entry describes the file on disk.
+    discoveryCache.set(path.resolve(registryFile), {
+      signature: await registrySignature(projectRoot, registryFile),
+      registry: copyRegistry(registry)
+    });
     return registry;
   };
   return create ? queueRegistry(registryFile,load) : load();
@@ -162,6 +227,9 @@ export async function addTree({ projectRoot, registryFile, registry, input }) {
     path: safeRelativeMarkdownPath(projectRoot, input?.path || `trees/${id}.md`),
     description: String(input?.description || "").trim(),
     ...(typeof input?.planPath === 'string' && input.planPath ? { planPath: input.planPath } : {}),
+    ...(input?.runtimeKind==='user' ? {} : ['parallel-run','temporary'].includes(input?.runtimeKind) ? {runtimeKind:input.runtimeKind}
+      : isLegacyParallelRunTree(id,input?.path,input?.planPath) ? {runtimeKind:'parallel-run'} : {}),
+    ...(input?.userRequested === true ? {userRequested:true} : {}),
     editable: input?.editable !== false,
     flowEnabled: role === "method" && input?.flowEnabled !== false
   };
@@ -180,7 +248,12 @@ export async function addTree({ projectRoot, registryFile, registry, input }) {
       await writeFile(file,markdown,{encoding:'utf8',flag:'wx'});
     }
   }
-  const next = { ...registry, trees: existing ? registry.trees.map(t => t.id === id ? {...t,...tree} : t) : [...registry.trees, tree] };
+  const next = { ...registry, trees: existing ? registry.trees.map(t => {
+    if(t.id!==id)return t;
+    const updated={...t,...tree};
+    if(input.runtimeKind==='user')delete updated.runtimeKind;
+    return updated;
+  }) : [...registry.trees, tree] };
   await saveTreeRegistry({ registryFile, registry: next });
   return { registry: next, tree };
   });

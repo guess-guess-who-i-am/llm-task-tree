@@ -182,7 +182,7 @@ if (entry) {
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "plugin-package-test", version: "0" } } },
     { jsonrpc: "2.0", id: 2, method: "tools/list" },
     { jsonrpc: "2.0", id: 3, method: "resources/list" },
-    { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "task_tree_focus" } }
+    { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "task_tree_focus", arguments: {projectRoot:tmpRoot} } }
   ], { cwd: tmpRoot });
 
   const tools = byId.get(2)?.result?.tools || [];
@@ -209,7 +209,8 @@ if (entry) {
       assert.ok(served.has(name), `${name} is missing, so the embedded interface cannot work`);
     }
     const resources = byId.get(3)?.result?.resources || [];
-    const widget = resources.find((item) => item.uri === "ui://task-tree/graph.html");
+    const widget = resources.find((item) => item.uri.split("?")[0] === "ui://task-tree/graph.html");
+    assert.equal(new URL(widget.uri).searchParams.get("projectRoot"),tmpRoot);
     assert.ok(widget, `the widget resource is missing; got ${resources.map((item) => item.uri).join(", ") || "none"}`);
     assert.equal(
       tools.find((tool) => tool.name === "task_tree_open")?._meta?.ui?.resourceUri,

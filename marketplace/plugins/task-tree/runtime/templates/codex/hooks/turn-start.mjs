@@ -28,18 +28,15 @@ async function loadRuntimeModule(root, name) {
   const candidates = [
     path.join(root, "server", name),
     path.join(root, "llm-task-tree", "server", name),
-    path.resolve(hookDir, "../../server", name)
+    path.resolve(hookDir, "../../server", name),
+    path.resolve(hookDir, "../../../server", name)
   ];
   const configFile = path.join(root, "llm-task-tree", "task-tree.config.json");
   if (existsSync(configFile)) {
-    try {
-      const config = JSON.parse(readFileSync(configFile, "utf8").replace(/^\uFEFF/, ""));
-      if (config.sharedKitDir) {
-        const sharedKit = path.resolve(path.dirname(configFile), String(config.sharedKitDir));
-        candidates.push(path.join(sharedKit, "server", name));
-      }
-    } catch {
-      // A malformed project config should not hide a valid local runtime candidate.
+    const config = JSON.parse(readFileSync(configFile, "utf8").replace(/^\uFEFF/, ""));
+    if (config.sharedKitDir) {
+      const sharedKit = path.resolve(path.dirname(configFile), String(config.sharedKitDir));
+      return import(pathToFileURL(path.join(sharedKit, "server", name)).href);
     }
   }
   const kitPathFile = path.join(root, "llm-task-tree", "setup-task-tree.kitpath");
@@ -51,24 +48,30 @@ async function loadRuntimeModule(root, name) {
 
 const input = await readStdinJson();
 const root = locateRoot(input.cwd || process.cwd());
-const [{ snapshotWorkspace }, { buildTaskTreeCheckpointContext }, { createExecutionScopeStore }] = await Promise.all([
+const observer = input.execution_mode === 'supervision';
+const [{ treeChangeIndex }, { buildTaskTreeCheckpointContext }, { createExecutionScopeStore }, { compactTurnMarker, prunePriorTurnMarkers }] = await Promise.all([
   loadRuntimeModule(root, "turn-tracker.js"),
   loadRuntimeModule(root, "turn-context.js"),
-  loadRuntimeModule(root, "execution-scope.js")
+  loadRuntimeModule(root, "execution-scope.js"),
+  loadRuntimeModule(root, "turn-marker.js")
 ]);
 const dir = path.join(root, ".task-tree-maintenance", "turns");
-await mkdir(dir, { recursive: true });
-const baseline = await snapshotWorkspace(root);
-let activeTree = { id: "method", title: "方法迭代", path: "task-tree.md" };
-try {
-  const registry = JSON.parse(await readFile(path.join(root, "task-trees.json"), "utf8"));
-  const contextTreeFile = String(input.execution_tree_file || '').replace(/\\/g, '/').replace(/^\.\//, '');
-  activeTree = registry.trees?.find((tree) => contextTreeFile && tree.path === contextTreeFile)
-    || registry.trees?.find((tree) => tree.id === registry.activeMethod) || activeTree;
-} catch {
-  // Single-tree projects use task-tree.md.
+const markerName = `${safe(input.session_id)}-${safe(input.turn_id)}.json`;
+// Supervision's Stop hook does not audit business artifacts. Scanning workers'
+// changing files here creates an expensive baseline with no consumer. Keep the
+// real tree context below and run all global/custom hooks normally.
+// Business turns baseline only the assigned tree and linked descendants.
+let baseline;
+if (!observer) {
+  await mkdir(dir, { recursive: true });
+  await prunePriorTurnMarkers(dir, `${safe(input.session_id)}-`, markerName);
+
 }
+const {resolveExecutionTree}=await loadRuntimeModule(root,'execution-tree-context.js');
+const activeTree=await resolveExecutionTree({projectRoot:root,
+  executionTreeFile:input.execution_tree_file||'',executionNodeId:input.execution_node_id||''});
 const activeTreePath = activeTree.path || "task-tree.md";
+if (!observer) baseline = await treeChangeIndex(root, { activeTreePath });
 let activeTreeMarkdown = "";
 try { activeTreeMarkdown = await readFile(path.join(root, activeTreePath), "utf8"); } catch { activeTreeMarkdown = ""; }
 const marker = {
@@ -81,9 +84,10 @@ const marker = {
   baseline,
   activeTreePath,
   activeTreeId: activeTree.id,
+  executionMode: input.execution_mode || '',
   activeTreeMarkdown
 };
-await writeFile(path.join(dir, `${safe(input.session_id)}-${safe(input.turn_id)}.json`), `${JSON.stringify(marker, null, 2)}\n`, "utf8");
+if (!observer) await writeFile(path.join(dir, markerName), `${JSON.stringify(compactTurnMarker(marker), null, 2)}\n`, "utf8");
 const scopeId = String(process.env.TASK_TREE_EXECUTION_SCOPE || "").trim();
 const executionScope = scopeId ? await createExecutionScopeStore({ projectRoot: root }).get(scopeId) : null;
 const nodes = activeTreeMarkdown

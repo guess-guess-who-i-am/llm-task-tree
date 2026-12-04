@@ -20,7 +20,7 @@ test('real IDE tool boundary rejects subtree-as-main and links correct subtree w
     let raw='';for await(const c of req)raw+=c;const body=JSON.parse(raw);seen.push(body);
     const text=body.messages.map(message=>typeof message.content==='string'?message.content:'').join('\n');
     if(body.tool_choice==='required'&&body.tools?.some(tool=>tool.function.name==='task_tree_continue_single')){
-      res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{message:{tool_calls:[{id:'fixture-mode',type:'function',function:{name:'task_tree_continue_single',arguments:JSON.stringify({reason:'定点工具边界验证，无独立交付分支',nextCheckpoint:'调用指定工具并核对真实回执'})}}]},finish_reason:'tool_calls'}]}));
+      res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{message:{tool_calls:[{id:'fixture-mode',type:'function',function:{name:'task_tree_continue_single',arguments:JSON.stringify({category:'tiny_mechanical',scope:'指定工具的一次定点回写',evidence:['夹具给定唯一节点字段及固定值'],reason:'定点工具边界验证，无独立交付分支',nextCheckpoint:'调用指定工具并核对真实回执'})}}]},finish_reason:'tool_calls'}]}));
       return;
     }
     if(body.tools?.some(tool=>tool.function.name==='completion_review_submit')){

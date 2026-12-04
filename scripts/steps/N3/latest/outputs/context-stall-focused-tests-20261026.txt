@@ -1,0 +1,460 @@
+TAP version 13
+# Subtest: governance reads cannot count as domain progress or leak arguments into persisted activity
+ok 1 - governance reads cannot count as domain progress or leak arguments into persisted activity
+  ---
+  duration_ms: 2.581125
+  type: 'test'
+  ...
+# Subtest: request accounting accumulates across rounds and retries, deduplicates receipts and keeps missing usage visible
+ok 2 - request accounting accumulates across rounds and retries, deduplicates receipts and keeps missing usage visible
+  ---
+  duration_ms: 0.811791
+  type: 'test'
+  ...
+# Subtest: actual model request records model and effort in branch progress
+ok 3 - actual model request records model and effort in branch progress
+  ---
+  duration_ms: 0.097209
+  type: 'test'
+  ...
+# Subtest: a yielded command is shown as running rather than a completed shell command
+ok 4 - a yielded command is shown as running rather than a completed shell command
+  ---
+  duration_ms: 0.102959
+  type: 'test'
+  ...
+# Subtest: execution strategy reasons and checkpoints remain traceable after normal output overwrites current activity
+ok 5 - execution strategy reasons and checkpoints remain traceable after normal output overwrites current activity
+  ---
+  duration_ms: 0.15375
+  type: 'test'
+  ...
+# Subtest: existing notification-only strategy messages preserve the complete decision without tool payloads
+ok 6 - existing notification-only strategy messages preserve the complete decision without tool payloads
+  ---
+  duration_ms: 0.09275
+  type: 'test'
+  ...
+# Subtest: branch compaction and retry activity are visible without copying summaries or reasoning
+ok 7 - branch compaction and retry activity are visible without copying summaries or reasoning
+  ---
+  duration_ms: 0.16975
+  type: 'test'
+  ...
+# Subtest: summary progress retains function timing and retry causes instead of hiding them behind compaction
+ok 8 - summary progress retains function timing and retry causes instead of hiding them behind compaction
+  ---
+  duration_ms: 0.142875
+  type: 'test'
+  ...
+# Subtest: delivery blockers persist visibly across model requests and clear only on actual resolution
+ok 9 - delivery blockers persist visibly across model requests and clear only on actual resolution
+  ---
+  duration_ms: 0.375625
+  type: 'test'
+  ...
+# Subtest: changing host investigation notices keeps accepted usage but still charges all new content
+ok 10 - changing host investigation notices keeps accepted usage but still charges all new content
+  ---
+  duration_ms: 13.53175
+  type: 'test'
+  ...
+# Subtest: a useful summary above its prose target is accepted when the actual handoff has capacity
+ok 11 - a useful summary above its prose target is accepted when the actual handoff has capacity
+  ---
+  duration_ms: 3.799583
+  type: 'test'
+  ...
+# Subtest: 270K worker window compacts history only above the 200K threshold
+ok 12 - 270K worker window compacts history only above the 200K threshold
+  ---
+  duration_ms: 49.598333
+  type: 'test'
+  ...
+# Subtest: default worker context follows the IDE 270K window and 200K compaction threshold
+ok 13 - default worker context follows the IDE 270K window and 200K compaction threshold
+  ---
+  duration_ms: 33.660333
+  type: 'test'
+  ...
+# Subtest: provider usage above the compaction threshold cannot bypass compression via accepted-pressure allowance
+ok 14 - provider usage above the compaction threshold cannot bypass compression via accepted-pressure allowance
+  ---
+  duration_ms: 25.892208
+  type: 'test'
+  ...
+# Subtest: automatic compaction keeps retrying transient summary failures without waiting for input growth
+ok 15 - automatic compaction keeps retrying transient summary failures without waiting for input growth
+  ---
+  duration_ms: 1768.642958
+  type: 'test'
+  ...
+# Subtest: mandatory compaction ends with a resumable error after repeated summary API failures
+ok 16 - mandatory compaction ends with a resumable error after repeated summary API failures
+  ---
+  duration_ms: 759.9795
+  type: 'test'
+  ...
+# Subtest: a rejected summary input shrinks transport pieces without losing Unicode or source tails
+ok 17 - a rejected summary input shrinks transport pieces without losing Unicode or source tails
+  ---
+  duration_ms: 6.010958
+  type: 'test'
+  ...
+# Subtest: an oversized rolling memory is condensed before retrying the failed delta
+ok 18 - an oversized rolling memory is condensed before retrying the failed delta
+  ---
+  duration_ms: 10.059541
+  type: 'test'
+  ...
+# Subtest: forced provider recovery: improving oversized drafts continue semantic repair rather than stopping at two attempts
+ok 19 - forced provider recovery: improving oversized drafts continue semantic repair rather than stopping at two attempts
+  ---
+  duration_ms: 1.089291
+  type: 'test'
+  ...
+# Subtest: forced provider recovery: consecutive over-budget summaries progressively tighten the semantic target while preserving complete drafts
+ok 20 - forced provider recovery: consecutive over-budget summaries progressively tighten the semantic target while preserving complete drafts
+  ---
+  duration_ms: 1.314625
+  type: 'test'
+  ...
+# Subtest: first summary target leaves headroom for byte-budget variance without a repair request
+ok 21 - first summary target leaves headroom for byte-budget variance without a repair request
+  ---
+  duration_ms: 1.10625
+  type: 'test'
+  ...
+# Subtest: forced provider recovery: transient summary retries retain the semantic target until actual oversized output supplies feedback
+ok 22 - forced provider recovery: transient summary retries retain the semantic target until actual oversized output supplies feedback
+  ---
+  duration_ms: 503.056459
+  type: 'test'
+  ...
+# Subtest: mandatory compaction retains successful pieces across exhausted transient summary requests
+ok 23 - mandatory compaction retains successful pieces across exhausted transient summary requests
+  ---
+  duration_ms: 761.104042
+  type: 'test'
+  ...
+# Subtest: user stop interrupts mandatory summary recovery backoff without committing partial memory
+ok 24 - user stop interrupts mandatory summary recovery backoff without committing partial memory
+  ---
+  duration_ms: 4.092958
+  type: 'test'
+  ...
+# Subtest: oversize Chinese summaries are re-condensed from the draft with an explicit byte budget, not regenerated from raw history
+ok 25 - oversize Chinese summaries are re-condensed from the draft with an explicit byte budget, not regenerated from raw history
+  ---
+  duration_ms: 2.477042
+  type: 'test'
+  ...
+# Subtest: accepted input usage prevents false handoffs while new tool data is still counted conservatively
+ok 26 - accepted input usage prevents false handoffs while new tool data is still counted conservatively
+  ---
+  duration_ms: 40.037167
+  type: 'test'
+  ...
+# Subtest: usage accounting cannot transfer across models, tools or edited prefix content
+ok 27 - usage accounting cannot transfer across models, tools or edited prefix content
+  ---
+  duration_ms: 6.341166
+  type: 'test'
+  ...
+# Subtest: changed tools and real capacity rejection invalidate accepted usage credit
+ok 28 - changed tools and real capacity rejection invalidate accepted usage credit
+  ---
+  duration_ms: 6.398166
+  type: 'test'
+  ...
+# Subtest: accepted request accounting survives explicitly identified temporary strategy tails and tool subsets
+ok 29 - accepted request accounting survives explicitly identified temporary strategy tails and tool subsets
+  ---
+  duration_ms: 7.007958
+  type: 'test'
+  ...
+# Subtest: an invalid declared persistent prefix cannot acquire accepted usage credit
+ok 30 - an invalid declared persistent prefix cannot acquire accepted usage credit
+  ---
+  duration_ms: 0.493375
+  type: 'test'
+  ...
+# Subtest: accepted over-configured input gets bounded growth room instead of a handoff on every tool turn
+ok 31 - accepted over-configured input gets bounded growth room instead of a handoff on every tool turn
+  ---
+  duration_ms: 119.038583
+  type: 'test'
+  ...
+# Subtest: accepted over-configured growth allowance cannot cross rule, request, tool or model changes
+ok 32 - accepted over-configured growth allowance cannot cross rule, request, tool or model changes
+  ---
+  duration_ms: 52.111417
+  type: 'test'
+  ...
+# Subtest: branch history is compacted even when immutable rules and current instructions exceed the local soft target
+ok 33 - branch history is compacted even when immutable rules and current instructions exceed the local soft target
+  ---
+  duration_ms: 4.923459
+  type: 'test'
+  ...
+# Subtest: new accepted usage cannot make an earlier fixed-floor deferral hide growing branch history
+ok 34 - new accepted usage cannot make an earlier fixed-floor deferral hide growing branch history
+  ---
+  duration_ms: 7.346625
+  type: 'test'
+  ...
+# Subtest: summary retries the failed piece once with old memory intact and commits only success
+ok 35 - summary retries the failed piece once with old memory intact and commits only success
+  ---
+  duration_ms: 255.205083
+  type: 'test'
+  ...
+# Subtest: short context is unchanged and makes no summary request
+ok 36 - short context is unchanged and makes no summary request
+  ---
+  duration_ms: 0.3045
+  type: 'test'
+  ...
+# Subtest: malformed persisted coverage cannot remove any raw dialogue or be silently reused
+ok 37 - malformed persisted coverage cannot remove any raw dialogue or be silently reused
+  ---
+  duration_ms: 8.539666
+  type: 'test'
+  ...
+# Subtest: ordinary turns inside capacity never generate a handoff, including above the old 70% trigger
+ok 38 - ordinary turns inside capacity never generate a handoff, including above the old 70% trigger
+  ---
+  duration_ms: 0.466709
+  type: 'test'
+  ...
+# Subtest: successive handoffs advance durable coverage and pass only the old memory plus new delta
+ok 39 - successive handoffs advance durable coverage and pass only the old memory plus new delta
+  ---
+  duration_ms: 5.849416
+  type: 'test'
+  ...
+# Subtest: mid-turn handoff persists a dialogue boundary but never stores raw tool payloads
+ok 40 - mid-turn handoff persists a dialogue boundary but never stores raw tool payloads
+  ---
+  duration_ms: 7.027792
+  type: 'test'
+  ...
+# Subtest: a protected earlier user request remains raw after restart while later covered turns stay omitted
+ok 41 - a protected earlier user request remains raw after restart while later covered turns stay omitted
+  ---
+  duration_ms: 4.264458
+  type: 'test'
+  ...
+# Subtest: an attachment-altered model projection cannot partially apply an archive checkpoint
+ok 42 - an attachment-altered model projection cannot partially apply an archive checkpoint
+  ---
+  duration_ms: 3.75175
+  type: 'test'
+  ...
+# Subtest: a failed optional summary only defers stable pressure, not a later large tool result
+ok 43 - a failed optional summary only defers stable pressure, not a later large tool result
+  ---
+  duration_ms: 3.715208
+  type: 'test'
+  ...
+# Subtest: optional summary failure preserves exact context and defers further soft attempts until hard pressure
+ok 44 - optional summary failure preserves exact context and defers further soft attempts until hard pressure
+  ---
+  duration_ms: 1.486541
+  type: 'test'
+  ...
+# Subtest: empty summaries remain cancellable without committing partial cache
+ok 45 - empty summaries remain cancellable without committing partial cache
+  ---
+  duration_ms: 1755.111417
+  type: 'test'
+  ...
+# Subtest: identical oversized summary drafts cannot trap a worker in an infinite repair loop
+ok 46 - identical oversized summary drafts cannot trap a worker in an infinite repair loop
+  ---
+  duration_ms: 1.205292
+  type: 'test'
+  ...
+# Subtest: summary capacity rejection cannot retry an indivisible fragment forever
+ok 47 - summary capacity rejection cannot retry an indivisible fragment forever
+  ---
+  duration_ms: 0.307667
+  type: 'test'
+  ...
+# Subtest: million-scale history has no total-length ceiling and every transport fragment is consumed
+ok 48 - million-scale history has no total-length ceiling and every transport fragment is consumed
+  ---
+  duration_ms: 249.895583
+  type: 'test'
+  ...
+# Subtest: summary preserves current request, instructions and complete latest tool group; never mutates history
+ok 49 - summary preserves current request, instructions and complete latest tool group; never mutates history
+  ---
+  duration_ms: 2.968916
+  type: 'test'
+  ...
+# Subtest: large messages are fully consumed across chunks, including their final characters
+ok 50 - large messages are fully consumed across chunks, including their final characters
+  ---
+  duration_ms: 6.331042
+  type: 'test'
+  ...
+# Subtest: saved summary is reusable after restart, but an edited history invalidates it
+ok 51 - saved summary is reusable after restart, but an edited history invalidates it
+  ---
+  duration_ms: 5.840375
+  type: 'test'
+  ...
+# Subtest: failed compaction and oversized current request do not discard or silently truncate messages
+ok 52 - failed compaction and oversized current request do not discard or silently truncate messages
+  ---
+  duration_ms: 9.071875
+  type: 'test'
+  ...
+# Subtest: images count as vision inputs, not millions of textual Base64 tokens
+ok 53 - images count as vision inputs, not millions of textual Base64 tokens
+  ---
+  duration_ms: 0.079541
+  type: 'test'
+  ...
+# Subtest: soft pressure does not summarize when the indivisible latest tool group alone stays above the soft target
+ok 54 - soft pressure does not summarize when the indivisible latest tool group alone stays above the soft target
+  ---
+  duration_ms: 2.798
+  type: 'test'
+  ...
+# Subtest: an oversized latest tool receipt is summarized and execution can continue without replaying its completed write
+ok 55 - an oversized latest tool receipt is summarized and execution can continue without replaying its completed write
+  ---
+  duration_ms: 3.231708
+  type: 'test'
+  ...
+# Subtest: several latest completed tool receipts recover as one valid tool group when their combined size exceeds capacity
+ok 56 - several latest completed tool receipts recover as one valid tool group when their combined size exceeds capacity
+  ---
+  duration_ms: 2.135292
+  type: 'test'
+  ...
+# Subtest: latest tool recovery keeps reasoning verbatim, never caches ephemeral receipt text, and is atomic on failure or cancellation
+ok 57 - latest tool recovery keeps reasoning verbatim, never caches ephemeral receipt text, and is atomic on failure or cancellation
+  ---
+  duration_ms: 4.024166
+  type: 'test'
+  ...
+# Subtest: an unfinished tool group cannot be condensed and capacity estimation alone cannot reject pinned rules or images
+ok 58 - an unfinished tool group cannot be condensed and capacity estimation alone cannot reject pinned rules or images
+  ---
+  duration_ms: 1.645625
+  type: 'test'
+  ...
+# Subtest: provider-forced recovery shrinks huge latest results above an immutable fixed floor
+ok 59 - provider-forced recovery shrinks huge latest results above an immutable fixed floor
+  ---
+  duration_ms: 8.5955
+  type: 'test'
+  ...
+# Subtest: a rejected derived memory can be condensed again without new history or losing durable coverage
+ok 60 - a rejected derived memory can be condensed again without new history or losing durable coverage
+  ---
+  duration_ms: 3.677042
+  type: 'test'
+  ...
+# Subtest: summary transport includes escaping and rolling memory in its budget without dropping Windows path data
+ok 61 - summary transport includes escaping and rolling memory in its budget without dropping Windows path data
+  ---
+  duration_ms: 33.1915
+  type: 'test'
+  ...
+# Subtest: request diagnostics retain offered tool names and phase, not arguments or report bodies
+ok 62 - request diagnostics retain offered tool names and phase, not arguments or report bodies
+  ---
+  duration_ms: 8.963792
+  type: 'test'
+  ...
+# Subtest: scheduling evidence keeps modes and actual intervals without command or decision bodies
+ok 63 - scheduling evidence keeps modes and actual intervals without command or decision bodies
+  ---
+  duration_ms: 4.212625
+  type: 'test'
+  ...
+# Subtest: durable diagnostic events identify a stalled request and failed tool without storing bodies or hashes
+ok 64 - durable diagnostic events identify a stalled request and failed tool without storing bodies or hashes
+  ---
+  duration_ms: 2.738584
+  type: 'test'
+  ...
+# Subtest: append is ordered across flushes and resumed instances; detailed diagnostics can be disabled without deleting old evidence
+ok 65 - append is ordered across flushes and resumed instances; detailed diagnostics can be disabled without deleting old evidence
+  ---
+  duration_ms: 4.999667
+  type: 'test'
+  ...
+# Subtest: model attempts, summaries and continuation causes retain numeric timings, not response bodies
+ok 66 - model attempts, summaries and continuation causes retain numeric timings, not response bodies
+  ---
+  duration_ms: 2.277041
+  type: 'test'
+  ...
+# Subtest: diagnostic storage errors are reported once and never fail execution
+ok 67 - diagnostic storage errors are reported once and never fail execution
+  ---
+  duration_ms: 1.672833
+  type: 'test'
+  ...
+# Subtest: delivery diagnostics retain typed stall codes without copying reports or file contents
+ok 68 - delivery diagnostics retain typed stall codes without copying reports or file contents
+  ---
+  duration_ms: 1.726083
+  type: 'test'
+  ...
+# Subtest: delegation failures retain typed codes and stages without candidate or decision bodies
+ok 69 - delegation failures retain typed codes and stages without candidate or decision bodies
+  ---
+  duration_ms: 2.3345
+  type: 'test'
+  ...
+# Subtest: duplicate large reads retain one exact current receipt, not repeated file bodies or lossy summaries
+ok 70 - duplicate large reads retain one exact current receipt, not repeated file bodies or lossy summaries
+  ---
+  duration_ms: 4.960875
+  type: 'test'
+  ...
+# Subtest: different results, small receipts and a lone read remain exact; projections never invent content after compaction
+ok 71 - different results, small receipts and a lone read remain exact; projections never invent content after compaction
+  ---
+  duration_ms: 2.441333
+  type: 'test'
+  ...
+# Subtest: small receipts and non-command data keep their exact inline representation
+ok 72 - small receipts and non-command data keep their exact inline representation
+  ---
+  duration_ms: 4.254125
+  type: 'test'
+  ...
+# Subtest: multi-megabyte failures preserve both streams, full receipt, Unicode tails and Hook metadata
+ok 73 - multi-megabyte failures preserve both streams, full receipt, Unicode tails and Hook metadata
+  ---
+  duration_ms: 71.99575
+  type: 'test'
+  ...
+# Subtest: parallel output archives never overwrite one another
+ok 74 - parallel output archives never overwrite one another
+  ---
+  duration_ms: 12.673084
+  type: 'test'
+  ...
+# Subtest: an archive storage failure retains the entire inline output instead of retrying a command or losing data
+ok 75 - an archive storage failure retains the entire inline output instead of retrying a command or losing data
+  ---
+  duration_ms: 2.152666
+  type: 'test'
+  ...
+1..75
+# tests 75
+# suites 0
+# pass 75
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 6639.329083

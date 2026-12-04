@@ -64,6 +64,11 @@ const PLANNER_MODEL = String(process.env.TASK_TREE_PLANNER_MODEL || "gpt-6.1-sol
 const PLANNER_REASONING_EFFORT = String(process.env.TASK_TREE_PLANNER_REASONING_EFFORT || "low").trim();
 const WORKER_HANDOFF_PATH = ".task-tree-context/handoff.json";
 const CONTEXT_POLICIES = new Set(["reuse", "new", "selected"]);
+// How long a branch keeps retrying after an account-side quota or
+// authentication block while the user repairs it. Probing costs one rejected
+// request per cooldown; the bound stops a forgotten branch from occupying the
+// run indefinitely.
+const PROVIDER_ACCOUNT_RECOVERY_MS = 30 * 60 * 1000;
 const retainedRepairReceipt=receipt=>({workspacePath:receipt.workspacePath,role:'repair-worker',taskId:receipt.taskId,
   sourceTaskId:receipt.sourceTaskId,issueIds:receipt.issueIds,status:receipt.status,attempt:receipt.attempt,
   baseCommit:receipt.baseCommit,commit:receipt.commit,changedFiles:receipt.changedFiles,candidatePath:receipt.candidatePath});
@@ -447,6 +452,7 @@ const PLANNER_OUTPUT_SCHEMA = {
   properties: {
     summary: { type: "string", minLength: 1 },
     sharedContract: { type: 'string' },
+    ensureSourceTreeDelivery: {type:'boolean',description:'仅在用户本轮要求把最终成果写回当前来源节点时为 true。'},
     acceptanceCriteria: JOB_DELIVERY_PROPERTIES.acceptanceCriteria,
     coverage: {
       type: "array",
@@ -1168,8 +1174,9 @@ export function buildPlannerPrompt(markdown, objective = "", history = [], treeS
     ALLOCATION_GUIDANCE,
     CONTENT_TREE_OWNERSHIP,
     "覆盖：把本轮每个明确目标或验收条件写进 coverage，映射到真正交付该能力的 taskId；研究或中间文件不是能力完成。",
-    "粒度：一步对应一个用户可观察的结果，太小会拖慢、太大必跳步；按最终成果和耦合关系分组，不按文件数平均；独立成果可用 task_tree_compare_execution 的 partition生成平衡分组，与一人整体方案比较；把选定分组逐项转成jobs，各支自己查证、实现、测试并回写最终节点。已就绪的独立成果可与等待链并行。",
-    "字段：title 用简短中文，purpose 写这一步服务用户的哪个最终结果、为什么必须有它、成功时用户能看到什么；instruction 写清输入、成果、边界、完成依据和回写节点，并说清现状与目标的具体差距，避免只有“研究/优化/完善”这类没有判据的说法；为实际文件或树改动填 deliverables（path、mode、可选的 nodeIds），只读论证不必造文件。acceptanceCriteria 写可观察的业务完成依据。",
+    '仅在用户要求将本轮最终成果写回当前来源节点时设置 ensureSourceTreeDelivery=true。选中节点作为上下文不等于要求写回；其他明确要求的树文件或节点放进实际责任人的 deliverables。',
+    "粒度：一步对应一个用户可观察的结果，太小会拖慢、太大必跳步；按最终成果和耦合关系分组，不按文件数平均；独立成果可用 task_tree_compare_execution 的 partition生成平衡分组，与一人整体方案比较；把选定分组逐项转成jobs，各支自己查证、实现、测试并直接交付。已就绪的独立成果可与等待链并行。",
+    "字段：title 用简短中文，purpose 写这一步服务用户的哪个最终结果、为什么必须有它、成功时用户能看到什么；instruction 写清输入、成果、边界和完成依据，并说清现状与目标的具体差距，避免只有“研究/优化/完善”这类没有判据的说法；为实际文件或树改动填 deliverables（path、mode、可选的 nodeIds），只读论证不必造文件。acceptanceCriteria 写可观察的业务完成依据。",
     "依赖：真实产物依赖用 inputPaths + dependsOn 指向本轮生产者的 taskId，生产者在 deliverables 声明同一路径；非文件型强依赖写 dependencyReason。已有输入不必等待重新生产，泛泛的“先研究再实现”不构成依赖。",
     "边界：只拆本轮目标直接需要的交付物；writeSet 只是提示，可重叠，可包含 task-tree.md、项目元数据和任务明确要求的外部路径。删除或移动已有文件时在 deliverables 声明旧路径。job.nodeId 必须是来源树中已存在的节点。",
     "共享接口：sharedContract 只补用户未定的跨分支调用形状、字段和失败语义，不改写已明确接口或示例；相同原文发给全部 Worker。",
@@ -1515,6 +1522,7 @@ function normalizePlan(output, markdown, objective = "", { minimum = 1, availabl
   return {
     summary: String(parsed.summary || "自动生成的并行计划").trim(),
     sharedContract: String(parsed.sharedContract || ''),
+    ...(parsed.ensureSourceTreeDelivery===true?{ensureSourceTreeDelivery:true}:{}),
     acceptanceCriteria: normalizeDeliveryContract({acceptanceCriteria:parsed.acceptanceCriteria}).acceptanceCriteria,
     jobs,
     coverage: Array.isArray(parsed.coverage) ? parsed.coverage : [],
@@ -1859,11 +1867,16 @@ export function createParallelCodexCoordinator({
     // Headers alone, failed rounds and responses begun before a newer outage
     // must leave the current fault intact. Queued siblings keep their resume
     // checkpoints until their own pending request has been consumed.
-    if(job.failure?.providerFailureKind==='availability'&&afterFault(job.failure)){
+    // Any complete round after a provider fault is recovery evidence, quota
+    // and authentication included: the account was repaired and the branch is
+    // working again, so the stale "额度不足/鉴权失效" record must not keep
+    // describing a run that has already recovered.
+    if(job.failure?.providerFailureKind&&afterFault(job.failure)){
       delete job.failure;delete job.retryReason;job.error='';
     }
-    if(run.providerFailure?.kind==='availability'&&afterFault(run.providerFailure)){
+    if(run.providerFailure?.kind&&afterFault(run.providerFailure)){
       delete run.providerFailure;
+      delete run.providerRecoveryUntil;
       event(run,'provider_execution_recovered',{taskId:job.taskId});
       wakeups.get(run.id)?.();
     }
@@ -2618,7 +2631,10 @@ export function createParallelCodexCoordinator({
       if(createdWorker&&seededFiles.length){
         // This is before model execution. Do not redefine the base of a dirty
         // resumed worker: its existing report is already an output to preserve.
-        job.sourceCommit=await workspace.seedWorkerBaseline(job.workerPath,job.sourceCommit,seededFiles);
+        job.sourceBaselineCheckpoint=await workspace.seedWorkerBaseline(job.workerPath,job.sourceCommit,seededFiles,{
+          owner:`${run.id}/${job.taskId}/baseline`,signal:workerSignal
+        });
+        job.sourceCommit=job.sourceBaselineCheckpoint.commit;
         event(run,'worker_execution_inputs_seeded',{taskId:job.taskId,files:seededFiles,sourceCommit:job.sourceCommit});
         await persist(run);
       }
@@ -2762,6 +2778,9 @@ export function createParallelCodexCoordinator({
         initialToolCalls: [{ id: `host-node-${randomUUID()}`, type: 'function', function: { name: 'task_tree_node', arguments: JSON.stringify({ nodeId: contextNodeId }) } }],
         executionCheckpointKey:JSON.stringify([run.id,job.taskId,job.contextGeneration]),
         resumeExecutionRequest:Boolean(job.resumeAfterRestart && ['availability','quota','authentication'].includes(job.failure?.providerFailureKind)),
+        // An explicit resume of a quota/auth block must reach the provider
+        // even though a cooldown recorded before the repair still stands.
+        resumeProviderKind:job.resumeAfterRestart?String(job.failure?.providerFailureKind||''):'',
         threadId: job.contextSource === "codex" ? "" : (job.contextThreadId || ""),
         forkThreadId: job.contextSource === "codex" ? (job.contextThreadId || "") : "",
         forceNewThread: rotateContext,
@@ -2934,10 +2953,21 @@ export function createParallelCodexCoordinator({
         run.providerFailure={code:error.code,message:error.message,kind:error.providerFailureKind,retryAt:error.retryAt,at:new Date().toISOString()};
         event(run,'provider_execution_blocked',{taskId:job.taskId,...run.providerFailure});
       }
-      if(error.providerFailureKind==='availability'&&Number.isFinite(error.retryAt)&&!executionOptions.get(run.id)?.signal?.aborted){
+      // A quota or authentication block is repaired on the account side, not
+      // in the branch. Requeue the job so it resumes by itself when the
+      // channel answers again, instead of making the user click resume for
+      // every branch. The wait is bounded; after the bound the branch stops
+      // with its workspaces preserved and can still be resumed on demand.
+      const accountRecovery=['quota','authentication'].includes(error.providerFailureKind);
+      if(accountRecovery&&!run.providerRecoveryUntil)run.providerRecoveryUntil=Date.now()+PROVIDER_ACCOUNT_RECOVERY_MS;
+      const waitingForAccount=accountRecovery&&Date.now()<run.providerRecoveryUntil;
+      if((error.providerFailureKind==='availability'||waitingForAccount)
+        &&Number.isFinite(error.retryAt)&&!executionOptions.get(run.id)?.signal?.aborted){
         job.status='queued';job.retryReason=error.message;job.resumeAfterRestart=true;
-        job.activity={label:'模型通道暂时不可用，等待冷却后恢复原会话',at:new Date().toISOString()};
-        event(run,'provider_recovery_scheduled',{taskId:job.taskId,retryAt:error.retryAt});
+        const quota=error.providerFailureKind==='quota';
+        job.activity={label:quota?'模型通道账户额度不足，等待恢复后自动继续':error.providerFailureKind==='authentication'
+          ?'模型通道鉴权失效，等待恢复后自动继续':'模型通道暂时不可用，等待冷却后恢复原会话',at:new Date().toISOString()};
+        event(run,'provider_recovery_scheduled',{taskId:job.taskId,retryAt:error.retryAt,kind:error.providerFailureKind});
         return;
       }
       const recovery=recoveryDecision(job,error,{aborted:executionOptions.get(run.id)?.signal?.aborted});
@@ -3475,7 +3505,13 @@ export function createParallelCodexCoordinator({
             job.status='paused';
             queued.delete(taskId);continue;
           }
-          if(run.providerFailure&&run.providerFailure.kind!=='availability'){
+          // A quota or authentication fault that is still being repaired keeps
+          // its branches queued and retrying instead of ending them, so no one
+          // has to click resume per branch once the account works again.
+          const recovering=run.providerFailure?.kind==='availability'
+            ||['quota','authentication'].includes(run.providerFailure?.kind)
+              &&Date.now()<Number(run.providerRecoveryUntil||0);
+          if(run.providerFailure&&!recovering){
             job.status='blocked';job.error='共享模型账户不可用；未启动此分支，成果保留，处理账户后恢复原任务';
             job.failure={code:'MODEL_PROVIDER_BLOCKED',stage:'model-request',message:job.error};
             queued.delete(taskId);event(run,'provider_execution_blocked',{taskId,message:job.error});continue;
@@ -3491,7 +3527,7 @@ export function createParallelCodexCoordinator({
         const ready = [...queued].filter((taskId) => {
           const job=byId.get(taskId);
           return !dependencyEdits.get(run.id)?.has(taskId)
-            && !(run.providerFailure?.kind==='availability'&&Date.now()<run.providerFailure.retryAt)
+            && !(run.providerFailure?.kind&&Date.now()<run.providerFailure.retryAt)
             && !(job.deliveryRole==='source-tree-summary'&&additions.get(run.id)?.size)
             && job.dependsOn.every((id) => byId.get(id)?.status === "completed");
         });
@@ -3542,7 +3578,7 @@ export function createParallelCodexCoordinator({
             .then(() => { void schedulePeerRelay().catch(() => {}); return taskId; });
           active.set(taskId, promise);
         }
-        const providerCooling=run.providerFailure?.kind==='availability'&&Date.now()<run.providerFailure.retryAt;
+        const providerCooling=run.providerFailure?.kind&&Date.now()<run.providerFailure.retryAt;
         if (!active.size && queued.size && !additions.get(run.id)?.size && !run.jobs.some(job=>job.status==='paused')&&!providerCooling) {
           for (const taskId of queued) {
             const job = byId.get(taskId);
@@ -3889,6 +3925,7 @@ export function createParallelCodexCoordinator({
         history: run.goal.history, treeSummary
       });
       run.sharedContract = plan.sharedContract;
+      run.ensureSourceTreeDelivery ||= plan.ensureSourceTreeDelivery===true;
       const sourceNodeId=run.sourceSelection?.nodeId||run.goal?.stageNodeId;
       const sourceLocation=run.ensureSourceTreeDelivery?await findLinkedTreeNode({projectRoot,treeFile:source.tree.path,markdown:source.markdown},sourceNodeId):null;
       if(run.ensureSourceTreeDelivery&&!sourceLocation)throw Object.assign(new Error(`选中来源树中不存在节点：${source.tree.path} · ${sourceNodeId}；请刷新节点后执行。`),{code:'SOURCE_TREE_NODE_NOT_FOUND',stage:'source-tree-delivery'});
@@ -4379,6 +4416,7 @@ export function createParallelCodexCoordinator({
         }
         if(workspace.releaseCheckpoint)for(const job of run.jobs){
           await workspace.releaseCheckpoint(job.workspaceCheckpoint);
+          await workspace.releaseCheckpoint(job.sourceBaselineCheckpoint);
           await workspace.releaseCheckpoint(job.dependencyRefreshCheckpoint);
           await workspace.releaseCheckpoint(job.workerDelivery);
         }
@@ -4860,11 +4898,25 @@ export function createParallelCodexCoordinator({
     async recoverInterrupted({ownedRunIds=new Set()}={}) {
       const files=await readdir(runsDir).catch(error=>{if(error.code==='ENOENT')return [];throw error;});
       for(const file of files)if(file.endsWith('.json')&&file!=='context-index.json'){
-        const run=await load(file.slice(0,-5));
-        if(!run?.id||!Array.isArray(run.jobs)||ownedRunIds.has(run.id))continue;
-        await recoverAbandonedPlan(run);
-        await recoverAbandonedExecution(run);
-        await recoverAcceptedFinalization(run);
+        try {
+          const run=await load(file.slice(0,-5));
+          if(!run?.id||!Array.isArray(run.jobs)||ownedRunIds.has(run.id))continue;
+          // Jobs that survived a process restart with status=running/preparing and
+          // resumeAfterRestart=true have no live worker. Reset them to queued so the
+          // execution loop re-dispatches them instead of leaving them stuck.
+          const orphanedJobs=run.jobs.filter(j=>['running','preparing'].includes(j.status)&&j.resumeAfterRestart);
+          if(orphanedJobs.length&&!pending.has(run.id)){
+            for(const job of orphanedJobs){job.status='queued';}
+            event(run,'orphaned_jobs_reset_on_startup',{count:orphanedJobs.length,taskIds:orphanedJobs.map(j=>j.taskId)});
+            await persist(run);
+          }
+          await recoverAbandonedPlan(run);
+          await recoverAbandonedExecution(run);
+          await recoverAcceptedFinalization(run);
+        } catch(error) {
+          // A single corrupt or missing run file must not abort recovery of all others.
+          console.error(`[recoverInterrupted] skipped ${file}: ${error.message}`);
+        }
       }
     },
     async stopActive(reason) {
@@ -4923,6 +4975,8 @@ export function createParallelCodexCoordinator({
         // resume() queues the selected dependency closure in the original run.
         // Its next persisted checkpoint contains both the control receipt and
         // queue state, so a response retry cannot schedule duplicate execution.
+        // Orphaned running jobs (coordinator died, no live worker) also route
+        // through resume so the branch is re-queued and re-dispatched.
         await this.resume(id,{taskIds:[taskId]});
         return {run:publicRun(run),job:{...publicJob(job,run.jobs),controls:agentControls(run,job)}};
       }

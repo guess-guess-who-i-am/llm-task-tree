@@ -1,0 +1,13 @@
+{
+  "sourceTree": {
+    "id": "method",
+    "title": "方法迭代",
+    "path": "task-tree.md"
+  },
+  "taskId": "integration",
+  "sourceNodeId": "N1",
+  "title": "整合分支",
+  "instruction": "完成整合部分",
+  "branchContext": "【任务树分支上下文：摘要优先】\n根目标：每次自动规划都要并行完成目标\n当前阶段（N1）：拆成多个可执行分支\n本轮目标：自动完成当前目标\n本分支来源节点：N1\n主树地图摘要（由最新文件生成；不含折叠后代）：\n{\"schema\":\"task-tree-summary/v1\",\"treeId\":\"method\",\"treePath\":\"task-tree.md\",\"graphState\":{\"current\":\"N1\",\"next\":\"N1\"},\"nodes\":[{\"id\":\"ROOT\",\"title\":\"自动并行\",\"fields\":{\"Problem\":\"每次自动规划都要并行完成目标\"}},{\"id\":\"N1\",\"title\":\"当前阶段\",\"fields\":{\"Problem\":\"拆成多个可执行分支\"}}],\"edges\":[],\"readPolicy\":\"摘要只含主树地图及折叠根当前状态，不展开子树后代。需要细节时用 task_tree_read 读取完整主树，或 task_tree_subtree(action=read,path) 读取指定子树。\",\"generatedAt\":\"2026-10-21T07:30:36.724Z\",\"sources\":[{\"path\":\"task-tree.md\",\"sha256\":\"849d6a24937386da3c3bc70f833bcf702fd2f3609f27c9cdb57d47dd1d8409fe\"}],\"fingerprint\":\"bc8a20cc755d09339a1d570934d459661fe8223ea98c3e919079e646ee06b8fe\",\"mainBytes\":199,\"snapshotPath\":\".task-tree-maintenance/tree-summaries/f3ad6b93bc40cebdd56f394d96f08d1eebe0619a85c485627fe6f1114edb1642.json\"}\n最近运行索引（完整结果按需从共享运行元数据读取，不重复投入历史正文）：\n[]\n按需展开：task_tree_read 读完整主树；task_tree_node(nodeId) 读指定节点；task_tree_subtree(action=read,path) 读指定子树。整文件写入前先读取最新原文，字段补丁无需读全部。\n",
+  "dependsOn": []
+}

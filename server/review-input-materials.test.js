@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {lstat,mkdir,mkdtemp,readFile,readlink,rm,stat,symlink,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {registerReviewInputs,captureReviewInputs,materializeReviewInputs,reviewRequiredInputPaths,REVIEW_INPUTS_TOOL} from './review-input-materials.js';
+import {registerReviewInputs,captureReviewInputs,materializeReviewInputs,reviewRequiredInputPaths,classifyMissingReviewInputs,REVIEW_INPUTS_TOOL} from './review-input-materials.js';
 
 test('review repair recovers only explicitly named handoff paths from older prose receipts',()=>{
   assert.deepEqual(reviewRequiredInputPaths([
@@ -15,6 +15,15 @@ test('review repair recovers only explicitly named handoff paths from older pros
     issues:[{id:'F1',problem:'所需聊天输入未交接'}],
     evidence:['候选记录显示 intake/normalized/wechat 未交接']
   }),['intake/normalized/wechat']);
+});
+
+test('missing implementation outputs are repair targets while external input paths stay blockers',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'review-path-classification-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await mkdir(path.join(root,'codex-memory-preview/app'),{recursive:true});
+  await writeFile(path.join(root,'codex-memory-preview/app/cli.js'),'export const cli=true;');
+  const result=await classifyMissingReviewInputs(root,['codex-memory-preview/app/app.js','intake/corpus.txt']);
+  assert.deepEqual(result,{artifactPaths:['codex-memory-preview/app/app.js'],sourcePaths:['intake/corpus.txt']});
 });
 
 async function fixture(t) {

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { dialogueMessages, dialogueHasRunOutput } from './dialogue-state.js';
+import {integratedDeliveryView} from './delivery-presentation.js';
 
 export function reviseUserMessage(messages, index, content, attachments) {
   const history = dialogueMessages(messages);
@@ -16,7 +17,7 @@ export function reviseUserMessage(messages, index, content, attachments) {
 }
 
 export function dialogueSnapshot(conversation, run) {
-  const messages = dialogueMessages(conversation?.messages || run?.messages);
+  const messages = dialogueMessages(integratedDeliveryView({...run,messages:conversation?.messages || run?.messages}).messages);
   const partial = String(run?.streams?.agentMessage?.text || run?.output || '');
   if (['starting', 'running', 'stopping'].includes(run?.status) && partial.trim() && !dialogueHasRunOutput(messages,{...run,output:partial}))
     messages.push({ role: 'assistant', content: partial,...(run.presentation?{presentation:run.presentation}:{}) });

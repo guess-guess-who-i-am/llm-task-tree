@@ -7,7 +7,7 @@ test('main panel polls through final checking and preserves cleanup polling',asy
   const source=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
   const context=vm.createContext({});
   vm.runInContext(source.slice(source.indexOf('function parallelRunTerminal('),source.indexOf('function parallelPollDelay(')),context);
-  for(const status of ['planning','queued','preparing','running','applying','checking'])assert.equal(context.parallelRunNeedsPolling({status}),true,status);
+  for(const status of ['planning','queued','preparing','running','paused','applying','checking'])assert.equal(context.parallelRunNeedsPolling({status}),true,status);
   assert.equal(context.parallelRunNeedsPolling({status:'accepted',result:{cleanup:{status:'running'}}}),true);
   for(const status of ['failed','stopped','accepted'])assert.equal(context.parallelRunNeedsPolling({status}),false);
 });
@@ -25,10 +25,12 @@ test('agent panel requests progress plus only selected full detail, switches ter
   const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
   const full='完整正文😀'.repeat(6000);
   let status='running';
-  const jobs=[{taskId:'a',status:'running',title:'甲'},{taskId:'b',status:'completed',title:'乙'}];
+  const jobs=[{taskId:'a',status:'running',title:'甲',modelUsage:{requests:3,reportedRequests:2,inputTokens:220,outputTokens:20},deliveryActivity:{status:'waiting',message:'交付暂停模型请求：test.js缺少测试'}},{taskId:'b',status:'completed',title:'乙'},
+    {taskId:'parent',status:'delegated',splitChildren:['a','b'],deliveryStatus:'waiting',title:'父协调者'}];
   const fetch=async(url,options)=>{
     requests.push(url);
     if(options?.method==='POST')return {ok:true,json:async()=>({run:{id:'run',status,jobs:jobs.map(job=>({...job,output:full}))}})};
+    if(url.includes('/summary'))return {ok:true,json:async()=>({status:'ready',summary:'已修复读取方式，正在核对真实结果。'})};
     if(url.endsWith('?view=progress'))return {ok:true,json:async()=>({run:{id:'run',status,jobs}})};
     const taskId=url.split('/').at(-1);
     assert.ok(['a','b'].includes(taskId),`unexpected full run fetch ${url}`);
@@ -42,6 +44,11 @@ test('agent panel requests progress plus only selected full detail, switches ter
   await settle();
   assert.equal(get('parallelAgentOutput').textContent,full+'a');
   assert.equal(get('parallelAgentTask').textContent,'完整说明');
+  assert.match(get('parallelAgentSummary').textContent,/1 完成/);
+  assert.match(get('parallelAgentActivity').textContent,/累计模型请求 3.*输入 220 \/ 输出 20.*非账单/);
+  assert.match(get('parallelAgentError').textContent,/test.js缺少测试/);
+  assert.equal(get('parallelAgentError').hidden,false);
+  assert.match(get('parallelAgentHint').textContent,/暂停无进展.*指导/);
   get('parallelAgentInput').value='指导';
   get('parallelAgentInput').listeners.input();
   await get('parallelAgentForm').listeners.submit({preventDefault(){}});

@@ -1,8 +1,26 @@
+import {validateResumeGuidance} from './server/resume-guidance.js';
+import {serveProjectArtifact} from './server/project-artifacts.js';
+import {createChatQueue,agentChatQueueState} from './server/chat-queue.js';
+import {finishProjectShutdown} from './server/project-shutdown.js';
+import {queueTreeWrite} from './server/tree-write-queue.js';
+import {createRuntimeReload} from './server/runtime-reload.js';
+import {createDirectStateStorage} from './server/direct-state-storage.js';
+import {isExecutionBlocked} from './server/execution-error.js';
+import {recordTreeHistory,observeTreeHistory,listTreeHistory,readTreeHistory} from './server/tree-history.js';
+import {createWorkspaceMaintenance,requiresWorkspaceMaintenance} from './server/workspace-maintenance.js';
+import {watchCandidateOwner} from './server/candidate-service-lifetime.js';
+import {recordAgentActivity,agentActivityView,refreshAgentActivity} from './server/agent-turn-activity.js';
+import {createBrowserSessions} from './server/browser-session.js';
+import {createProgressSummaryStore} from './server/agent-progress-summary.js';
+import {completeModelText} from './server/deepseek-run.js';
+import {createTreeReadingStore,READING_EVIDENCE_RULE,readingSources} from './server/tree-reading.js';
+import {completeWithReading,parseReadingRequest,createReadingLibrary} from './server/reading-library.js';
+import {runReadOnlyDiscussion,isDiscussionToolRequest} from './server/discussion-tools.js';
 import http from "node:http";
 import os from 'node:os';
 import { createRemoteSshManager } from './server/remote-ssh.js';
 import { createSearchMemo, searchQuality, searchWebBatch } from './server/web-research-batch.js';
-import { apiConnectionsFile, createApiConnectionsStore, connectionDefaults, configuredConnection, resolveGlobalEnvFile } from './server/api-connections.js';
+import { apiConnectionsFile, apiTreeContext, apiTreeEnvironment, treeApiConnectionsFile, treeApiMode, createApiConnectionsStore, connectionDefaults, configuredConnection, resolveGlobalEnvFile } from './server/api-connections.js';
 import https from "node:https";
 import { httpsPortFor, loadLocalTls } from "./server/local-tls.js";
 import {
@@ -13,14 +31,16 @@ import {
   restoreFlowScript,
   syncFlowBlockStatuses,
   autoBuildFlowScript,
+  collectFlowNodeIds,
   resolveRebuiltFlowFocus
 } from "./server/flow-script.js";
 import { getFlowStep, listStepPackIndex, putFlowStep } from "./server/flow-step.js";
 import { addTree, findTree, loadTreeRegistry, resolveTreeFile, setActiveMethod, starterTreeMarkdown } from "./server/tree-registry.js";
-import { auditTurnMaintenance, maskAdvisoryNextPlan, syncMethodFlowStatus } from "./server/maintenance.js";
+import { auditTurnMaintenance, maskAdvisoryNextPlan } from "./server/maintenance.js";
 import {
   archiveCodexThread,
   listProjectThreads,
+  spawnCodexReadOnlyServer,
   openInCodex,
   readCodexThread,
   readCodexRolloutContextSnapshot,
@@ -47,24 +67,35 @@ import {
 import { applyCodexRolloutSnapshot, createMainContextLifecycle } from "./server/main-context-lifecycle.js";
 import {
   buildPresetPrompt,
-  describePresets
+  describePresets,
+  CONTENT_TREE_OWNERSHIP
 } from "./server/codex-prompts.js";
-import { createParallelCodexCoordinator } from "./server/codex-coordinator.js";
+import { createParallelCodexCoordinator, parallelSupervisionProgress } from "./server/codex-coordinator.js";
+import { syncParallelRecoveryOwner } from './server/parallel-recovery-owner.js';
+import {AGENT_DIRECTORY_TOOLS} from './server/agent-directory.js';
 import { createDirectNodeWorkspace } from "./server/direct-node-workspace.js";
+import {createCandidateDelivery} from './server/candidate-delivery.js';
+import {retainedNodeWorkspaces,resolveContinuationWorkspace,continuationWorkspaceReceipts} from './server/retained-node-workspaces.js';
 import { createExecutionScopeStore } from "./server/execution-scope.js";
+import {replaceNodeSelection} from './server/selection-replacement.js';
 import { patchNodeFields } from "./server/tree-node-patch.js";
-import {findLinkedTreeNode} from './server/tree-node-location.js';
+import {findLinkedTreeNode,readLinkedTreeFiles} from './server/tree-node-location.js';
+import {buildSubtreeBranches,SUBTREE_CHILDREN_SCHEMA} from './server/subtree-branches.js';
 import {validateReviewScopeFiles} from './server/review-input-watch.js';
 import { validateToolArguments } from './server/tool-arguments.js';
-import { assertMainTreeWrite, assertRenderableTree } from './server/tree-write-safety.js';
-import { dialogueMessages, dialogueWithCompletionReceipt, serializeDialogueState, normalizeNodeDialogues, nodeConversationId, latestNodeRuns } from './server/dialogue-state.js';
+import { assertMainTreeWrite, assertRenderableTree, TREE_RESTRUCTURE_PROPERTIES } from './server/tree-write-safety.js';
+import { dialogueMessages, dialogueWithCompletionReceipt, serializeDialogueState, normalizeNodeDialogues, nodeConversationId, latestNodeRuns, pendingDelegationState } from './server/dialogue-state.js';
+import {integratedDeliveryView} from './server/delivery-presentation.js';
 import { createDialogueDraftStore } from './server/dialogue-drafts.js';
 import { reviseUserMessage, dialogueSnapshot, exportDialogueToDesktop } from './server/dialogue-actions.js';
 import { archiveThreadDialogue } from './server/thread-dialogue-store.js';
+import { saveDialogueRecoveryReceipt } from './server/dialogue-recovery.js';
 import { saveAttachment, importLocalAttachment, loadAttachment, materializeAttachments, attachmentReference, attachPromptImages, MAX_ATTACHMENT_BYTES } from './server/chat-attachments.js';
 import { listNodeMaterials, updateNodeMaterial, filterMaterialHistory } from './server/node-materials.js';
-import { executionProgress, recordRunDuration, readableExecutionError, recordCompactionProgress, recordIntegrationProgress } from './server/execution-progress.js';
+import { executionProgress, recordRunDuration, readableExecutionError, recordCompactionProgress, recordIntegrationProgress, recordParallelExecutionPhase } from './server/execution-progress.js';
 import { planSubtreeFold } from './server/subtree-fold.js';
+import {readSubtreeMembership,planSubtreeMembership,membershipRevision} from './server/subtree-membership.js';
+import {syncSubtreeSummary} from './server/subtree-summary.js';
 import { readTreeSummary } from './server/tree-context.js';
 import { ADAPTIVE_NODE_INSTRUCTIONS, NODE_EXECUTION_TOOL, createAdaptiveNodeExecution } from './server/adaptive-node-execution.js';
 import { startCoordinatedNodeTurn } from './server/execution-coordination.js';
@@ -75,7 +106,7 @@ import { describeProjects, ensureProjectServer, registerProject } from "./server
 import { TREE_CATALOG_TOOL } from './server/tree-catalog-tool.js';
 import { execFile, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { appendFile, copyFile, mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, open, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -83,9 +114,22 @@ import { promisify } from "node:util";
 import { resolveSearchInstallation, searchDaemonEnvironment } from './server/open-websearch-installation.js';
 import { localNetworkEnvironment } from './server/network-environment.js';
 import { resolveWebSearchConfig, normalizeWebSearchProvider } from './server/web-search-config.js';
+import { runtimeRevision } from './server/runtime-revision.js';
+import { refreshProjectSharedContext } from './server/shared-project-context.js';
+import { serveOfflineUiAssets } from './server/widget-bundle.js';
+import { installProcessGuards, guardServerListen } from './server/process-guards.js';
+import { waitForOwnersToRelease } from './server/execution-drain.js';
+import { contentEtag, isNotModified } from './server/http-cache.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const kitDir = __dirname;
+const serverStartedAt = new Date().toISOString();
+// Real client use, distinct from health probes and from "a run is active".
+// Idle shutdown reads this so an open page is never reclaimed underneath it.
+let lastClientActivityAt = Date.now();
+let probeOnly = false;
+const serverInstanceId = process.env.TASK_TREE_INSTANCE_ID || `${process.pid}-${Date.now().toString(36)}`;
+const serverRuntimeRevision = await runtimeRevision(kitDir).catch(() => '');
 const remoteSsh = createRemoteSshManager({ kitDir });
 const executionHost = { mode: process.env.TASK_TREE_REMOTE_HOST ? 'ssh' : 'local', hostname: os.hostname(), platform: process.platform };
 const stubDir = process.env.TASK_TREE_STUB_DIR
@@ -112,6 +156,7 @@ const taskTreeConfig = loadTaskTreeConfig(stubDir);
 const projectRoot = process.env.TASK_TREE_PROJECT_ROOT
   ? path.resolve(process.env.TASK_TREE_PROJECT_ROOT)
   : resolveProjectRoot(stubDir, taskTreeConfig);
+await refreshProjectSharedContext({projectRoot,kitDir,stubDir:path.join(projectRoot,'llm-task-tree')});
 const publicDir = path.join(kitDir, "public");
 const treeRegistryFile = path.join(projectRoot, "task-trees.json");
 let treeRegistry = await loadTreeRegistry({ projectRoot, registryFile: treeRegistryFile });
@@ -121,7 +166,6 @@ try { registerProject(projectRoot); } catch(error) { console.warn(`项目使用�
 const subtreesDir = path.join(projectRoot, "subtrees");
 const scriptsDir = path.join(projectRoot, "scripts");
 const versionsDir = path.join(projectRoot, "versions");
-const CURRENT_VERSION_NAME = "_current.md";
 const modelAgentsFile = path.join(projectRoot, "model-agents.json");
 const modelHistoryFile = path.join(projectRoot, "model-agent-history.json");
 const modelAgentsDir = path.join(projectRoot, "model-agents");
@@ -162,19 +206,93 @@ async function ensureProjectGitRepository() {
   return gitBootstrapPromise;
 }
 const executionScopes = createExecutionScopeStore({ projectRoot });
-const parallelCodex = createParallelCodexCoordinator({ projectRoot });
+const browserSessions=createBrowserSessions();
+const executionSignal=()=>apiTreeContext.getStore()?.executionSignal || browserSessions.signal;
+const parallelCodex = createParallelCodexCoordinator({ projectRoot, getExecutionSignal:executionSignal, canRecover:()=>!browserSessions.signal.aborted });
 const directNodeWorkspace = createDirectNodeWorkspace({ projectRoot });
 const directRuns = new Map();
+const candidateDelivery=createCandidateDelivery({projectRoot,readRun:async(kind,id)=>{
+  if(kind==='parallel')return parallelCodex.deliverySnapshot(id);
+  const run=directRuns.get(id);if(!run)return null;
+  if(run.parallel?.id)return parallelCodex.deliverySnapshot(run.parallel.id);
+  return run;
+}});
+await candidateDelivery.initialize();
 const directRunControllers = new Map();
+let activeWorkspaceRequests=0;
+const workspaceMaintenance=createWorkspaceMaintenance({projectRoot,isIdle:()=>!activeWorkspaceRequests&&directRunControllers.size===0&&!parallelCodex.busy()});
+const workspaceMaintenanceTimer=setInterval(()=>workspaceMaintenance.sweep().catch(error=>{
+  // A Git failure carries a numeric exit code; printing only the code hid the
+  // actual stderr for thousands of consecutive sweeps.
+  const detail=String(error?.stderr||error?.message||error).trim().split('\n').slice(0,3).join(' | ');
+  console.warn(`工作区存储整理未完成：${error?.code??'error'} ${detail}`);
+}),60_000);
+workspaceMaintenanceTimer.unref();
 const directConversations = new Map();
+async function stopProjectExecution(reason =new DOMException('IDE服务正在关闭；执行已停止，已有成果保留','AbortError'),{pauseQueue=true}={}) {
+  // Abort every current owner synchronously before persistence or other async work.
+  for(const controller of directRunControllers.values())controller.abort(reason);
+  const queuePause=pauseQueue?messageQueue.pauseAll():Promise.resolve();
+  const parallelStop=parallelCodex.stopActive(reason);
+  for(const run of directRuns.values())if(run.recoveryPending||['starting','running','stopping'].includes(run.status)){
+    run.recoveryPending=false;
+    if(!directRunControllers.has(run.id)){
+      run.status='stopped';run.finishedAt=new Date().toISOString();
+      const conversation=directConversations.get(run.conversationId);if(conversation)conversation.activeRunId='';
+    }
+    directRunEvent(run,'stopping',reason.message);
+  }
+  await Promise.all([parallelStop,queuePause]);
+  await persistDirectState();
+}
+
+const messageQueue=await createChatQueue({projectRoot,
+ inspect:async(target,item)=>{
+  if(target.kind==='node'){
+   const conversationId=nodeConversationId(target.treeId,target.nodeId);
+   const run=item.receipt?.runId?directRuns.get(item.receipt.runId):latestNodeRuns(directRuns).find(r=>r.treeId===target.treeId&&r.nodeId===target.nodeId);
+   return {busy:startingDirectConversations.has(conversationId)||deletingDirectConversations.has(conversationId)||!!run&&(directRunControllers.has(run.id)||['starting','running','stopping'].includes(run.status)||run.recoveryPending),
+    stopped:run?.status==='stopped'};
+  }
+  const detail=await parallelCodex.getJob(target.runId,target.taskId);
+  if(!detail)throw new Error('原子 Agent 不存在，消息已保留，请核对目标。');
+  const job=detail.job,parent=await parallelCodex.snapshot(target.runId);
+  // Wait for descendants and integration too: workerCompleted is not delivery.
+  return agentChatQueueState(parent,job);
+ },
+ dispatch:async(target,item,origin,queueSignal)=>{
+  if(target.kind==='node'){
+   const existing=[...directRuns.values()].find(run=>run.queueMessageId===item.id&&run.treeId===target.treeId&&run.nodeId===target.nodeId);
+   if(existing)return {runId:existing.id,target};
+   const address=server.address();if(!address)throw new Error('服务尚未就绪');
+   const response=await fetch(`http://127.0.0.1:${address.port}/api/codex/run`,{method:'POST',signal:AbortSignal.any([queueSignal,browserSessions.signal]),headers:{'content-type':'application/json'},body:JSON.stringify({
+    progress:true,open:false,treeId:target.treeId,nodeId:target.nodeId,prompt:item.content||'请分析我上传的附件。',attachments:item.attachments,useNodeMaterials:item.useNodeMaterials,queueMessageId:item.id})});
+   const result=await response.json();if(!response.ok)throw Object.assign(new Error(result.error||`HTTP ${response.status}`),{code:response.status===503?'CHAT_QUEUE_BUSY':result.code,rejected:response.status!==503});
+   return {runId:result.id||result.runId,target};
+  }
+  const detail=await parallelCodex.getJob(target.runId,target.taskId);
+  let result;try{result=await parallelCodex.sendAgentMessage(target.runId,{taskId:target.taskId,content:item.content,attachments:item.attachments,intent:item.intent,
+   clientMessageId:item.id,mode:detail.job.controls?.messageMode==='recover'?'resume':'followup'});}catch(error){if(error.statusCode>=400&&error.statusCode<500)error.rejected=true;throw error;}
+  if(result.execution==='resume')await markParallelRecovery(result.run);
+  return {runId:result.followupRunId||target.runId,taskId:result.followupTaskId||target.taskId,
+   target:{kind:'agent',runId:result.followupRunId||target.runId,taskId:result.followupTaskId||target.taskId}};
+ }
+});
 const dialogueDrafts = createDialogueDraftStore(projectRoot);
 const deletingDirectConversations = new Set();
-const startingDirectConversations = new Set();
+const startingDirectConversations = new Map();
 const directStateFile = path.join(projectRoot, '.task-tree-direct-state.json');
+async function markParallelRecovery(parallel) {
+  let changed=false;
+  for(const owner of directRuns.values())if(owner.parallel?.id===parallel.id&&!directRunControllers.has(owner.id)){
+    owner.parallel.recoveryRequestedAt ||= new Date().toISOString();
+    changed=syncParallelRecoveryOwner(owner,parallel)||changed;
+  }
+  if(changed)await persistDirectState();
+}
 const directTimingFile = path.join(projectRoot, '.task-tree-direct-timing.json');
 let directTimingSamples=[];
 try { directTimingSamples=JSON.parse(await readFile(directTimingFile,'utf8')).samples || []; } catch(error) { if(error.code!=='ENOENT') console.warn('节点计时记录读取失败'); }
-let directStateWrite = Promise.resolve();
 try {
   const original = JSON.parse(await readFile(directStateFile, 'utf8'));
   const state = normalizeNodeDialogues(original, { defaultTreeId: activeTreeEntry.id });
@@ -190,24 +308,12 @@ try {
   for (const run of state.runs) recordRunDuration(directTimingSamples,run);
 } catch (error) { if (error.code !== 'ENOENT') console.warn(`读取节点会话失败：${error.message}`); }
 async function backupDirectDialogues(state, reason) {
-  const folder = path.join(projectRoot, '.task-tree-dialogue-backups');
-  await mkdir(folder, { recursive: true, mode: 0o700 });
-  const file = path.join(folder, `${Date.now()}-${crypto.randomUUID()}-${reason}.json`);
-  await writeFile(file, JSON.stringify(serializeDialogueState(state)), { mode: 0o600, flag: 'wx' });
+  await saveDialogueRecoveryReceipt(projectRoot,state,reason);
 }
-function persistDirectState() {
-  const content = JSON.stringify(serializeDialogueState({runs:latestNodeRuns(directRuns),conversations:directConversations}));
-  const timingContent=JSON.stringify({schema:'task-tree-direct-timing/v1',samples:directTimingSamples});
-  directStateWrite = directStateWrite.catch(() => {}).then(async () => {
-    const temporary = `${directStateFile}.${process.pid}.tmp`;
-    await writeFile(temporary, content, {mode:0o600});
-    await rename(temporary, directStateFile);
-    const timingTemporary=`${directTimingFile}.${process.pid}.tmp`;
-    await writeFile(timingTemporary,timingContent,{mode:0o600});
-    await rename(timingTemporary,directTimingFile);
-  });
-  return directStateWrite;
-}
+const directStateStorage=createDirectStateStorage({stateFile:directStateFile,timingFile:directTimingFile,
+  snapshot:()=>serializeDialogueState({runs:latestNodeRuns(directRuns),conversations:directConversations}),
+  timing:()=>({schema:'task-tree-direct-timing/v1',samples:directTimingSamples})});
+function persistDirectState() {return directStateStorage.save();}
 let directStateFlushTimer;
 function scheduleDirectStateFlush() {
   if (directStateFlushTimer) return;
@@ -232,6 +338,9 @@ function directRunNotification(run, message) {
     return;
   }
   const params = message?.params || {};
+  if (['model/request-sent', 'model/request-accepted'].includes(message?.method)) {
+    run.modelRequest = { model: params.model, reasoningEffort: params.reasoningEffort, round: params.round, attempt: params.attempt };
+  }
   if(message?.method==='context/input-prepared'){
     run.timing ||= {provider:'deepseek',rounds:[],tools:[]};
     run.timing.inputPrepared=params;
@@ -242,6 +351,8 @@ function directRunNotification(run, message) {
   if(message?.method==='execution/continuing'){run.phase='repairing';run.continuationMessage=params.message;}
   if(message?.method==='execution/saving')run.phase='saving';
   if(message?.method==='runtime/loading')run.phase='loading';
+  if(message?.method==='execution/capacity-waiting')run.phase='capacity';
+  if(message?.method==='execution/capacity-acquired')run.phase='loading';
   if(message?.method==='execution/reassessing')run.phase='planning';
   recordCompactionProgress(run, message?.method);
   if(['runtime/ready','model/request-started','model/round-completed'].includes(message?.method))run.phase='model';
@@ -257,7 +368,8 @@ function directRunNotification(run, message) {
   if(message?.method==='tool/completed')run.phase='model';
   if(message?.method==='model/round-completed'){
     run.timing ||= {provider:'deepseek',rounds:[],tools:[]};
-    const timing={round:params.round,requestMs:params.requestMs,streamMs:params.streamMs,totalMs:params.totalMs,toolCalls:params.toolCalls,attempts:params.attempts,requestBytes:params.requestBytes,model:params.model,failedStage:params.failedStage,errorCode:params.errorCode,contextInput:params.contextInput,tokenUsage:params.tokenUsage};
+    const timing={round:params.round,requestMs:params.requestMs,streamMs:params.streamMs,firstDeltaMs:params.firstDeltaMs,totalMs:params.totalMs,toolCalls:params.toolCalls,attempts:params.attempts,requestBytes:params.requestBytes,model:params.model,reasoningEffort:params.reasoningEffort,failedStage:params.failedStage,errorCode:params.errorCode,contextInput:params.contextInput,tokenUsage:params.tokenUsage,
+      streamWaitPhase:params.streamWaitPhase,streamTimeoutMs:params.streamTimeoutMs,streamIdleMs:params.streamIdleMs,streamChunks:params.streamChunks,streamProgress:params.streamProgress};
     run.timing.rounds.push(timing);
     directRunEvent(run,message.method,`模型第 ${timing.round} 轮返回（${((timing.totalMs || 0)/1000).toFixed(1)} 秒）`,{timing});
     return;
@@ -279,7 +391,11 @@ function directRunNotification(run, message) {
   if (message?.method === "tool/started" || message?.method === "tool/completed") {
     const toolName = String(params.toolName || "任务树工具");
     const failed = params.result?.ok === false;
-    directRunEvent(run, message.method, `${message.method === 'tool/started' ? '调用' : failed ? '失败' : '完成'} ${toolName}`, { toolName, ...(message.method === 'tool/completed' ? { result: params.result, durationMs: params.durationMs, timing: params.timing } : {}) });
+    const label=message.method==='tool/completed'&&params.result?.running===true
+      ? `命令仍在运行（${Math.round((params.result.elapsedMs||0)/1000)} 秒），执行者已收回控制权`
+      : message.method==='tool/completed'&&params.result?.cancelled ? '已停止此命令，继续修复任务'
+      : `${message.method === 'tool/started' ? '调用' : failed ? '失败' : '完成'} ${toolName}`;
+    directRunEvent(run, message.method, label, { toolName, ...(message.method === 'tool/completed' ? { result: params.result, durationMs: params.durationMs, timing: params.timing } : {}) });
     return;
   }
   const text = item.text || item.delta || params.delta || params.message || params.error?.message || "";
@@ -287,7 +403,10 @@ function directRunNotification(run, message) {
   if (text || type) directRunEvent(run, type, text, { itemType: item.type || "", ...(type.startsWith('hook/') ? { hookEvent: params.event, reports: params.reports || [], blocked: params.blocked } : {}), ...(type.startsWith('context/compaction-') ? {compaction:{phase:params.phase,error:params.error,errorCode:params.errorCode,durationMs:params.durationMs,beforeTokens:params.beforeTokens,afterTokens:params.afterTokens,beforeEstimateTokens:params.beforeEstimateTokens,afterEstimateTokens:params.afterEstimateTokens,components:params.components}} : {}), ...(type === 'execution/strategy' ? {mode:params.mode} : {}), ...(type === 'runtime/ready' ? { instructionSources: params.instructionSources || [], indexFile: params.indexFile, toolCount: params.toolCount, worker: params.worker, runtimeMs: params.runtimeMs } : {}) });
 }
 
-function publicDirectRun(run) {
+function publicDirectRun(run,{progressOnly=false}={}) {
+  // History is immutable during a running turn and already loaded by the UI.
+  // Never project and serialize megabytes of it for every progress poll.
+  const delivery=integratedDeliveryView({...run,...(progressOnly?{messages:[]}:{}),projectRoot:run.projectRoot||projectRoot});
   return {
     id: run.id,
     treeId: run.treeId || '',
@@ -296,9 +415,9 @@ function publicDirectRun(run) {
     nodeId: run.nodeId,
     conversationId: run.conversationId || "",
     prompt: run.prompt || "",
-    messages: Array.isArray(run.messages) ? run.messages : [],
-    output: run.output || "",
-    ...(run.presentation ? {presentation:run.presentation} : {}),
+    ...(progressOnly?{messageCount:run.messages?.length||0}:{messages: delivery.messages}),
+    output: delivery.output,
+    ...(delivery.presentation ? {presentation:delivery.presentation} : {}),
     reasoning: run.reasoning || "",
     streams: run.streams || {},
     status: run.status,
@@ -309,7 +428,10 @@ function publicDirectRun(run) {
     turnId: run.turnId || "",
     events: run.events,
     error: run.error || "",
-    workspacePath: run.workspacePath || "",
+    ...(run.cleanupWarnings?.length?{cleanupWarnings:run.cleanupWarnings}:{}),
+    workspacePath: run.workspacePath || (run.status !== 'completed' ? run.checkpoint?.workerPath : '') || "",
+    retainedWorkspaces:run.retainedWorkspaces || [],
+    manualDeliveries:candidateDelivery.receipts(run.parallel?.id?'parallel':'run',run.parallel?.id||run.id),
     changedFiles: run.changedFiles || [],
     appliedFiles: run.appliedFiles || [],
     treeChanges: run.treeChanges || [],
@@ -318,19 +440,22 @@ function publicDirectRun(run) {
     review: run.review || null,
     executionMode: run.executionMode || 'auto',
     ...(run.reviewScopeFiles === undefined ? {} : {reviewScopeFiles:run.reviewScopeFiles}),
-    parallel: run.parallel || null,
+    parallel: run.parallel ? {...run.parallel,supervision:parallelSupervisionProgress(run.parallel.supervision),
+      jobs:(run.parallel.jobs||[]).map(({treeChanges,changedFiles,appliedFiles,...job})=>({
+        ...job,appliedFileCount:job.appliedFileCount??appliedFiles?.length??0
+      }))} : null,
+    agentActivity:agentActivityView(run),
     progress: executionProgress(run,directTimingSamples),
     errorSummary: readableExecutionError(run.error),
     timing: run.timing || null,
+    modelRequest: run.modelRequest || null,
     createdAt: run.createdAt || "",
     updatedAt: run.updatedAt
   };
 }
-const treeWriteQueues = new Map();
 let skillIndexCache = null;
 let openWebSearchDaemonPromise = null;
-const CODEX_THREAD_CACHE_TTL_MS = 30 * 1000;
-const CODEX_THREAD_CACHE_MAX = 60;
+const CODEX_THREAD_CACHE_TTL_MS = 3 * 1000;
 const codexThreadCacheFile = path.join(projectRoot, ".task-tree-threads.json");
 const contextCheckpointJsonFile = path.join(projectRoot, ".task-tree-maintenance", "context-checkpoint.json");
 const contextCheckpointViewFile = path.join(projectRoot, ".task-tree-maintenance", "context-checkpoint.md");
@@ -419,7 +544,7 @@ async function rotateMainCodexContext({
       prompt: checkpointPrompt,
       sandbox: "read-only",
       approvalPolicy: "never",
-      waitForCompletion: true
+      waitForCompletion: true, signal:executionSignal()
     });
     checkpointState = compileCheckpointState(checkpointTurn.output, {
       previousState,
@@ -445,7 +570,7 @@ async function rotateMainCodexContext({
   const resumePrompt = buildContextResumePrompt({ checkpointState, checkpoint, focus: state.focus, anchors, recent, sourceThreadId: sourceId });
   const successor = await startCodexTurn({
     cwd: projectRoot,
-    forceNewThread: true,
+    forceNewThread: true, signal:executionSignal(),
     prompt: resumePrompt,
     threadName: automatic ? "任务图工作台 · 自动短上下文" : "任务图工作台 · 短上下文换代"
   });
@@ -526,6 +651,7 @@ async function refreshMainContextFromCodexRollout({ force = false } = {}) {
 }
 
 const mainContextWatcherTimer = setInterval(() => {
+  if(!browserSessions.size)return;
   refreshMainContextFromCodexRollout().catch(() => {});
 }, 10_000);
 mainContextWatcherTimer.unref?.();
@@ -534,7 +660,7 @@ function loadCodexThreadCache() {
   try {
     const saved = JSON.parse(readFileSync(codexThreadCacheFile, "utf8"));
     return {
-      threads: Array.isArray(saved.threads) ? saved.threads.slice(0, CODEX_THREAD_CACHE_MAX) : [],
+      threads: Array.isArray(saved.threads) ? saved.threads : [],
       fetchedAt: Number(saved.fetchedAt) || 0,
       refresh: null
     };
@@ -546,17 +672,14 @@ function loadCodexThreadCache() {
 let codexThreadCache = loadCodexThreadCache();
 
 function saveCodexThreadCache(threads) {
-  const payload = { fetchedAt: Date.now(), threads: threads.slice(0, CODEX_THREAD_CACHE_MAX) };
+  const payload = { fetchedAt: Date.now(), threads };
   return writeFile(codexThreadCacheFile, `${JSON.stringify(payload, null, 2)}\n`, "utf8").catch(() => {});
 }
 
 function refreshCodexThreadCache() {
   if (codexThreadCache.refresh) return codexThreadCache.refresh;
-  codexThreadCache.refresh = listProjectThreads({ cwd: projectRoot, limit: CODEX_THREAD_CACHE_MAX, maxPages: 1, pageSize: 100 })
-    .then(async (recent) => {
-      const threads = recent.some((thread) => !isTaskTreeSystemThread(thread))
-        ? recent
-        : await listProjectThreads({ cwd: projectRoot, limit: CODEX_THREAD_CACHE_MAX, maxPages: 6, pageSize: 100 });
+  codexThreadCache.refresh = listProjectThreads({ cwd: projectRoot, pageSize: 100, allProjects: true, spawnCodex: spawnCodexReadOnlyServer })
+    .then(async (threads) => {
       codexThreadCache = { threads, fetchedAt: Date.now(), refresh: null };
       await saveCodexThreadCache(threads);
       return threads;
@@ -597,39 +720,20 @@ async function resolveRequestedTree(reqUrl, body = {}) {
   return { registry, tree, filePath: resolveTreeFile(projectRoot, tree), active: tree.id === registry.activeMethod };
 }
 
-function queueTreeWrite(filePath, operation) {
-  const key = path.resolve(filePath).toLowerCase();
-  const previous = treeWriteQueues.get(key) || Promise.resolve();
-  const current = previous.catch(() => {}).then(operation);
-  const tracked = current.catch(() => {}).finally(() => {
-    if (treeWriteQueues.get(key) === tracked) treeWriteQueues.delete(key);
-  });
-  treeWriteQueues.set(key, tracked);
-  return current;
-}
-
 async function persistTreeMarkdown(scope, markdown, body = {}) {
   const current = existsSync(scope.filePath) ? await readFile(scope.filePath, "utf8") : "";
   const allowGraphStateFocusChange = body.source === "ui" || body.allowGraphStateFocusChange === true;
   let persisted = mergePreservedNodeFields(markdown, current);
   persisted = mergePreservedGraphStateFocus(persisted, current, { allowChange: allowGraphStateFocusChange });
   const changes = diffTreeMarkdown(current, persisted);
-  if (current !== persisted && body.backup !== false) {
-    await backupTree(body.reason || "将自动保存图谱修改", scope.tree, scope.filePath);
+  if (current !== persisted) {
+    await backupTree(body.reason || "将自动保存图谱修改", scope.tree, scope.filePath, current);
   }
   await mkdir(path.dirname(scope.filePath), { recursive: true });
   await writeFile(scope.filePath, persisted, "utf8");
   if (await readFile(scope.filePath, 'utf8') !== persisted) throw new Error('任务树落盘回读不一致，不能报告成功');
   await writeCurrentVersion(persisted, scope.tree);
-  let flowSync = { changed: 0, skipped: true };
-  if (scope.active && scope.tree.flowEnabled !== false) {
-    try {
-      flowSync = await syncMethodFlowStatus({ projectRoot, treeFile: scope.filePath });
-    } catch (error) {
-      flowSync = { changed: 0, skipped: false, error: error.message || "flow status sync failed" };
-    }
-  }
-  return { persisted, changes, flowSync, receiptVerification: { readBack: true, sha256: crypto.createHash('sha256').update(persisted).digest('hex') } };
+  return { persisted, changes, receiptVerification: { readBack: true, sha256: crypto.createHash('sha256').update(persisted).digest('hex') } };
 }
 
 const DEEPSEEK_TASK_TREE_TOOLS = Object.freeze([
@@ -670,6 +774,7 @@ const DEEPSEEK_TASK_TREE_TOOLS = Object.freeze([
           nodeId: { type: "string", minLength: 1 },
           fields: { type: "object", minProperties: 1, additionalProperties: { type: "string" } },
           markdown: { type: 'string', description: '完整任务树 Markdown，用于新增节点/边；与 nodeId+fields 二选一。先读取最新树，保留原节点和 GraphState。' },
+          ...TREE_RESTRUCTURE_PROPERTIES,
           reason: { type: "string", minLength: 1 }
         }
       }
@@ -679,11 +784,11 @@ const DEEPSEEK_TASK_TREE_TOOLS = Object.freeze([
     type: "function",
     function: {
       name: "task_tree_subtree",
-      description: '接入独立子树时 write 必须选择 mode=attach：保留全部主树节点和关系，仅链接新子节点与该根已有子树。mode=fold（省略时兼容旧行为）会折叠现有画布后代，不能用于业务阶段主干接入。write 同时保存子树和主树索引；无需另写主树。正文包含根节点、子节点、GraphState、Edges，文件头注明 > Fold root: 节点ID。内部节点 ID 仅用 ASCII 英文字母、数字、下划线或横线，边 ID 还须以 E 开头；中文用于标题和字段正文。read/context 读取现有子树。',
+      description: '为独立子问题分枝：write 传 foldRoot、path、children:[{id,title,fields}] 即可，自动连接并保留旧节点、成果；支持多层子树。每个title必须是具体主题。复杂关系也可传完整markdown代替children，此时 mode=attach 保留父画布，mode=fold折叠已有后代。write同时保存子树和父节点索引，返回parentPath、title、changes；read/context读取现有子树。节点ID只用ASCII字母、数字、下划线、横线，中文用于标题和字段。',
       parameters: {type:'object',additionalProperties:false,required:['action','path'],properties:{
         treeId:{type:'string'},action:{type:'string',enum:['read','context','write','sync_stub']},
         path:{type:'string',description:'例如 subtrees/N9-subtree.md'},foldRoot:{type:'string'},
-        markdown:{type:'string'},reason:{type:'string'},mode:{type:'string',enum:['attach','fold']}
+        markdown:{type:'string'},children:SUBTREE_CHILDREN_SCHEMA,title:{type:'string',description:'使用children时可同时指定父主题题目，自动同步父入口与子树根。'},reason:{type:'string'},mode:{type:'string',enum:['attach','fold']}
       }}
     }
   },
@@ -717,10 +822,11 @@ async function buildDeepSeekTaskTreeSystemPrompt({ nodeId = "", treeScope = null
   const checkpoint = buildTaskTreeCheckpointContext({ activeTree: scope.tree, markdown: scope.markdown });
   const node = (await findDeepSeekNode(scope,nodeId))?.node;
   const rules = [
+    CONTENT_TREE_OWNERSHIP,
     "你正在通过任务图 IDE 的 DeepSeek 工具桥接工作，不是只生成代码树的聊天问答。",
-    '本次用户要求：中间进度、工具前后的说明和最终答复都以中文为主；只有工具名、代码、路径或必要原词保留英文。不要逐句用英语复述“我要读文件”。每次进度说明指出正在完成什么；交付后说明“执行者工作已结束，结果待宿主整合验收”，未完成则说明原因，不宣称整轮已验收或主项目已更新。不得把收到请求、读完上下文或打印树形文本当成任务完成。',
+    '中间进度和最终答复以中文为主；说明已取得的实际结果。最终答复直接回答用户问题，交代结论、依据、未解决问题，文件使用项目相对路径。主项目合入与验收状态由宿主另行显示，不在业务答复中添加“待宿主整合”模板。不得把收到请求、读完上下文或打印树形文本当成任务完成。',
     'IDE 的篇幅、格式、12 KiB 精炼检查只作提示，不阻塞本节点工作。不要为解决这类提示反复读文件、压缩整棵树、改变其它分支；保存当前节点实际成果即可。工具参数或误覆盖保护失败时仅修正该问题。需要折叠已有分支时保留原子节点 ID，宿主会迁移真实后代，而不是要求换一批新 ID。不要为了 gate 增加用户未要求的步骤。',
-    "任务树修改必须落盘，回答中的代码树不算修改。已有节点字段用 task_tree_write(nodeId,fields,reason)。新增少量主树节点才使用完整 markdown，保留所有原节点和 GraphState。展开分支必须用 task_tree_subtree(action=write,path,foldRoot,markdown,reason)：一次保存独立子树并链接主树索引，不能把子树正文传给 task_tree_write，也不能给 task_tree_write 传 path。",
+    "任务树修改必须落盘，回答中的代码树不算修改。已有节点字段用 task_tree_write(nodeId,fields,reason)。新增主树节点使用完整 markdown；用户要求重构删除时，传 deleteNodeIds 精确声明删除节点、expectedSha256 使用 task_tree_read 的 sha256，保留 GraphState 焦点和有效边，版本冲突重新读取并合并。展开分支用 task_tree_subtree(action=write,path,foldRoot,markdown,reason)：一次保存独立子树并链接主树索引，不能把子树正文传给 task_tree_write，也不能给 task_tree_write 传 path。",
     '示例：展开 N9 身体底盘，调用 task_tree_subtree，action="write"，path="subtrees/N9-subtree.md"，foldRoot="N9"，markdown 为含 N9、睡眠/习惯/时间子节点、GraphState 和二元 Edges 的完整子树；标题后注明 > Fold root: N9。原 ROOT 和收入分支不能消失。多个独立分支可以同轮提出工具调用。',
     '节点 ID 仅含 ASCII 英文字母、数字、下划线、横线，例如 N9_1、N9_SLEEP；不要生成中文 ID 或 N9.1。边 ID 以 E 开头且仅含同一字符集；中文用于标题和正文。子树根节点的现有字段由宿主从最新主树保留，不必重复生成其原文；只生成本次变化和新子节点的必要内容（问题、当前方法、可判定标准、下一步）。不要为了占位输出大量空字段、位置/尺寸或重复背景；这不是截断内容。先展开用户要求的分支，不为篇幅提示修改其它分支。',
     '完整调用示例（同样适用于每个分支，不是只生成子节点之间的边）：\n'+JSON.stringify({tool:'task_tree_subtree',arguments:{action:'write',path:'subtrees/N9-subtree.md',foldRoot:'N9',reason:'展开睡眠行动',markdown:'# LLM Task Graph Subtree\n\n> Fold root: N9\n\n## N9 - 身体底盘\n\n## N9_1 - 睡眠基线\n- Problem: 如何了解当前睡眠与精力？\n- Approach: 先记录实际作息，不编造健康信息。\n- Metrics: 三天记录含入睡、起床与精力。\n- NextIdea: 记录今天的作息与白天精力。\n\n# GraphState\n- Current: N9\n- Next: N9_1\n\n# Edges\n## E9_1 - 基线\n- Endpoints: N9, N9_1\n- Label: 先了解底盘\n'}})+'\n每个子节点必须通过二元边与折叠根直接或间接连接；边不能只连子节点而把根悬空。计数使用工具返回的 childCount、addedNodeIds，不能重复计算主树索引根。',
@@ -743,10 +849,11 @@ function buildIsolatedNodeSystemPrompt({ nodeId, treeScope }) {
   return [
     `执行节点：${nodeId}。用户本轮要求与所选节点优先；摘要中的全局 Current/Next 仅作背景，不是本轮任务。`,
     ADAPTIVE_NODE_INSTRUCTIONS,
+    CONTENT_TREE_OWNERSHIP,
     `当前树：${treeScope.tree.id}（${treeScope.tree.path}）。本轮位于独立 Git 工作区；代码与任务树修改先在此落盘，完成后由宿主合并到主项目。`,
-    '你的最终回复是执行者报告，不是宿主整轮验收结果。交付后写“执行者工作已结束，结果待宿主整合验收”，说明真实改动与未解决问题；不要宣称主项目已经更新或整轮已全部完成。',
-    '主树摘要与所选节点已由宿主预读；仅在缺少细节或状态已变化时补读。把树视为项目框架，围绕本轮交付实施，不为预先写满树延迟执行；独立后续问题才细化为子节点。',
-    '现有子树先用 task_tree_subtree(action=read,path) 读取；action=write 同时保存并链接父节点，无需重复 sync_stub。独立新树用 task_tree_registry(create/register)，后续指定 treeId；changes 是实际落盘差异。',
+    '最终答复直接交付业务结果，报告链接使用项目相对路径；合入与验收状态由宿主显示，不添加“待宿主整合”模板。实验对比写出已测结果、比较口径、时间/token（有记录才写）和建议，缺少的明确说明，不把计划或旧实验冒充新实验。已有证据可复用，先核对是否能回答当前问题，再补缺口；保存且核对成功的同一成果不为改写措辞重复生成或复验。',
+    '主树摘要与所选节点已由宿主预读；仅在缺少细节或状态已变化时补读。围绕本轮交付实施；当前任务中可分别追踪的实质子问题及时分枝，具体命名，不为预先写满树延迟执行。',
+    '现有子树先用 task_tree_subtree(action=read,path) 读取；action=write 同时保存并链接父节点，无需重复 sync_stub。先复用来源树中同一主题的已有节点；确有独立新主题才新增节点或链接子树。用户明确要求独立新树才用 task_tree_registry(create/register)；changes 是实际落盘差异。',
     '当前工作区可能基于稍早快照；不要猜测其他 Agent 的未合并结果。需要它们的真实结果时说明依赖，宿主合并后再继续。'
   ].join('\n\n');
 }
@@ -772,7 +879,7 @@ async function executeDeepSeekTaskTreeTool(name, args = {}) {
     const found=await findDeepSeekNode(scope,wanted);
     return { ok: true, treeId: scope.tree.id, treePath: scope.tree.path, focus, node: found?.node || null, nodePath:found?.path || scope.tree.path };
   }
-  if (name === "task_tree_read") return { ok: true, treeId: scope.tree.id, treePath: scope.tree.path, markdown: scope.markdown };
+  if (name === "task_tree_read") return { ok: true, treeId: scope.tree.id, treePath: scope.tree.path, markdown: scope.markdown,sha256:crypto.createHash('sha256').update(scope.markdown).digest('hex') };
   if (name === 'task_tree_subtree') {
     const file = resolveSubtreeFilePath(args.path);
     if (!file) throw new Error('子树 path 必须为 subtrees/ 下的 .md 文件');
@@ -784,12 +891,20 @@ async function executeDeepSeekTaskTreeTool(name, args = {}) {
     if(scope.tree.editable===false) throw new Error('任务树是只读的');
     if (!String(args.reason || '').trim()) throw new Error('保存子树需要 reason');
     return queueTreeWrite(scope.filePath,async()=>{
-      const current = await readFile(scope.filePath,'utf8');
+      const source = await readFile(scope.filePath,'utf8');
       const previous = existsSync(file) ? await readFile(file,'utf8') : '';
+      if(args.children!==undefined&&args.markdown!==undefined)throw new Error('children 与 markdown 二选一');
+      const rootId = args.foldRoot || parseSubtreeFoldRoot(args.markdown||previous);
+      const linked=await readLinkedTreeFiles({projectRoot,treeFile:scope.tree.path,markdown:source});
+      const candidates=linked.filter(entry=>entry.file!==file&&entry.nodes.some(node=>node.id===rootId));
+      const owner=candidates.find(entry=>entry.nodes.some(node=>node.id===rootId&&node.fields.SubtreeFile?.trim()===args.path))||candidates.at(-1);
+      if(!owner)throw new Error(`当前树中没有折叠根节点 ${rootId||'(empty)'}`);
+      const current=owner.markdown;
       let markdown = args.action === 'sync_stub' ? previous : args.markdown;
+      if(args.title!==undefined&&args.children===undefined)throw new Error('title 与 children 一起使用；完整markdown请直接修改根标题');
+      if(args.children!==undefined)markdown=buildSubtreeBranches(current,{rootId,previous,children:args.children,title:args.title});
       if (typeof markdown !== 'string' || !markdown) throw new Error('write 需要完整 markdown；sync_stub 需要已有子树');
       assertRenderableTree(markdown);
-      const rootId = args.foldRoot || parseSubtreeFoldRoot(markdown);
       if (!rootId || (parseSubtreeFoldRoot(markdown) && parseSubtreeFoldRoot(markdown)!==rootId)) throw new Error('foldRoot 必须与正文 > Fold root: 一致');
       const parent = parseTreeNodeFields(current).find(n=>n.id===rootId);
       if (!parent) throw new Error(`主树中没有折叠根节点 ${rootId}`);
@@ -797,32 +912,42 @@ async function executeDeepSeekTaskTreeTool(name, args = {}) {
       const previousRoot=previous && parseSubtreeFoldRoot(previous);
       if(previous && previousRoot!==rootId && !(args.mode==='attach' && !previousRoot)) throw new Error('该子树文件已属于其它折叠根，不能覆盖');
       if(parseTreeNodeFields(current).some(n=>n.id!==rootId && n.fields.SubtreeFile?.trim()===args.path)) throw new Error('该子树文件已被其它折叠根使用，不能覆盖');
-      const fold=planSubtreeFold(current,markdown,{rootId,previous,...(args.mode!==undefined?{mode:args.mode}:{})});
+      const fold=planSubtreeFold(current,markdown,{rootId,previous,...(args.children!==undefined?{mode:'attach'}:args.mode!==undefined?{mode:args.mode}:{})});
       markdown=fold.subtreeMarkdown;
       assertRenderableTree(markdown);
       const parsed=parseTreeNodeFields(markdown);
       const moved=new Set(fold.movedNodeIds);
       for(const node of parsed.filter(n=>n.id!==rootId && !moved.has(n.id) && !parseTreeNodeFields(previous).some(old=>old.id===n.id))){
-        const existing=await findDeepSeekNode(scope,node.id,current);
+        const existing=await findDeepSeekNode(scope,node.id,source);
         if(existing) throw new Error(`节点 ${node.id} 已存在于 ${existing.path}，请为新子节点选择唯一 ID`);
       }
       const compactFields={Folded:'true',SubtreeFile:args.path,SubtreeCount:String(parsed.length)};
       for (const key of ['Approach','Input','Output','Metrics','Notes','CurrentResult','RootCauseAnalysis','CaseStudy','NextIdea','SelectedSkills']) compactFields[key]='';
-      const patched=patchNodeFields(fold.markdown,rootId,compactFields).markdown;
+      const rootNode=parsed.find(node=>node.id===rootId);
+      for(const key of ['Problem','CurrentResult'])compactFields[key]=(rootNode.fields[key]||'').trim();
+      const rootTitle=rootNode.title;
+      const patched=patchNodeFields(fold.markdown,rootId,compactFields).markdown.replace(new RegExp(`^##\\s+${rootId}\\s+-[^\\n]*`,'m'),()=>`## ${rootId} - ${rootTitle}`);
       await mkdir(path.dirname(file),{recursive:true});
       if(previous) await backupSubtreeFile(args.path,args.reason);
       await writeFile(file,markdown,'utf8');
       if(await readFile(file,'utf8')!==markdown) throw new Error('子树落盘回读不一致，不能报告成功');
-      const persisted=await persistTreeMarkdown(scope,patched,{reason:args.reason,source:'deepseek-tool',backup:true});
+      let persisted;
+      if(owner.file===scope.filePath)persisted=await persistTreeMarkdown(scope,patched,{reason:args.reason,source:'deepseek-tool',backup:true});
+      else {
+        await backupSubtreeFile(owner.path,args.reason);
+        await writeFile(owner.file,patched,'utf8');
+        if(await readFile(owner.file,'utf8')!==patched)throw new Error('父子树落盘回读不一致，不能报告成功');
+        persisted={changes:diffTreeMarkdown(current,patched),receiptVerification:{readBack:true,sha256:crypto.createHash('sha256').update(patched).digest('hex')}};
+      }
       const unchangedSiblings=!persisted.changes.some(c=>c.nodeId!=='GraphState'&&c.nodeId!==rootId&&!moved.has(c.nodeId));
       const unchangedGraphState=!persisted.changes.some(c=>c.kind==='graph-state');
       if(!unchangedSiblings || !unchangedGraphState) throw new Error('折叠改变了其它分支或焦点，不能报告成功');
-      const changes=[...diffTreeMarkdown(previous,markdown).map(c=>({...c,path:args.path})),...persisted.changes.map(c=>({...c,path:scope.tree.path,...(c.kind==='node-removed'&&moved.has(c.nodeId)?{relocatedTo:args.path}:{})}))];
+      const changes=[...diffTreeMarkdown(previous,markdown).map(c=>({...c,path:args.path})),...persisted.changes.map(c=>({...c,path:owner.path,...(c.kind==='node-removed'&&moved.has(c.nodeId)?{relocatedTo:args.path}:{})}))];
       const foldReceipt={mainRootIsIndexOnly:true,rootDetailsPath:args.path,migratedNodeIds:fold.movedNodeIds,unchangedSiblings,unchangedGraphState,
         indexFields:['Folded','SubtreeFile','SubtreeCount'],rootFieldsStoredInSubtree:Object.keys(parsed.find(n=>n.id===rootId)?.fields || {}),
         renamedEdges:fold.renamedEdges,retainedMainEdges:fold.retainedMainEdges,
         meaning:'折叠是存储迁移，不是丢失：主树根的细节字段按约定清空为索引，完整根字段和内部节点、边在子树中。不要把这些索引差异恢复回主树；焦点工具会读取子树里的真实节点。'};
-      return {ok:true,path:args.path,foldRoot:rootId,nodeCount:parsed.length,childCount:parsed.length-1,movedNodeIds:fold.movedNodeIds,addedNodeIds:parsed.filter(n=>n.id!==rootId&&!moved.has(n.id)&&!parseTreeNodeFields(previous).some(old=>old.id===n.id)).map(n=>n.id),changes,changedNodeIds:changedNodeIds(changes),flowSync:persisted.flowSync,foldReceipt,receiptVerification:{readBack:true,sha256:crypto.createHash('sha256').update(markdown).digest('hex'),main:persisted.receiptVerification}};
+      return {ok:true,path:args.path,parentPath:owner.path,foldRoot:rootId,title:rootTitle,nodeCount:parsed.length,childCount:parsed.length-1,movedNodeIds:fold.movedNodeIds,addedNodeIds:parsed.filter(n=>n.id!==rootId&&!moved.has(n.id)&&!parseTreeNodeFields(previous).some(old=>old.id===n.id)).map(n=>n.id),changes,changedNodeIds:changedNodeIds(changes),foldReceipt,receiptVerification:{readBack:true,sha256:crypto.createHash('sha256').update(markdown).digest('hex'),main:persisted.receiptVerification}};
     });
   }
   if (name === "task_tree_check_compact") {
@@ -842,6 +967,7 @@ async function executeDeepSeekTaskTreeTool(name, args = {}) {
   const fields = args.fields && typeof args.fields === "object" && !Array.isArray(args.fields) ? args.fields : null;
   const reason = String(args.reason || "").trim();
   const fullWrite = typeof args.markdown === 'string';
+  if(!fullWrite&&(args.deleteNodeIds!==undefined||args.expectedSha256!==undefined))throw new Error('结构重构参数只能与完整 markdown 一起使用');
   if (!reason || (fullWrite ? Boolean(nodeId || fields) : (!nodeId || !fields || !Object.keys(fields).length))) throw new Error('需要 reason；markdown 与 nodeId+fields 二选一');
   for (const key of Object.keys(fields || {})) {
     if (!/^(Position|Size|Completion|Problem|Approach|Input|Output|Metrics|Notes|CodeLoc|CurrentResult|RootCauseAnalysis|CaseStudy|NextIdea|SelectedSkills|Folded|SubtreeFile|SubtreeCount|ReadStatus|ReadFingerprint)$/.test(key)) throw new Error(`不支持节点字段：${key}`);
@@ -857,18 +983,18 @@ async function executeDeepSeekTaskTreeTool(name, args = {}) {
         await backupSubtreeFile(located.path,reason);
         await writeFile(located.file,next.markdown,'utf8');
         if(await readFile(located.file,'utf8')!==next.markdown) throw new Error('子节点落盘回读不一致，不能报告成功');
-        return {applied:next.applied,changes:diffTreeMarkdown(located.markdown,next.markdown),treePath:located.path,flowSync:{skipped:true},receiptVerification:{readBack:true,sha256:crypto.createHash('sha256').update(next.markdown).digest('hex')}};
+        return {applied:next.applied,changes:diffTreeMarkdown(located.markdown,next.markdown),treePath:located.path,receiptVerification:{readBack:true,sha256:crypto.createHash('sha256').update(next.markdown).digest('hex')}};
       }
     }
     const patched = fullWrite ? { markdown: args.markdown, applied: ['markdown'] } : patchNodeFields(current, nodeId, fields);
-    if (fullWrite) assertMainTreeWrite(current,patched.markdown);
+    if (fullWrite) assertMainTreeWrite(current,patched.markdown,{...args,subtree:scope.tree.path.startsWith('subtrees/')});
     const parsedNodes = parseTreeNodeFields(patched.markdown);
     if (!parsedNodes.length || !/^# GraphState\s*$/m.test(patched.markdown) || !/^# Edges\s*$/m.test(patched.markdown)) throw new Error('必须提交可解析的任务树节点、GraphState、Edges，而不是代码块或 ASCII 树');
     if (new Set(parsedNodes.map(n => n.id)).size !== parsedNodes.length) throw new Error('节点 ID 重复');
     const persisted = await persistTreeMarkdown(scope, patched.markdown, { reason, source: "deepseek-tool", backup: true });
     return { ...persisted, applied: patched.applied };
   });
-  return { ok: true, treeId: scope.tree.id, treePath: result.treePath || scope.tree.path, applied: result.applied, changes: result.changes, changedNodeIds: changedNodeIds(result.changes), flowSync: result.flowSync, receiptVerification: result.receiptVerification };
+  return { ok: true, treeId: scope.tree.id, treePath: result.treePath || scope.tree.path, applied: result.applied, changes: result.changes, changedNodeIds: changedNodeIds(result.changes), receiptVerification: result.receiptVerification };
 }
 
 function resolveOpenWebSearchDir() {
@@ -1068,19 +1194,33 @@ function applyEmbedAccess(req, res) {
   return false;
 }
 
-function send(res, status, body, contentType = "text/plain; charset=utf-8") {
-  res.writeHead(status, { "content-type": contentType });
+function send(res, status, body, contentType = "text/plain; charset=utf-8", headers = {}) {
+  res.writeHead(status, { "content-type": contentType, ...headers });
   res.end(body);
 }
 
-function jsonResponse(res, status, payload) {
-  send(res, status, JSON.stringify(payload), "application/json; charset=utf-8");
+function jsonResponse(res, status, payload, headers = {}) {
+  send(res, status, JSON.stringify(payload), "application/json; charset=utf-8", headers);
+}
+
+// Weak validators cover the complete public state. Elapsed/ETA are derived
+// clocks rendered by the client between snapshots; all business fields remain.
+function directRunEtag(run) {
+  const {elapsedMs, estimatedRemainingMs, estimateRangeMs, ...progress} = run.progress || {};
+  const semantic = {...run, progress};
+  return `W/"${crypto.createHash('sha256').update(JSON.stringify(semantic)).digest('hex')}"`;
 }
 
 async function readBody(req) {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
-  return Buffer.concat(chunks).toString("utf8");
+  const text = Buffer.concat(chunks).toString("utf8");
+  // Body treeId is the explicit execution target and wins over the viewed URL.
+  const context = apiTreeContext.getStore();
+  if (context && /application\/json/.test(req.headers['content-type'] || '')) {
+    try { const body = JSON.parse(text); if (typeof body.treeId === 'string' && body.treeId) context.treeId = body.treeId; } catch {}
+  }
+  return text;
 }
 
 function timestamp() {
@@ -1157,12 +1297,25 @@ const apiConnections = createApiConnectionsStore({
   getDefaults: async () => connectionDefaults({ ...await loadLocalEnv(), ...process.env })
 });
 
+const progressSummaries=createProgressSummaryStore({getSignal:executionSignal,complete:(messages,job,signal)=>completeModelText({
+  signal,
+  cwd:projectRoot,messages,model:job.requestActivity?.model||'',
+  environment:{TASK_TREE_GLOBAL_ENV_FILE:globalEnvFile,...apiTreeEnvironment(projectRoot,job.treeId||apiTreeContext.getStore()?.treeId||''),
+    MODEL_AGENT_MAIN_REASONING_EFFORT:'low'}
+})});
+
+const treeReading=createTreeReadingStore({projectRoot,complete:(messages,tree,signal,onProgress)=>completeModelText({
+  cwd:projectRoot,messages,signal,onProgress,
+  environment:{TASK_TREE_GLOBAL_ENV_FILE:globalEnvFile,...apiTreeEnvironment(projectRoot,tree.id)}
+})});
+
 async function configuredApi(kind) {
-  return configuredConnection(apiConnections.file, kind, connectionDefaults({ ...await loadLocalEnv(), ...process.env }));
+  return configuredConnection(apiConnectionsFile(globalEnvFile), kind, connectionDefaults({ ...await loadLocalEnv(), ...process.env }));
 }
 
 function apiAgent(connection, id = 'api-knowledge', model = connection.model) {
   return { id, name: model, model, baseUrl: connection.baseUrl, apiKey: connection.apiKey,
+    reasoningEffort: connection.reasoningEffort || 'auto',
     hasApiKey: Boolean(connection.apiKey), enabled: true, wireApi: 'chat', agentFile: '' };
 }
 
@@ -1290,6 +1443,7 @@ function normalizeModelNodeTurn(turn) {
     const id = safeModelId(modelId);
     if (!id || !entry || typeof entry !== "object") continue;
     models[id] = {
+      name: String(entry.name || modelId),
       answer: String(entry.answer || ""),
       ok: entry.ok !== false,
       error: String(entry.error || ""),
@@ -1302,6 +1456,7 @@ function normalizeModelNodeTurn(turn) {
     id: String(turn.id || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`),
     createdAt: String(turn.createdAt || new Date().toISOString()),
     question,
+    ...(turn.selection && typeof turn.selection === "object" ? {selection: Object.fromEntries(["treeId","path","nodeId","field","title","quote","action","threadId","sectionId","reportId","prefix","suffix","start","end","sourceHash"].map(key=>[key,String(turn.selection[key] || "")]))} : {}),
     collapsed: turn.collapsed === true,
     includeWeb: turn.includeWeb === true,
     useKnowledgeSearch: turn.useKnowledgeSearch !== false,
@@ -1311,11 +1466,11 @@ function normalizeModelNodeTurn(turn) {
 }
 
 function normalizeModelNodeConversations(data) {
-  const nodes = {};
+  const nodes = Object.create(null);
   const rawNodes = data?.nodes && typeof data.nodes === "object" ? data.nodes : {};
   for (const [nodeId, turns] of Object.entries(rawNodes)) {
-    const id = sanitizeGraphId(nodeId);
-    if (!id || !Array.isArray(turns)) continue;
+    const id = nodeId;
+    if (!id || id.length > 2048 || /[\u0000-\u001f]/.test(id) || !Array.isArray(turns)) continue;
     const normalized = turns.map(normalizeModelNodeTurn).filter(Boolean);
     if (normalized.length) nodes[id] = normalized;
   }
@@ -1327,13 +1482,29 @@ async function loadModelNodeConversations() {
   return normalizeModelNodeConversations(data);
 }
 
-async function saveModelNodeConversations(nodes) {
-  const normalized = normalizeModelNodeConversations({ nodes });
-  await writeJsonFile(modelNodeConversationsFile, {
-    updatedAt: isoNow(),
-    nodes: normalized
+// A scope key is an opaque conversation identity, not a graph node ID.
+// Serialize read/modify/write so different tabs cannot erase each other's replies.
+let modelConversationWrites = Promise.resolve();
+function updateModelNodeConversations(update) {
+  const operation = modelConversationWrites.then(async()=>{
+    const current = await loadModelNodeConversations();
+    const normalized = normalizeModelNodeConversations({nodes: await update(current)});
+    await writeJsonFile(modelNodeConversationsFile,{updatedAt:isoNow(),nodes:normalized});
+    return normalized;
   });
-  return normalized;
+  modelConversationWrites = operation.catch(()=>{});
+  return operation;
+}
+function saveModelNodeConversations(nodes) {
+  const incoming = normalizeModelNodeConversations({nodes});
+  return updateModelNodeConversations(current=>{
+    for(const [key,turns] of Object.entries(incoming)) {
+      const merged=new Map((current[key]||[]).map(turn=>[turn.id,turn]));
+      for(const turn of turns)merged.set(turn.id,turn);
+      current[key]=[...merged.values()];
+    }
+    return current;
+  });
 }
 
 function buildModelRunRetrievalHint({ question, nodeMarkdown, histories }) {
@@ -1594,6 +1765,7 @@ async function embedTexts(config, texts) {
       "authorization": `Bearer ${embedding.apiKey}`,
       "content-type": "application/json"
     },
+    signal:executionSignal(),
     body: JSON.stringify({ model: embedding.model, input: texts })
   });
   const text = await response.text();
@@ -3144,7 +3316,7 @@ function buildSubtreeAgentContext(mainMarkdown, subtreeMarkdown, subtreeRelative
     "",
     "读：允许 Read 完整 task-tree.md（折叠后 stub 索引，约 3k token）；禁止 Read 其它 subtrees/*.md。",
     "写：只改本 SubtreeFile + 对应代码；禁止写 task-tree.md 详文；合并仅人操作 UI ⊞ 展开。",
-    "可选：POST /api/subtree-file/sync-stub 同步 stub 摘要四字段。",
+    "可选：POST /api/subtree-file/sync-stub 同步子树的实际父入口题目、问题和结论。",
     "本轮只执行 Next 节点的 NextIdea（下一步思路），不要读 GraphState.NextPlan。"
   ].join("\n");
   return {
@@ -3158,24 +3330,34 @@ function buildSubtreeAgentContext(mainMarkdown, subtreeMarkdown, subtreeRelative
   };
 }
 
-function syncStubFromSubtree(mainMarkdown, subtreeMarkdown, foldRootId) {
-  const rootId = foldRootId || parseSubtreeFoldRoot(subtreeMarkdown);
-  if (!rootId) return { ok: false, error: "fold root not found" };
-  const fields = ["Completion", "CurrentResult", "AssignedTo", "Notes"];
-  let updated = mainMarkdown;
-  for (const field of fields) {
-    const value = extractNodeFieldValue(subtreeMarkdown, rootId, field);
-    if (!value) continue;
-    const block = extractNodeMarkdown(updated, rootId);
-    if (!block) continue;
-    const line = `- ${field}: ${value}`;
-    const pattern = new RegExp(`(^## ${rootId} - [\\s\\S]*?^-\\s+${field}:\\s*).*$`, "m");
-    if (pattern.test(block)) {
-      const newBlock = block.replace(fieldLinePattern(field), line);
-      updated = updated.replace(block, newBlock);
+async function syncSubtreeParents(scope, filePath, body = {}) {
+  if (!scope || scope.tree.editable === false) return [];
+  return queueTreeWrite(scope.filePath, async () => {
+    const source = await readFile(scope.filePath, 'utf8');
+    const linked = await readLinkedTreeFiles({projectRoot, treeFile: scope.tree.path, markdown: source});
+    const relative = path.relative(projectRoot, filePath).replace(/\\/g, '/');
+    const child = await readFile(filePath, 'utf8');
+    const changes = [];
+    for (const owner of linked.filter(entry => entry.file !== filePath)) {
+      const roots = owner.nodes.filter(node => node.fields.SubtreeFile?.trim() === relative);
+      if (!roots.length) continue;
+      const publish = async () => {
+        const before = await readFile(owner.file, 'utf8');
+        let next = before;
+        for (const root of roots) {
+          const summary = syncSubtreeSummary(next, child, root.id);
+          if (summary.ok) next = summary.markdown;
+        }
+        if (next === before) return;
+        if (owner.file === scope.filePath) await persistTreeMarkdown(scope, next, {reason: body.reason || '同步子树主题摘要', source: 'ui', backup: body.backup !== false});
+        else {await backupSubtreeFile(owner.path, body.reason || '同步子树主题摘要'); await writeFile(owner.file, next, 'utf8');}
+        changes.push(...diffTreeMarkdown(before, next).map(change => ({...change, path: owner.path})));
+      };
+      if (owner.file === scope.filePath) await publish();
+      else await queueTreeWrite(owner.file, publish);
     }
-  }
-  return { ok: true, markdown: updated, rootId };
+    return changes;
+  });
 }
 
 function compactModelHistory(history, modelId, nodeId) {
@@ -3199,7 +3381,7 @@ function buildModelAgentMessages({ agentPrompt, treeMarkdown, nodeMarkdown, ques
     "独立性规则：你不会看到其它模型本轮的回答，必须独立判断。",
     "页面临时记忆规则：你可以看到本页面里其它模型和用户此前围绕该节点的临时对话，用它理解已经讨论过什么；但这些内容没有写入任务树，不能覆盖当前选中任务树。",
     "共享上下文规则：系统提供的当前选中任务树是权威任务状态。",
-    "折叠子树规则：带 Folded/SubtreeFile 的节点表示其子树已移到 subtrees/*.md；默认不要读取那些文件，只把折叠索引当作占位。",
+    "折叠子树规则：带 Folded/SubtreeFile 的节点表示其子树已移到 subtrees/*.md；可按需查目录和读取相关子树，不把折叠索引当作全文。",
     "输出规则：用中文回答；可以使用简洁 Markdown，但不要输出大段代码块式报告。表格必须用 GitHub 风格 Markdown（表头行 + |---|---| 分隔行 + 数据行），不要用 HTML 表格。",
     "检索工具规则：如果你需要查本地知识库或联网搜索，不要猜。请只输出一个 JSON 对象，不要输出其它文字：",
     "{\"tool\":\"search\",\"query\":\"主题名词 + 技术关键词组成的检索短语\",\"includeWeb\":true,\"topK\":20}",
@@ -3320,7 +3502,7 @@ function formatModelApiError(error, agent) {
   return message;
 }
 
-async function probeModelAgent(agent, { timeoutMs = 8000 } = {}) {
+async function probeModelAgent(agent, { timeoutMs = 8000, signal = executionSignal() } = {}) {
   if (!agent.baseUrl) return { ok: false, error: "missing base_url" };
   const endpoint = modelAgentEndpoint(agent);
   const modelsUrl = joinUrl(agent.baseUrl, "/models");
@@ -3328,7 +3510,7 @@ async function probeModelAgent(agent, { timeoutMs = 8000 } = {}) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const headers = agent.apiKey ? { authorization: `Bearer ${agent.apiKey}` } : {};
   try {
-    const modelsResponse = await fetch(modelsUrl, { method: "GET", headers, signal: controller.signal });
+    const modelsResponse = await fetch(modelsUrl, { method: "GET", headers, signal: AbortSignal.any([controller.signal,executionSignal(),signal]) });
     if (modelsResponse.ok) {
       return { ok: true, endpoint, modelsUrl, status: modelsResponse.status };
     }
@@ -3352,7 +3534,7 @@ async function probeModelAgent(agent, { timeoutMs = 8000 } = {}) {
         messages: [{ role: "user", content: "ping" }],
         max_tokens: 1
       }),
-      signal: chatController.signal
+      signal: AbortSignal.any([chatController.signal,executionSignal(),signal])
     });
     if (response.ok) return { ok: true, endpoint, status: response.status };
     const text = await response.text();
@@ -3372,18 +3554,18 @@ async function probeModelAgent(agent, { timeoutMs = 8000 } = {}) {
   }
 }
 
-async function runModelAgentWithTools({ agent, agentPrompt, treeMarkdown, nodeMarkdown, question, history, sharedHistory, enableTools, includeWeb, providedKnowledgeContext, treeId }) {
+async function runModelAgentWithTools({ agent, agentPrompt, treeMarkdown, nodeMarkdown, question, history, sharedHistory, enableTools, includeWeb, providedKnowledgeContext, treeId, readingLibrary, readOnly = false, signal = executionSignal() }) {
   const toolEvents = [];
   const messages = buildModelAgentMessages({
     agentPrompt,
     treeMarkdown,
     nodeMarkdown,
-    question,
+    question: '', // The current question is appended after history, exactly once.
     historyText: "",
     sharedHistoryText: normalizeSharedModelContext(sharedHistory),
     knowledgeContext: providedKnowledgeContext
   });
-  const priorTurns = normalizeModelConversation(history);
+  const priorTurns = normalizeModelConversation(history).filter(turn=>turn.role!=='assistant'||!isDiscussionToolRequest(turn.content));
   if (priorTurns.length) {
     messages.push({
       role: "user",
@@ -3397,12 +3579,22 @@ async function runModelAgentWithTools({ agent, agentPrompt, treeMarkdown, nodeMa
   }
   messages.push({ role: "user", content: question });
 
+  if(readOnly)return runReadOnlyDiscussion({messages,readingLibrary,includeWeb,signal,
+    complete:async (input,discussionTools)=>({text:await callOpenAICompatible(agent,input,{treeId,signal,allowWeb:includeWeb,discussionTools,
+      dialogueContext:[...priorTurns,{role:'user',content:question}],persistAnswer:text=>!isDiscussionToolRequest(text)})}),
+    search:async request=>{
+      const result=await searchRetrieval(request.query,{topK:request.topK,includeKnowledge:true,includeWeb:request.includeWeb,
+        contextHint:[question,nodeMarkdown].filter(Boolean).join('\n\n'),nodeMarkdown,useLlmQuery:false});
+      return {...result,results:(result.results||[]).map(({title,url,path,snippet,content,source})=>({title,url,path,snippet:String(snippet||content||'').slice(0,RETRIEVAL_SNIPPET_CHARS),source}))};
+    }
+  });
   let answer = "";
   for (;;) {
-    answer = await callOpenAICompatible(agent, messages, { execute: true, treeId,
+    const invoke = input => callOpenAICompatible(agent, input, { execute: !readOnly, treeId, signal,
       dialogueContext: [...priorTurns,{role:'user',content:question}],
-      persistAnswer: text => !enableTools || !parseAgentToolRequest(text)
+      persistAnswer: text => !(readingLibrary&&parseReadingRequest(text))&&(!enableTools || !parseAgentToolRequest(text))
     });
+    answer = readingLibrary ? (await completeWithReading({messages,library:readingLibrary,signal,complete:async input=>({text:await invoke(input)})})).text : await invoke(messages);
     const request = enableTools ? parseAgentToolRequest(answer) : null;
     if (!request) break;
     let search;
@@ -3448,24 +3640,25 @@ async function runModelAgentWithTools({ agent, agentPrompt, treeMarkdown, nodeMa
   return { answer, toolEvents };
 }
 
-async function callOpenAICompatible(agent, messages, { execute = false, treeId = '', dialogueContext = null, persistAnswer } = {}) {
+async function callOpenAICompatible(agent, messages, { execute = false, treeId = '', dialogueContext = null, persistAnswer, allowWeb = false, discussionTools, signal = executionSignal() } = {}) {
   if (!agent.apiKey) throw new Error("missing api_key");
   if (!agent.model) throw new Error("missing model");
   if (!agent.baseUrl) throw new Error("missing base_url");
   try {
-    const scope = execute ? await readDeepSeekTreeScope({treeId}) : null;
+    const scope = await readDeepSeekTreeScope({treeId});
     const result = await startCodexTurn({
       cwd: projectRoot, prompt: messages.filter(m => m.role === 'user').at(-1)?.content || '', messages,
       dialogueContext, ...(persistAnswer ? {persistAnswer} : {}),
       model: agent.model, environment: { MODEL_AGENT_MAIN_BASE_URL: agent.baseUrl, MODEL_AGENT_MAIN_API_KEY: agent.apiKey, MODEL_AGENT_MAIN_MODEL: agent.model,
+        MODEL_AGENT_MAIN_REASONING_EFFORT: agent.reasoningEffort || 'auto',
         ...(scope ? { TASK_TREE_CONTEXT_TREE_FILE: scope.tree.path } : {}),
         MODEL_AGENT_MAIN_FALLBACK_BASE_URLS: '', MODEL_AGENT_MAIN_FALLBACK_MODELS: '' },
-      waitForCompletion: true,
+      waitForCompletion: true, signal:AbortSignal.any([signal,executionSignal()]),
       ...(execute ? {
         tools: deepSeekTaskTreeTools(),
         toolHandler: (name, args) => executeDeepSeekTaskTreeTool(name, { ...args, treeId: args.treeId || scope.tree.id }),
         systemPrompt: await buildDeepSeekTaskTreeSystemPrompt({treeScope:scope})
-      } : { runtimeToolNames: ['skills_list','skills_read','read_file','task_tree_focus','task_tree_node'], systemPrompt: '本轮是只读问答或检索处理；遵守共享全局规则，只输出调用方所要求的答案或格式，不修改文件。' })
+      } : { ...(discussionTools||{}), runtimeToolNames: ['skills_list','skills_read','read_file','task_tree_focus','task_tree_node',...(allowWeb?['web_search','web_search_batch','fetch_url']:[])], systemPrompt: '本轮是只读问答或检索处理；遵守共享全局规则，只输出调用方所要求的答案或格式，不修改文件。' })
     });
     if (result.status === 'failed') throw new Error(result.error?.message || 'DeepSeek execution failed');
     const answer = String(result.messages?.at(-1)?.content || result.output || '').trim();
@@ -3487,13 +3680,11 @@ function registeredTreeVersionsDir(tree = activeTreeEntry) {
   return tree?.path === "task-tree.md" ? versionsDir : path.join(versionsDir, "trees", tree?.id || "method");
 }
 
-async function backupTree(reason, tree = activeTreeEntry, filePath = resolveTreeFile(projectRoot, tree)) {
-  const dir = registeredTreeVersionsDir(tree);
-  await mkdir(dir, { recursive: true });
+async function backupTree(reason, tree = activeTreeEntry, filePath = resolveTreeFile(projectRoot, tree), content) {
   if (!existsSync(filePath)) return null;
-  const name = `${timestamp()}_${safeReason(reason)}.md`;
-  await copyFile(filePath, path.join(dir, name));
-  return name;
+  // Persist already holds the exact current bytes; re-reading the same file
+  // for the backup doubled the I/O of every serialized tree save.
+  return recordTreeHistory(registeredTreeVersionsDir(tree), content ?? await readFile(filePath, 'utf8'), reason);
 }
 
 function subtreeVersionKey(relPath) {
@@ -3507,30 +3698,15 @@ function subtreeVersionsDir(relPath) {
 async function backupSubtreeFile(relPath, reason) {
   const filePath = resolveSubtreeFilePath(relPath);
   if (!filePath || !existsSync(filePath)) return null;
-  const dir = subtreeVersionsDir(relPath);
-  await mkdir(dir, { recursive: true });
-  const name = `${timestamp()}_${safeReason(reason)}.md`;
-  await copyFile(filePath, path.join(dir, name));
-  return name;
+  return recordTreeHistory(subtreeVersionsDir(relPath), await readFile(filePath, 'utf8'), reason);
 }
 
 async function listSubtreeVersions(relPath) {
-  const dir = subtreeVersionsDir(relPath);
-  if (!existsSync(dir)) return [];
-  const names = (await readdir(dir)).filter((name) => name.endsWith(".md"));
-  const items = await Promise.all(names.map(async (name) => {
-    const info = await stat(path.join(dir, name));
-    const match = name.match(/^(\d{8}-\d{6})_(.*)\.md$/);
-    return {
-      name,
-      reason: match ? match[2] : name.replace(/\.md$/, ""),
-      createdAt: match ? match[1] : "",
-      mtimeMs: info.mtimeMs,
-      isCurrent: false
-    };
-  }));
-  items.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return items;
+  const filePath = resolveSubtreeFilePath(relPath);
+  return queueTreeWrite(filePath, async () => {
+    if (existsSync(filePath)) await observeTreeHistory(subtreeVersionsDir(relPath), await readFile(filePath, 'utf8'));
+    return listTreeHistory(subtreeVersionsDir(relPath));
+  });
 }
 
 async function readScopeMarkdown(subtreeRel) {
@@ -3563,48 +3739,16 @@ function buildLoopStopCommand(reason, { soft = true } = {}) {
   return `powershell -File ${kitScript} -Hard -Reason "${escaped}"`;
 }
 
-function currentVersionFilePath(tree = activeTreeEntry) {
-  return path.join(registeredTreeVersionsDir(tree), CURRENT_VERSION_NAME);
-}
-
 async function writeCurrentVersion(markdown, tree = activeTreeEntry) {
-  if (typeof markdown !== "string") return;
-  await mkdir(registeredTreeVersionsDir(tree), { recursive: true });
-  await writeFile(currentVersionFilePath(tree), markdown, "utf8");
-}
-
-async function readCurrentVersionEntry(tree = activeTreeEntry) {
-  const filePath = currentVersionFilePath(tree);
-  if (!existsSync(filePath)) return null;
-  const info = await stat(filePath);
-  return {
-    name: CURRENT_VERSION_NAME,
-    reason: "当前版本",
-    createdAt: "",
-    mtimeMs: info.mtimeMs,
-    isCurrent: true
-  };
+  if (typeof markdown === 'string') await observeTreeHistory(registeredTreeVersionsDir(tree), markdown);
 }
 
 async function listVersions(tree = activeTreeEntry) {
-  const dir = registeredTreeVersionsDir(tree);
-  await mkdir(dir, { recursive: true });
-  const names = (await readdir(dir)).filter((name) => name.endsWith(".md") && name !== CURRENT_VERSION_NAME);
-  const items = await Promise.all(names.map(async (name) => {
-    const info = await stat(path.join(dir, name));
-    const match = name.match(/^(\d{8}-\d{6})_(.*)\.md$/);
-    return {
-      name,
-      reason: match ? match[2] : name.replace(/\.md$/, ""),
-      createdAt: match ? match[1] : "",
-      mtimeMs: info.mtimeMs,
-      isCurrent: false
-    };
-  }));
-  items.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const current = await readCurrentVersionEntry(tree);
-  if (current) items.unshift(current);
-  return items;
+  const filePath = resolveTreeFile(projectRoot, tree);
+  return queueTreeWrite(filePath, async () => {
+    if (existsSync(filePath)) await writeCurrentVersion(await readFile(filePath, 'utf8'), tree);
+    return listTreeHistory(registeredTreeVersionsDir(tree));
+  });
 }
 
 async function walkFiles(root, fileName) {
@@ -4079,16 +4223,6 @@ async function recommendSkills(body) {
   return result.slice(0, 16);
 }
 
-function safeVersionPath(name, tree = activeTreeEntry) {
-  const base = path.basename(String(name || ""));
-  if (!base.endsWith(".md")) return null;
-  const dir = registeredTreeVersionsDir(tree);
-  const filePath = path.resolve(dir, base);
-  const root = path.resolve(dir);
-  if (!filePath.startsWith(root + path.sep)) return null;
-  return filePath;
-}
-
 function safeWorkspaceFilePath(value) {
   const raw = decodeURIComponent(String(value || "").trim());
   if (!raw) return null;
@@ -4301,14 +4435,32 @@ async function serveStatic(req, res) {
   send(res, 200, body, mimeTypes[ext] || "application/octet-stream");
 }
 
-const handleRequest = async (req, res) => {
+const handleScopedRequest = async (req, res) => {
   try {
     if (applyEmbedAccess(req, res)) return;
     const reqPath = new URL(req.url, `http://${req.headers.host}`).pathname;
+    if(browserSessions.handle(req,res))return;
+    if(requiresWorkspaceMaintenance(req))await workspaceMaintenance.wait();
+
+    if(reqPath==='/api/maintenance/storage'&&req.method==='POST'){
+      const result=await workspaceMaintenance.sweep();
+      jsonResponse(res,result?.skipped==='active'?409:200,result);return;
+    }
+
+    if (reqPath === '/api/graph-export-assets' && req.method === 'GET') {
+      await serveOfflineUiAssets(req,res,publicDir);
+      return;
+    }
 
     if (reqPath === "/api/trees" && req.method === "GET") {
       const registry = await refreshTreeRegistry();
-      const trees = await Promise.all(registry.trees.map(async (tree) => {
+      // Runtime branch trees are retained recovery evidence. Hide them from
+      // the normal catalog so already-open, older clients also stop showing
+      // stale parallel branches; owning controls may opt into the full list.
+      const requestUrl = new URL(req.url, `http://${req.headers.host}`);
+      const includeRuntime = requestUrl.searchParams.get('includeRuntime') === '1';
+      const visible = includeRuntime ? registry.trees : registry.trees.filter(tree => !tree.runtimeKind);
+      const trees = await Promise.all(visible.map(async (tree) => {
         const filePath = resolveTreeFile(projectRoot, tree);
         const info = existsSync(filePath) ? await stat(filePath) : null;
         return { ...tree, active: tree.id === registry.activeMethod, exists: Boolean(info), size: info?.size || 0, mtimeMs: info?.mtimeMs || 0 };
@@ -4421,10 +4573,7 @@ const handleRequest = async (req, res) => {
       const catalog = await buildExecutionCatalog({ projectRoot, treeFile, subtreesDir });
       const { script } = await getFlowScript({ scriptsDir, mode, catalog });
       const drift = computeFlowDrift(catalog, script?.blocks || []);
-      const nodeIds = (script?.blocks || [])
-        .filter((b) => b.type === "task" || b.type === "ref")
-        .map((b) => b.nodeId)
-        .filter(Boolean);
+      const nodeIds = [...new Set(collectFlowNodeIds(script?.blocks || []))];
       const stepPacks = await listStepPackIndex({ scriptsDir, nodeIds });
       jsonResponse(res, 200, { mode, drift, stepPacks });
       return;
@@ -4498,6 +4647,70 @@ const handleRequest = async (req, res) => {
       return;
     }
 
+    if (reqPath === '/api/requirements-export' && req.method === 'POST') {
+      const controller=new AbortController();
+      const abort=()=>{if(!res.writableEnded)controller.abort(new Error('需求导出已取消'));};
+      res.once('close',abort);
+      let heartbeat,streaming=false;
+      const send=event=>{if(!res.destroyed&&!res.writableEnded)res.write(JSON.stringify(event)+'\n');};
+      try {
+        const body=JSON.parse(await readBody(req));
+        const scope=await resolveRequestedTree(req.url,body);
+        if(!scope){jsonResponse(res,404,{error:'找不到指定任务树'});return;}
+        const mod=await import('./server/requirements-export.js');
+        if(body.action==='download'){
+          const bytes=await mod.buildRequirementsDocx(body.markdown);
+          if(!res.destroyed){res.writeHead(200,{'content-type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','content-disposition':`attachment; filename="requirements.docx"; filename*=UTF-8''${encodeURIComponent(mod.requirementsFilename(mod.requirementsTitle(body.markdown,scope.tree.title)))}`,'cache-control':'no-store'});res.end(bytes);}
+        }else if(body.action==='prepare'){
+          res.writeHead(200,{'content-type':'application/x-ndjson; charset=utf-8','cache-control':'no-cache, no-transform','x-accel-buffering':'no'});
+          res.flushHeaders();streaming=true;
+          const startedAt=Date.now();let progress={phase:'waiting',characters:0};
+          const report=next=>{progress={...progress,...next};send({type:'progress',...progress,elapsedMs:Date.now()-startedAt});};
+          report(progress);heartbeat=setInterval(()=>report(progress),10000);heartbeat.unref();
+          const result=await mod.prepareRequirements({projectRoot,tree:scope.tree,input:body,signal:AbortSignal.any([controller.signal,executionSignal()]),onProgress:report,
+            complete:(messages,tree,signal,onProgress)=>completeModelText({cwd:projectRoot,messages,signal,onProgress,environment:{TASK_TREE_GLOBAL_ENV_FILE:globalEnvFile,...apiTreeEnvironment(projectRoot,tree.id)}})});
+          send({type:'complete',...result});res.end();
+        }else throw Object.assign(new Error('无效的需求导出操作'),{status:400});
+      }catch(error){
+        if(!res.destroyed){if(streaming){send({type:'error',error:error.message});res.end();}else jsonResponse(res,error.status||500,{error:error.message});}
+      }finally{clearInterval(heartbeat);res.off('close',abort);}
+      return;
+    }
+
+    if (reqPath === "/api/tree-reading" && ['GET','PATCH','POST','DELETE'].includes(req.method)) {
+      const controller=new AbortController();
+      const abort=()=>{if(!res.writableEnded)controller.abort(new Error('阅读页已关闭，本次整理已取消'));};
+      res.once('close',abort);
+      let heartbeat,streaming=false;
+      const startedAt=Date.now();let progress={phase:'waiting',characters:0};
+      const send=event=>{if(!res.destroyed&&!res.writableEnded)res.write(JSON.stringify(event)+'\n');};
+      const report=next=>{progress={...progress,...next};send({type:'progress',...progress,elapsedMs:Date.now()-startedAt});};
+      try {
+        const body=req.method==='GET'?{}:JSON.parse(await readBody(req));
+        const scope=await resolveRequestedTree(req.url,body);
+        if(!scope){jsonResponse(res,404,{error:'找不到指定任务树'});return;}
+        const requestUrl=new URL(req.url,'http://localhost');
+        const reportTree={...scope.tree,reportId:requestUrl.searchParams.get('report')||'main'};
+        if(req.method==='DELETE'){jsonResponse(res,200,await treeReading.removeReport(reportTree,body));return;}
+        if(req.method==='POST'){
+          res.writeHead(200,{'content-type':'application/x-ndjson; charset=utf-8','cache-control':'no-cache, no-transform','x-accel-buffering':'no'});
+          res.flushHeaders();streaming=true;report(progress);
+          heartbeat=setInterval(()=>report(progress),10000);heartbeat.unref();
+          const document=await treeReading.generate(reportTree,body,{signal:AbortSignal.any([controller.signal,executionSignal()]),onProgress:report});
+          send({type:'complete',document});res.end();
+        }else{
+          const document=req.method==='GET'?await treeReading.get(reportTree):body.action==='create'?await treeReading.createReport(reportTree,body):body.action==='configure'?await treeReading.configure(reportTree,body):await treeReading.edit(reportTree,body);
+          jsonResponse(res,200,{document,...(req.method==='GET'&&requestUrl.searchParams.get('all')==='1'?{documents:await treeReading.all(reportTree)}:{})});
+        }
+      }catch(error){
+        if(!res.destroyed){
+          if(streaming){send({type:'error',error:error.message,status:error.status||500});res.end();}
+          else jsonResponse(res,error.status||500,{error:error.message});
+        }
+      }finally{clearInterval(heartbeat);res.off('close',abort);}
+      return;
+    }
+
     if (reqPath === "/api/tree" && req.method === "GET") {
       const scope = await resolveRequestedTree(req.url);
       if (!scope) {
@@ -4505,7 +4718,11 @@ const handleRequest = async (req, res) => {
         return;
       }
       const markdown = existsSync(scope.filePath) ? await readFile(scope.filePath, "utf8") : starterTreeMarkdown(scope.tree);
-      jsonResponse(res, 200, { markdown, tree: { ...scope.tree, active: scope.active }, activeMethod: scope.registry.activeMethod });
+      // This endpoint is polled every 1.4 s per open tab while agents edit the
+      // tree. An unchanged poll must cost a 304, not the whole markdown again.
+      const etag = contentEtag([markdown, scope.tree.id, scope.active, scope.registry.activeMethod]);
+      if (isNotModified(req, etag)) { res.writeHead(304, { etag, "cache-control": "no-cache" }); res.end(); return; }
+      jsonResponse(res, 200, { markdown, tree: { ...scope.tree, active: scope.active }, activeMethod: scope.registry.activeMethod }, { etag, "cache-control": "no-cache" });
       return;
     }
 
@@ -4551,6 +4768,37 @@ const handleRequest = async (req, res) => {
       return;
     }
 
+    // User-confirmed selection replacement: explicit source + compare-and-swap,
+    // serialized with every other write to this exact tree file.
+    if (reqPath === "/api/tree/selection" && req.method === "POST") {
+      try {
+        const body=JSON.parse(await readBody(req));
+        if(typeof body.treeId!=='string'||!body.treeId||typeof body.nodeId!=='string'||typeof body.path!=='string')throw Error('需要明确的任务树、来源路径和节点');
+        const scope=await readDeepSeekTreeScope(body);
+        if(scope.tree.editable===false)throw Object.assign(Error('tree is read-only'),{status:403});
+        const expectedPath=body.path || scope.tree.path;
+        // An index and its folded detail can both contain the same ID. Locate
+        // the explicitly selected source, rather than guessing from that ID.
+        const files=await readLinkedTreeFiles({projectRoot,treeFile:scope.tree.path,markdown:scope.markdown});
+        const source=files.find(file=>file.path===expectedPath && file.nodes.some(n=>n.id===body.nodeId));
+        if(!source)throw Error('所选来源不属于当前任务树，请重新选择原文');
+        const result=await queueTreeWrite(source.file,async()=>{
+          const current=await readFile(source.file,'utf8');
+          const patched=replaceNodeSelection(current,body);
+          if(source.file===scope.filePath){
+            const saved=await persistTreeMarkdown(scope,patched.markdown,{reason:'应用所选文字改写',source:'ui'});
+            return {markdown:saved.persisted,changes:saved.changes};
+          }
+          await backupSubtreeFile(source.path,'应用所选文字改写');
+          await writeFile(source.file,patched.markdown,'utf8');
+          if(await readFile(source.file,'utf8')!==patched.markdown)throw Error('保存回读不一致');
+          return {markdown:patched.markdown,changes:diffTreeMarkdown(current,patched.markdown)};
+        });
+        jsonResponse(res,200,{ok:true,treeId:scope.tree.id,path:source.path,...result});
+      }catch(error){jsonResponse(res,error.status||400,{error:error.message});}
+      return;
+    }
+
     if (reqPath === "/api/tree/node-patch" && req.method === "POST") {
       try {
         const body = JSON.parse(await readBody(req));
@@ -4593,7 +4841,6 @@ const handleRequest = async (req, res) => {
           executionScope,
           applied: result.applied,
           ...(result.advisory ? {advisory:true,warnings:result.warnings} : {}),
-          flowSync: result.flowSync,
           changes: result.changes,
           changedNodeIds: changedNodeIds(result.changes)
         });
@@ -4711,9 +4958,21 @@ const handleRequest = async (req, res) => {
     }
 
     if (reqPath === "/api/project" && req.method === "GET") {
+      // Probes from the supervisor and launcher must not look like user
+      // activity, or an open-but-untouched project could never go idle.
+      if (req.headers['x-task-tree-probe']) probeOnly = true;
       send(res, 200, JSON.stringify({
         root: projectRoot,
+        // An idle-shutdown decision needs real use, not just no running task:
+        // a page the user keeps open is still in use.
+        lastActivityAt: lastClientActivityAt,
         kitDir,
+        pid: process.pid,
+        instanceId: serverInstanceId,
+        startedAt: serverStartedAt,
+        runtimeRevision: serverRuntimeRevision,
+        runtimeState: projectShutdownPromise ? 'stopping' : runtimeReload.active ? 'reloading' : 'ready',
+        runtimeCapabilities: {checkpointReload:false},
         name: path.basename(projectRoot),
         executionHost,
         treeFile: path.relative(projectRoot, treeFile),
@@ -4754,7 +5013,7 @@ const handleRequest = async (req, res) => {
           ...thread,
           kind: taskTreeSystemThreadKind(thread)
         }));
-        const projectThreads = threads.filter((thread) => !isTaskTreeSystemThread(thread)).slice(0, 12);
+        const projectThreads = threads.filter((thread) => !isTaskTreeSystemThread(thread));
         jsonResponse(res, 200, {
           threads: projectThreads,
           systemThreads,
@@ -4863,8 +5122,43 @@ const handleRequest = async (req, res) => {
       return;
     }
 
+    if(reqPath==='/api/chat/queue'&&['GET','POST','PATCH','DELETE'].includes(req.method)){
+      try{
+        const url=new URL(req.url,'http://localhost');
+        const body=req.method==='GET'?{target:JSON.parse(url.searchParams.get('target')||'null')}:JSON.parse(await readBody(req));
+        const target=body.target;
+        // Queue admission resolves the real destination now; it cannot silently
+        // retarget to whichever tree happens to be visible when dispatched.
+        if(target?.kind==='node'){
+          const tree=await readDeepSeekTreeScope({treeId:target.treeId});
+          if(!await findDeepSeekNode(tree,target.nodeId))throw Object.assign(new Error('节点不存在。'),{status:404});
+          if(req.method==='POST'||req.method==='PATCH')for(const id of body.attachments||[])await loadAttachment({projectRoot,treeId:target.treeId,nodeId:target.nodeId,id});
+        }else if(target?.kind==='agent'){
+          const detail=await parallelCodex.getJob(target.runId,target.taskId);
+          if(!detail)throw Object.assign(new Error('子 Agent 不存在。'),{status:404});
+          const scope=detail.job.controls?.attachmentScope;
+          if(req.method==='POST'||req.method==='PATCH')for(const id of body.attachments||[])
+            await loadAttachment({projectRoot,...scope,id});
+        }
+        let queue;
+        if(req.method==='GET')queue=await messageQueue.view(target);
+        else if(req.method==='POST')queue=await messageQueue.enqueue(target,body);
+        else if(req.method==='DELETE')queue=await messageQueue.remove(target,body.id);
+        else if(body.action==='pause'||body.action==='resume')queue=await messageQueue.pause(target,body.action==='pause');
+        else if(body.action==='send-now')queue=await messageQueue.sendNow(target,body.id,body.revision);
+        else if(body.action==='edit')queue=await messageQueue.beginEdit(target,body.id,body.revision);
+        else if(body.action==='cancel-edit')queue=await messageQueue.cancelEdit(target,body.id,body.revision);
+        else queue=await messageQueue.update(target,body.id,body);
+        jsonResponse(res,req.method==='POST'?202:200,{queue});
+      }catch(error){jsonResponse(res,error.status||400,{error:error.message});}
+      return;
+    }
+
     if (reqPath === "/api/codex/run" && req.method === "POST") {
       const body = req.headers["content-length"] ? JSON.parse(await readBody(req)) : {};
+      if(body.queueMessageId!==undefined&&(!await messageQueue.isClaimed({kind:'node',treeId:body.treeId,nodeId:body.nodeId},body.queueMessageId))){
+        jsonResponse(res,409,{error:'消息未由队列领取，不能直接执行。'});return;
+      }
       if (body.editMessageIndex !== undefined && (body.progress !== true || typeof body.prompt !== 'string' || !body.prompt.trim())) {
         jsonResponse(res, 400, { error: '编辑重发需要指定节点，并提供非空的新消息。' }); return;
       }
@@ -4895,35 +5189,65 @@ const handleRequest = async (req, res) => {
         return;
       }
 
+      if(body.resumeGuidance!==undefined&&(!body.resumeRunId||body.progress!==true)){
+        jsonResponse(res,400,{code:'INVALID_RESUME_GUIDANCE',error:'续接指导需要明确的进度执行恢复请求'});return;
+      }
       try {
         if (body.progress === true) {
-          const resumeRun = body.resumeRunId ? directRuns.get(body.resumeRunId) : null;
+          let resumeRun = body.resumeRunId ? directRuns.get(body.resumeRunId) : null;
+          if(body.restartRecovery===true&&!resumeRun?.recoveryPending){
+            jsonResponse(res,409,{error:'该任务已被接管或停止，不再自动续跑。'});return;
+          }
           const requestedReviewScope=body.reviewScopeFiles===undefined?resumeRun?.reviewScopeFiles:body.reviewScopeFiles;
           let reviewScopeFiles;
           if(requestedReviewScope!==undefined){
             try {reviewScopeFiles=validateReviewScopeFiles(requestedReviewScope);}
             catch(error){jsonResponse(res,400,{error:error.message});return;}
           }
-          const executionObjective = resumeRun?.prompt || prompt;
-          const canResume = resumeRun?.recoveryPending || (['failed','stopped'].includes(resumeRun?.status)
+          const executionObjective = body.resumeRunId ? resumeRun?.prompt || prompt : prompt;
+          const canResume = resumeRun?.recoveryPending || (['failed','blocked','stopped'].includes(resumeRun?.status)
             && resumeRun.checkpoint?.workerPath);
           if(body.resumeRunId && (!canResume || directRunControllers.has(body.resumeRunId))) {
             jsonResponse(res,409,{error:'该执行没有待恢复任务或已经在恢复。'});return;
           }
-          const id = resumeRun?.id || crypto.randomUUID();
+          let guidanceParallel;
+          if(body.resumeGuidance!==undefined){
+            try {
+              guidanceParallel=resumeRun?.parallel?.id?await parallelCodex.snapshot(resumeRun.parallel.id):null;
+              validateResumeGuidance(guidanceParallel,body.resumeGuidance);
+            }catch(error){jsonResponse(res,error.statusCode||400,{code:error.code||'INVALID_RESUME_GUIDANCE',error:error.message});return;}
+          }
           const nodeId = String(body.nodeId || "").trim();
           if (!nodeId) { jsonResponse(res, 400, { error: '节点对话需要 nodeId' }); return; }
+          const requestedTreeId=String(body.treeId||'').trim();
+          if(requestedTreeId){
+            const pendingConversationId=nodeConversationId(requestedTreeId,nodeId);
+            const pendingRunId=startingDirectConversations.get(pendingConversationId);
+            if(pendingRunId){jsonResponse(res,409,{code:'CHAT_QUEUE_BUSY',runId:pendingRunId,error:'该节点已有请求正在准备，已保留本次输入；请稍候查看当前请求。'});return;}
+          }
           const deepSeekTreeScope = await readDeepSeekTreeScope({ treeId: body.treeId || "" });
           const deepSeekSystemPrompt = buildIsolatedNodeSystemPrompt({ nodeId, treeScope: deepSeekTreeScope });
           const initialReads = [
             { name: 'task_tree_node', args: { nodeId } }
           ];
           const conversationId = nodeConversationId(deepSeekTreeScope.tree.id, nodeId);
+          // A node conversation owns both its dialogue and unfinished files.
+          // A typed follow-up must not silently start from the clean main tree
+          // merely because the browser omitted the final-review-only resume ID.
+          if (!resumeRun && body.editMessageIndex === undefined) {
+            const previous = latestNodeRuns(directRuns).find(run => run.treeId === deepSeekTreeScope.tree.id && run.nodeId === nodeId);
+            if ((['failed','blocked','stopped'].includes(previous?.status)||previous?.executionMode==='answer_only') && previous.checkpoint?.workerPath) resumeRun = previous;
+          }
+          const id = resumeRun?.id || crypto.randomUUID();
+          const resumeOnlyReview = Boolean(body.resumeRunId && resumeRun?.workerCompleted);
+          if(resumeRun&&directRunControllers.has(resumeRun.id)){
+            jsonResponse(res,409,{error:'上一轮仍在收尾，请等待工作区释放后再继续。'});return;
+          }
           if(resumeRun && (resumeRun.nodeId!==nodeId || resumeRun.treeId!==deepSeekTreeScope.tree.id)) {
             jsonResponse(res,409,{error:'恢复任务与节点或树不匹配。'});return;
           }
           if (startingDirectConversations.has(conversationId)) {
-            jsonResponse(res, 409, { error: '这个节点正在提交，请勿重复发送。' }); return;
+            jsonResponse(res, 409, { code:'CHAT_QUEUE_BUSY',runId:startingDirectConversations.get(conversationId),error: '这个节点已有请求正在准备，请勿重复发送。' }); return;
           }
           if (deletingDirectConversations.has(conversationId)) {
             jsonResponse(res, 409, { error: '这个节点的对话正在删除，请稍后重试。' }); return;
@@ -4932,7 +5256,7 @@ const handleRequest = async (req, res) => {
           if (conversation.activeRunId) {
             const active = directRuns.get(conversation.activeRunId);
             if (active && active!==resumeRun && ["starting", "running", "stopping"].includes(active.status)) {
-              jsonResponse(res, 409, { error: "这个节点的上一轮对话还在执行，请等它完成后再继续。", runId: active.id, conversationId });
+              jsonResponse(res, 409, { code:"CHAT_QUEUE_BUSY",error: "这个节点的上一轮对话还在执行，请等它完成后再继续。", runId: active.id, conversationId });
               return;
             }
           }
@@ -4944,7 +5268,10 @@ const handleRequest = async (req, res) => {
           if (body.attachments !== undefined && (!Array.isArray(body.attachments) || !body.attachments.every(id => typeof id === 'string'))) {
             jsonResponse(res, 400, { error: 'attachments 必须是附件标识数组。' }); return;
           }
-          startingDirectConversations.add(conversationId);
+          let preparationStarted=false,tracked,runController;
+          const previousRuns=[...directRuns.values()].filter(run=>run.conversationId===conversationId);
+          const previousConversation={...conversation};
+          startingDirectConversations.set(conversationId,id);
           try {
           const scope = { projectRoot, treeId: deepSeekTreeScope.tree.id, nodeId };
           if (body.useNodeMaterials !== undefined && typeof body.useNodeMaterials !== 'boolean') throw Object.assign(new Error('useNodeMaterials 必须是布尔值。'), { status: 400 });
@@ -4955,16 +5282,28 @@ const handleRequest = async (req, res) => {
           attachments.push(...await attachPromptImages(prompt, scope));
           const uniqueAttachments = [...new Map(attachments.map(a => [a.id, a])).values()];
           const userMessage = { role: "user", content: prompt, ...(uniqueAttachments.length ? { attachments: uniqueAttachments } : {}) };
-          const messages = [...(revised ? revised.slice(0, -1) : dialogueMessages(conversation.messages)), userMessage];
-          const modelMessages = await materializeAttachments(filterMaterialHistory(messages, materials, uniqueAttachments.map(a => a.id)), scope);
+          const messages = body.restartRecovery===true ? dialogueMessages(conversation.messages)
+            : [...(revised ? revised.slice(0, -1) : dialogueMessages(conversation.messages)), userMessage];
           if (editing) await backupDirectDialogues({ runs: [...directRuns.values()].filter(r => r.conversationId === conversationId), conversations: [conversation] }, 'edited');
-          else if(conversation.messages.length) await backupDirectDialogues({runs:[...directRuns.values()].filter(r=>r.conversationId===conversationId),conversations:[conversation]},'before-next-turn');
-          const isolated = resumeRun?.checkpoint || await directNodeWorkspace.prepare(id);
-          if(resumeRun?.checkpoint) await stat(isolated.workerPath);
-          const resumedParallel = resumeRun?.parallel?.id ? await parallelCodex.snapshot(resumeRun.parallel.id) : null;
+          else if(body.restartRecovery!==true&&conversation.messages.length) await backupDirectDialogues({runs:[...directRuns.values()].filter(r=>r.conversationId===conversationId),conversations:[conversation]},'before-next-turn');
+          if(body.resumeWorkspacePath!==undefined&&(!resumeRun||typeof body.resumeWorkspacePath!=='string'||!body.resumeWorkspacePath.trim()))
+            throw Object.assign(new Error('指定续接候选需要已有停止/失败的运行及有效路径。'),{status:400});
+          const retainedWorkspaces=body.resumeWorkspacePath
+            ?[...(resumeRun?.retainedWorkspaces||[]),{workspacePath:body.resumeWorkspacePath,sourcePath:body.resumeWorkspacePath,role:'review-candidate'}]
+            :resumeRun?.retainedWorkspaces||[];
+          if(resumeRun?.checkpoint?.workerPath&&!retainedWorkspaces.some(item=>item.workspacePath===resumeRun.checkpoint.workerPath))
+            retainedWorkspaces.unshift({workspacePath:resumeRun.checkpoint.workerPath,sourcePath:resumeRun.checkpoint.workerPath,role:'execution-worker'});
+          // Reusing candidate files does not bind a typed follow-up to its old
+          // graph. Otherwise task_tree_plan_execute silently discards new jobs.
+          // Only explicit recovery injects the original delegation unchanged.
+          const resumedParallel = guidanceParallel || (body.resumeRunId && resumeRun?.parallel?.id ? await parallelCodex.snapshot(resumeRun.parallel.id) : null);
           const selectedSource = await findDeepSeekNode(deepSeekTreeScope, nodeId);
-          const tracked = {
+          if(body.restartRecovery===true&&(!resumeRun.recoveryPending||directRunControllers.has(id)))
+            throw Object.assign(new Error('该任务已被接管或停止，不再自动续跑。'),{status:409});
+          tracked = {
             id,
+            ...(body.queueMessageId?{queueMessageId:body.queueMessageId}:{}),
+            agentTracking:true,agentLinks:[],
             nodeId,
             treeId: deepSeekTreeScope.tree.id,
             projectRoot,
@@ -4973,7 +5312,7 @@ const handleRequest = async (req, res) => {
             prompt: executionObjective,
             messages,
             status: "starting",
-            phase: 'queued',
+            phase: 'preparing',
             threadId: "",
             turnId: "",
             events: [],
@@ -4981,45 +5320,125 @@ const handleRequest = async (req, res) => {
             output: "",
             reasoning: "",
             error: "",
-            checkpoint: isolated,
+            checkpoint: resumeRun?.checkpoint || null,
+            workerCompleted: resumeOnlyReview,
+            retainedWorkspaces,
+            ...(resumedParallel ? {parallel:{...resumeRun.parallel,id:resumedParallel.id,
+              status:resumedParallel.status,origin:'resumed'}} : {}),
             recoveryPending: false,
             recoveryHistory: resumeRun?.recoveryHistory || [],
             ...(reviewScopeFiles === undefined ? {} : {reviewScopeFiles}),
-            createdAt: resumeRun?.createdAt || new Date().toISOString(),
+            createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
           };
           for (const old of directRuns.values()) {
             if (old.treeId === tracked.treeId && old.nodeId === nodeId) directRuns.delete(old.id);
           }
           directRuns.set(id, tracked);
-          const runController = new AbortController();
-          directRunControllers.set(id, runController);
+          const localController=new AbortController();
+          runController={signal:AbortSignal.any([localController.signal,executionSignal()]),abort:reason=>localController.abort(reason)};
+          directRunControllers.set(id,runController);
           conversation.activeRunId = id;
           conversation.messages = messages;
           directConversations.set(conversationId, conversation);
           directRunEvent(tracked, "queued", "已收到节点执行请求");
           await persistDirectState();
+          // 202 acknowledges durable ownership, not a finished checkout/model.
+          // Preparation must not keep the browser's submission open.
+          jsonResponse(res,202,{...publicDirectRun(tracked),prompt,deepLink:''});
+          preparationStarted=true;
+          const prepareAndStart=async()=>{
+          const measurePreparation=async(phase,label,operation)=>{
+            runController.signal.throwIfAborted();
+            tracked.phase=phase;
+            directRunEvent(tracked,'execution/preparing',label);
+            const startedAt=new Date().toISOString(),started=performance.now();
+            try{return await operation();}
+            finally{(tracked.integrationTimings||=[]).push({role:'submission',operation:phase,startedAt,durationMs:performance.now()-started});scheduleDirectStateFlush();}
+          };
+          const modelMessages=await measurePreparation('preparing-attachments','正在准备本轮附件',
+            ()=>materializeAttachments(filterMaterialHistory(messages,materials,uniqueAttachments.map(a=>a.id)),scope));
+          const continuation=resumeRun?.checkpoint?await resolveContinuationWorkspace({projectRoot,
+            ...(body.resumeWorkspacePath?{workspacePath:body.resumeWorkspacePath}:{}),
+            run:{...resumeRun,workspacePath:body.resumeWorkspacePath||resumeRun.workspacePath,retainedWorkspaces}}):null;
+          const isolated = resumeRun?.checkpoint ? {...continuation.checkpoint,workerPath:continuation.workerPath} : await measurePreparation('preparing-workspace','正在准备隔离工作区',()=>directNodeWorkspace.prepare(id,{signal:runController.signal}));
+          tracked.checkpoint=isolated;
+          tracked.retainedWorkspaces=continuation?.retainedWorkspaces||retainedWorkspaces;
+          runController.signal.throwIfAborted();
+          if(resumeRun?.checkpoint) {
+            try {
+              if (!(await stat(isolated.workerPath)).isDirectory()) throw new Error('原路径不是工作目录');
+            } catch(error) {
+              throw Object.assign(new Error(`上一轮工作区不可用，已暂停续跑，未新建空分支或重新执行：${isolated.workerPath}（${error.code || error.message}）`),
+                {status:409,code:'CONTINUATION_WORKSPACE_UNAVAILABLE',workspacePath:isolated.workerPath});
+            }
+            modelMessages.push({role:'system',content:[
+              '【继续上一轮未合入工作区】宿主已复用原始文件检查点，当前工作目录就是上一轮候选，不是干净的主项目。',
+              `来源运行：${resumeRun.id}；实际目录：${JSON.stringify(isolated.workerPath)}。`,
+              '先核对已有文件及上轮未完成部分，保留并复用已有产物；当前用户新要求仍须执行，不要仅凭旧完成报告跳过，也不要重复下载、提取或重做已成功步骤。'
+            ].join('\n')});
+            const pending = pendingDelegationState(isolated.pendingDelegation);
+            if (pending) {
+              // pendingDelegationState already projects the durable job contract.
+              // Re-projecting here dropped inputPaths from restart handoffs.
+              const jobs = pending.jobs;
+              modelMessages.push({role:'system',content:[
+                '【已保存但未完成的分工计划】宿主从检查点恢复；保存不代表计划有效、子 Agent 已启动或交付完成。',
+                `状态：${pending.status || 'unknown'}；阶段：${pending.stage || 'unknown'}；原运行：${pending.runId || '未启动'}。`,
+                pending.reason ? `拆分原因：${pending.reason}` : '',
+                pending.sharedContract ? `共享合同：${pending.sharedContract}` : '',
+                pending.acceptanceCriteria.length ? `总验收条件：${pending.acceptanceCriteria.join('；')}` : '',
+                `任务白名单：${JSON.stringify(jobs)}`,
+                pending.error ? `上次分工错误：${JSON.stringify(pending.error)}` : '',
+                pending.workspacePath ? `计划关联工作区：${JSON.stringify(pending.workspacePath)}` : '',
+                pending.retainedWorkspaces?.length ? `保留候选：${JSON.stringify(pending.retainedWorkspaces)}` : '',
+                '当前用户要求优先，复用原候选和已完成成果。failed/invalid 计划先按具体错误修正后重新提交 task_tree_plan_execute，不得原样重试参数错误。started 运行由宿主恢复，勿重复提交。'
+              ].filter(Boolean).join('\n')});
+            }
+          }
+          if(!editing&&previousConversation.messages.length){
+            const retained=await retainedNodeWorkspaces({projectRoot,treeId:deepSeekTreeScope.tree.id,nodeId,
+              currentWorkerPath:isolated.workerPath,currentRunId:id});
+            if(retained.prompt)modelMessages.push({role:'system',content:retained.prompt});
+          }
+          await persistDirectState();
           const adaptiveExecution = createAdaptiveNodeExecution({ coordinator: parallelCodex, workspace: directNodeWorkspace,
             ...(resumedParallel?{resumeRunId:resumedParallel.id}:{}),
-            state: isolated, nodeId, treeScope: { ...deepSeekTreeScope, tree: { ...deepSeekTreeScope.tree, path: selectedSource?.path || deepSeekTreeScope.tree.path } }, objective: executionObjective, contextMessages: modelMessages, historyMessages: messages,
+            ...(body.resumeGuidance===undefined?{}:{resumeGuidance:body.resumeGuidance}),
+            state: isolated, nodeId, treeScope: deepSeekTreeScope, objective: executionObjective, contextMessages: modelMessages, historyMessages: messages,
             onProgress: progress => {
+              if(progress.event==='delegation_timing'){
+                (tracked.integrationTimings||=[]).push(progress.detail);scheduleDirectStateFlush();return;
+              }
               const previousJobs = new Map((tracked.parallel?.jobs || []).map(job => [job.taskId, job]));
-              tracked.executionMode = 'parallel';
-              tracked.parallel = { id: progress.id, status: progress.status || tracked.parallel?.status,
+              tracked.parallel = { id: progress.id || tracked.parallel?.id || '', status: progress.status || tracked.parallel?.status,
+                origin:resumedParallel&&progress.id===resumedParallel.id?'resumed':'created',
+                ownerMessageIndex: tracked.parallel?.ownerMessageIndex ?? messages.findLastIndex(message=>message.role==='user'),
+                ...(tracked.parallel?.recoveryRequestedAt?{recoveryRequestedAt:tracked.parallel.recoveryRequestedAt}:{}),
                 coordination: progress.coordination || tracked.parallel?.coordination,
+                supervision: parallelSupervisionProgress(progress.supervision || tracked.parallel?.supervision),
+                ...(progress.error?{error:progress.error}:{}),
                 reason: progress.reason || tracked.parallel?.reason || '',
+                result: progress.result || tracked.parallel?.result || null,
+                partialIntegration: progress.result?.partialIntegration || tracked.parallel?.partialIntegration || null,
+                repairJobs:progress.repairJobs||tracked.parallel?.repairJobs||[],
                 jobs: (progress.jobs || tracked.parallel?.jobs || []).map(job => ({ taskId: job.taskId, parentTaskId:job.parentTaskId || '', title: job.title, status: job.status,
+                  splitChildren:job.splitChildren,executionStatus:job.executionStatus,deliveryStatus:job.deliveryStatus,modelUsage:job.modelUsage,
                   activity:job.activity,completedTools:job.completedTools,startedAt:job.startedAt,finishedAt:job.finishedAt,
-                  communication:job.communication,executionStrategy:job.executionStrategy,contextActivity:job.contextActivity,
-                  error: job.error || '', output: previousJobs.get(job.taskId)?.output || job.output || '' })) };
-              tracked.phase = progress.status === 'checking' ? 'checking' : 'parallel';
-              if(progress.event==='final_review_started')tracked.phase='checking';
+                  activeModelRequests:job.activeModelRequests,activeTools:job.activeTools,requestActivity:job.requestActivity,
+                  capacityActivity:job.capacityActivity,integrationPhase:job.integrationPhase,workerCompleted:job.workerCompleted,waitingForUpstream:job.waitingForUpstream,
+                  communication:job.communication,executionStrategy:job.executionStrategy,contextActivity:job.contextActivity,deliveryActivity:job.deliveryActivity,
+                  error: job.error || '', failure:job.failure || null, appliedFileCount:job.appliedFileCount??job.appliedFiles?.length??0,
+                  output: previousJobs.get(job.taskId)?.output || job.output || '' })) };
+              const phaseMessage=recordParallelExecutionPhase(tracked,progress);
+              if(progress.event==='delegation_preparation_failed')directRunEvent(tracked,'execution/delegation-failed',phaseMessage);
+              if(progress.event==='review_repair_started')directRunEvent(tracked,'execution/repair',phaseMessage);
               if(progress.event==='final_review_phase') {
                 tracked.phase=progress.detail.phase;
                 directRunEvent(tracked,'review/phase',progress.detail.message);
               }
-              if(progress.event==='final_review_progress') {
-                tracked.phase='checking';
+              if(['final_review_progress','merge_conflict_progress','review_repair_progress'].includes(progress.event)) {
+                tracked.phase=progress.event==='merge_conflict_progress'?'merging':progress.event==='review_repair_progress'?'repairing':'checking';
                 const previousActivity=tracked.reviewActivity?.message;
                 const activity=recordIntegrationProgress(tracked,progress.detail.notification);
                 if(activity&&activity!==previousActivity)directRunEvent(tracked,'review/activity',activity);
@@ -5056,11 +5475,19 @@ const handleRequest = async (req, res) => {
           const turnOptions = {
             signal: runController.signal,
             prompt, messages: modelMessages, dialogueContext: messages, cwd: isolated.workerPath, threadId: conversation.threadId || '', waitForCompletion: false,
-            environment: { TASK_TREE_PROJECT_ROOT: projectRoot, TASK_TREE_CONTEXT_TREE_FILE: deepSeekTreeScope.tree.path, TASK_TREE_CONTEXT_NODE_ID: nodeId, TASK_TREE_QUALITY_MODE: 'advisory' },
-            systemPrompt: deepSeekSystemPrompt,
-            tools: [NODE_EXECUTION_TOOL], toolHandler: adaptiveExecution,
+            environment: { ...apiTreeEnvironment(projectRoot,deepSeekTreeScope.tree.id), TASK_TREE_PROJECT_ROOT: projectRoot, TASK_TREE_CONTEXT_TREE_FILE: deepSeekTreeScope.tree.path, TASK_TREE_CONTEXT_NODE_ID: nodeId, TASK_TREE_QUALITY_MODE: 'advisory' },
+            systemPrompt: [deepSeekSystemPrompt,await measurePreparation('preparing-context','正在准备任务上下文',()=>directNodeWorkspace.sourceContext(isolated,{signal:runController.signal}))].filter(Boolean).join('\n\n'),
+            contextMessages:await measurePreparation('preparing-context','正在准备协作上下文',()=>parallelCodex.agentContext({treeId:deepSeekTreeScope.tree.id,nodeId})),
+            tools: [NODE_EXECUTION_TOOL,...AGENT_DIRECTORY_TOOLS], toolHandler: async (name,args,toolScope)=>{
+              if(!AGENT_DIRECTORY_TOOLS.some(tool=>tool.function.name===name))return adaptiveExecution(name,args,{...toolScope,signal:runController.signal});
+              const result=await parallelCodex.agentTool(name,args,{...toolScope,treeId:deepSeekTreeScope.tree.id,signal:runController.signal});
+              if(recordAgentActivity(tracked,name,args,result)){
+                tracked.updatedAt=new Date().toISOString();await persistDirectState();
+              }
+              return result;
+            },
             initialToolCalls: initialReads.map(({name,args},index)=>({id:`host-${index}-${id}`,type:'function',function:{name,arguments:JSON.stringify(args)}})),
-            ...(resumedParallel?{resumeDelegationCall:{id:`resume-${id}`,type:'function',function:{name:NODE_EXECUTION_TOOL.function.name,arguments:JSON.stringify({reason:'服务重启，复用原分支任务与成果继续执行',jobs:resumedParallel.jobs.map(({taskId,nodeId,title,instruction})=>({taskId,nodeId,title,instruction})),sharedContract:resumedParallel.sharedContract||''})}}}:{}),
+            ...(resumedParallel&&body.resumeRunId?{resumeDelegationCall:{id:`resume-${id}`,type:'function',function:{name:NODE_EXECUTION_TOOL.function.name,arguments:JSON.stringify({reason:'服务重启，复用原分支任务与成果继续执行',jobs:resumedParallel.jobs.map(({taskId,nodeId,title,instruction})=>({taskId,nodeId,title,instruction})),sharedContract:resumedParallel.sharedContract||''})}}}:{}),
             onAccepted: ({ threadId, turnId }) => {
               if (tracked.status !== 'stopping') tracked.status = "running";
               tracked.threadId = threadId || ""; tracked.turnId = turnId || "";
@@ -5069,7 +5496,7 @@ const handleRequest = async (req, res) => {
             },
             onNotification: (message) => directRunNotification(tracked, message),
             onCompletedError: async error => {
-              tracked.status=runController.signal.aborted?'stopped':'failed';
+              tracked.status=runController.signal.aborted?'stopped':isExecutionBlocked(error)?'blocked':'failed';
               tracked.error=tracked.status==='stopped'?'':`宿主整合验收收尾异常：${error.message}；执行者成果保留，可继续验收。`;
               tracked.workspacePath ||= isolated.workerPath;
               conversation.activeRunId='';
@@ -5077,10 +5504,34 @@ const handleRequest = async (req, res) => {
               directRunEvent(tracked,tracked.status,tracked.error||'已停止');
               await persistDirectState();
             },
-            onCompleted: async ({ status, error, output, reasoning, timing, messages: completedMessages }) => {
+            onCompleted: async ({ status, error, output, presentation, reasoning, timing, executionMode, messages: completedMessages }) => {
+              if(status==='completed'&&executionMode==='answer_only'){
+                // A terminal answer is not an engineering delivery. Retain all
+                // candidates but never checkpoint, merge, review or rewrite the
+                // tree just because this conversation also owns old execution.
+                tracked.executionMode='answer_only';tracked.workerCompleted=false;
+                tracked.status=runController.signal.aborted?'stopped':'completed';tracked.phase=tracked.status;
+                tracked.output=String(output||'');tracked.reasoning=String(reasoning||'');tracked.timing=timing;
+                tracked.presentation=presentation||{process:'',answer:tracked.output};
+                tracked.workspacePath=isolated.workerPath;tracked.error='';tracked.review=null;
+                // Answer completion does not consume an older execution's
+                // candidate or its branch identity. Keep their original owner
+                // metadata so a later authorized execution can resume them.
+                if(resumeRun?.parallel)tracked.parallel=resumeRun.parallel;
+                tracked.changedFiles=[];tracked.appliedFiles=[];tracked.treeChanges=[];
+                conversation.messages=dialogueMessages(completedMessages||[...messages,{role:'assistant',content:tracked.output,presentation:tracked.presentation}]);
+                tracked.messages=conversation.messages;conversation.activeRunId='';
+                directConversations.set(conversationId,conversation);
+                directRunEvent(tracked,tracked.status,tracked.status==='stopped'?'已停止；原候选保留':'回答完成；本轮未执行分工或工程整合验收，原候选保留');
+                try{await persistDirectState();}
+                catch(error){tracked.persistenceWarning=error.message;directRunEvent(tracked,'dialogue/save-warning','回答已返回，但状态保存失败；原工作区保留，请勿关闭服务。');}
+                finally{directRunControllers.delete(id);}
+                return;
+              }
               if(status==='completed') {
                 tracked.workerCompleted=true;
                 tracked.output=String(output||tracked.streams?.agentMessage?.text||'');
+                if(presentation)tracked.presentation=presentation;
                 tracked.messages=dialogueMessages(completedMessages||[...messages,{role:'assistant',content:tracked.output}]);
                 // Persist this boundary before merge/review. Restart must not
                 // execute a completed Worker merely because review was pending.
@@ -5090,13 +5541,32 @@ const handleRequest = async (req, res) => {
                 });
               }
               let mergeError = null;
+              let finishReceipt;
               try {
-                const receipt = await directNodeWorkspace.finish(isolated, {
-                  nodeId, objective: executionObjective, output, status, threadId: tracked.threadId, signal: runController.signal,
+                const finishOptions = {
+                  nodeId, treeId:deepSeekTreeScope.tree.id, objective: executionObjective, output, presentation:presentation||tracked.presentation, status, threadId: tracked.threadId, signal: runController.signal,
                   historyMessages: modelMessages, dialogueContext: messages,
                   treeFile: selectedSource?.path || deepSeekTreeScope.tree.path,
                   ...(reviewScopeFiles === undefined ? {} : {reviewScopeFiles}),
-                  onTiming: sample => { (tracked.integrationTimings ||= []).push(sample); scheduleDirectStateFlush(); },
+                  onRetainedWorkspace:entry=>{
+                    tracked.retainedWorkspaces=[...(tracked.retainedWorkspaces||[]),entry];
+                    scheduleDirectStateFlush();
+                  },
+                  onTiming: sample => {
+                    (tracked.integrationTimings ||= []).push(sample);
+                    // The apply owner declares retirement before releasing a
+                    // changed-input candidate. Persist that same boundary so
+                    // a stop/restart cannot advertise its cleaned path again.
+                    if(sample.role==='review-invalidated')tracked.retainedWorkspaces=continuationWorkspaceReceipts(tracked);
+                    scheduleDirectStateFlush();
+                  },
+                  onRepairProgress: progress => {
+                    tracked.phase='repairing';
+                    const jobs=progress.jobs||[];
+                    tracked.reviewActivity={...tracked.reviewActivity,at:new Date().toISOString(),
+                      message:`已退回执行阶段并发修复：${jobs.filter(job=>job.status==='completed').length}/${jobs.length} 个修复任务完成；已有成果保留。`};
+                    scheduleDirectStateFlush();
+                  },
                   onNotification: message => {
                     const previousActivity=tracked.reviewActivity?.message;
                     const activity=recordIntegrationProgress(tracked,message);
@@ -5104,23 +5574,48 @@ const handleRequest = async (req, res) => {
                     else if(activity)tracked.updatedAt=tracked.reviewActivity.at;
                     if(activity)scheduleDirectStateFlush();
                   },
-                  onPhase: (phase, message) => { tracked.phase = phase; directRunEvent(tracked, phase, message); scheduleDirectStateFlush(); }
-                });
+                  onPhase: (phase, message) => { tracked.phase = phase; tracked.reviewActivity={...tracked.reviewActivity,message,at:new Date().toISOString()}; directRunEvent(tracked, phase, message); scheduleDirectStateFlush(); }
+                };
+                // A retained checker candidate already contains the worker's
+                // complete delivery. Rebuild against live state, not the old
+                // integration branch (which may already contain that delta or
+                // be paused in a conflict). Never replay completed execution.
+                const receipt = resumeOnlyReview && !resumedParallel
+                  ? await directNodeWorkspace.reviewIntegrated(isolated,{...finishOptions,
+                    // Re-accepting finished work must never reopen execution.
+                    noExecutionRepair:true,
+                    resumeCandidate:{workspacePath:isolated.workerPath,snapshotCommit:isolated.snapshotCommit}})
+                  : await directNodeWorkspace.finish(isolated,finishOptions);
+                finishReceipt = receipt;
                 tracked.changedFiles = receipt.changedFiles;
                 tracked.appliedFiles = receipt.appliedFiles;
                 tracked.treeChanges = receipt.treeChanges || [];
+                if(receipt.cleanupWarnings?.length){
+                  tracked.cleanupWarnings=receipt.cleanupWarnings;
+                  directRunEvent(tracked,'cleanup/warning','成果已验收并合入；部分临时工作区清理失败，原目录已保留。',{cleanupWarnings:receipt.cleanupWarnings});
+                }
                 tracked.workspacePath = receipt.workspacePath || '';
+                tracked.retainedWorkspaces=[...(tracked.retainedWorkspaces||[]),...(receipt.retainedWorkspaces||[])];
                 tracked.review = receipt.review || null;
+                if(receipt.delivery){
+                  output=receipt.delivery.output;
+                  tracked.presentation=receipt.delivery.presentation||{process:'',answer:output};
+                  completedMessages=dialogueMessages(completedMessages||messages);
+                  if(completedMessages.at(-1)?.role==='assistant')completedMessages.pop();
+                  completedMessages.push({role:'assistant',content:output,presentation:tracked.presentation});
+                }
                 if (receipt.review) directRunEvent(tracked, 'review/completed', `最后检查${receipt.review.verdict === 'pass' ? '通过' : '失败'}：${receipt.review.reason}`, { review: receipt.review });
               } catch (integrationError) {
                 mergeError = integrationError;
                 tracked.workspacePath = integrationError.workspacePath || isolated.workerPath;
+                tracked.retainedWorkspaces = [...(tracked.retainedWorkspaces||[]),...(integrationError.retainedWorkspaces||[])];
                 tracked.review = integrationError.review || null;
               }
               if (error?.review && !mergeError) {
                 tracked.review = error.review;
                 tracked.workspacePath = error.workspacePath || tracked.workspacePath;
               }
+              if(error?.retainedWorkspaces)tracked.retainedWorkspaces=[...(tracked.retainedWorkspaces||[]),...error.retainedWorkspaces];
               try { if (status !== 'stopped') {
                 const scope = await readDeepSeekTreeScope({ treeId: deepSeekTreeScope.tree.id });
                 const fresh = await readTreeSummary({ projectRoot, tree: scope.tree, markdown: scope.markdown, persist: true });
@@ -5128,11 +5623,15 @@ const handleRequest = async (req, res) => {
               }
               } catch (summaryError) { tracked.summaryWarning = summaryError.message; }
               tracked.timing = timing;
-              tracked.status = status === 'stopped' || runController.signal.aborted ? 'stopped' : status === "failed" || error || mergeError ? "failed" : "completed";
-              tracked.error = tracked.status === 'stopped' ? '' : mergeError?.message || error?.message || "";
+              tracked.status = status === 'stopped' || runController.signal.aborted ? 'stopped' : status==='blocked'||isExecutionBlocked(mergeError||error) ? 'blocked' : status === "failed" || error || mergeError ? "failed" : finishReceipt?.status || "completed";
+              tracked.phase = tracked.status;
+              tracked.error = tracked.status === 'stopped' ? '' : mergeError?.message || error?.message || finishReceipt?.error || "";
               tracked.output = String(output || tracked.streams?.agentMessage?.text || "");
               tracked.reasoning = String(reasoning || tracked.streams?.reasoning?.text || "");
-              conversation.messages = dialogueWithCompletionReceipt(completedMessages || [...messages, { role: "assistant", content: tracked.output }], tracked);
+              const delivery=integratedDeliveryView({...tracked,messages:completedMessages || [...messages,{role:'assistant',content:tracked.output}]});
+              tracked.output=delivery.output;
+              if(delivery.presentation)tracked.presentation=delivery.presentation;
+              conversation.messages = dialogueWithCompletionReceipt(delivery.messages, tracked);
               tracked.messages = conversation.messages;
               conversation.activeRunId = "";
               directConversations.set(conversationId, conversation);
@@ -5149,14 +5648,15 @@ const handleRequest = async (req, res) => {
               reason:'复用已完成并行成果',jobs:resumedParallel.jobs.map(({taskId,nodeId,title,instruction})=>({taskId,nodeId,title,instruction})),
               sharedContract:resumedParallel.sharedContract||''
             },{signal:runController.signal});
-            await turnOptions.onCompleted({status:'completed',output:resumeRun.output,messages:conversation.messages});
+            await turnOptions.onCompleted({status:'completed',output:resumeRun.output,presentation:resumeRun.presentation,messages:conversation.messages});
           };
-          const result = await (resumeRun?.workerCompleted ? Promise.resolve().then(()=>{
+          runController.signal.throwIfAborted();
+          const result = await (resumeOnlyReview ? Promise.resolve().then(()=>{
             tracked.status='running';tracked.phase='checking';
             void resumeCompletedWorker().catch(error=>{
-              directRunControllers.delete(id);tracked.status='failed';tracked.error=error.message;
+              directRunControllers.delete(id);tracked.status=runController.signal.aborted?'stopped':isExecutionBlocked(error)?'blocked':'failed';tracked.error=error.message;
               tracked.workspacePath=isolated.workerPath;conversation.activeRunId='';
-              directRunEvent(tracked,'failed',error.message);void persistDirectState().catch(()=>{});
+              directRunEvent(tracked,tracked.status,error.message);void persistDirectState().catch(()=>{});
             });
             return {threadId:resumeRun.threadId||'',turnId:resumeRun.turnId||''};
           }) : startCoordinatedNodeTurn(startCodexTurn,turnOptions,{state:tracked,runId:id,
@@ -5168,7 +5668,7 @@ const handleRequest = async (req, res) => {
               await persistDirectState();
             }})).catch(error => {
             directRunControllers.delete(id);
-            tracked.status = 'failed'; tracked.error = error.message;
+            tracked.status = runController.signal.aborted ? 'stopped' : 'failed'; tracked.error = error.message;
             if (!tracked.workspacePath) {
               tracked.workspacePath = isolated.workerPath;
             }
@@ -5180,13 +5680,39 @@ const handleRequest = async (req, res) => {
           tracked.threadId ||= result.threadId || "";
           tracked.turnId ||= result.turnId || "";
           if (tracked.status === 'starting') tracked.status = "running";
-          jsonResponse(res, 202, { ...publicDirectRun(tracked), prompt, deepLink: tracked.threadId ? threadDeepLink(tracked.threadId) : "" });
+          };
+          void prepareAndStart().catch(async error=>{
+            tracked.status=runController.signal.aborted?'stopped':isExecutionBlocked(error)?'blocked':'failed';
+            tracked.phase=tracked.status;
+            tracked.error=tracked.status==='stopped'?'':error.message;
+            if(tracked.checkpoint?.workerPath)tracked.workspacePath ||= tracked.checkpoint.workerPath;
+            if(conversation.activeRunId===id)conversation.activeRunId='';
+            directRunEvent(tracked,tracked.status,tracked.error||'准备阶段已停止');
+            // Publish the terminal state only after the durable write settles.
+            try{await persistDirectState();}
+            catch(saveError){tracked.persistenceWarning=saveError.message;}
+            finally{directRunControllers.delete(id);}
+          }).finally(()=>{
+            if(startingDirectConversations.get(conversationId)===id)startingDirectConversations.delete(conversationId);
+          });
           return;
-          } finally { startingDirectConversations.delete(conversationId); }
+          } catch(error) {
+            if(tracked&&!preparationStarted){
+              directRuns.delete(id);
+              for(const old of previousRuns)directRuns.set(old.id,old);
+              Object.assign(conversation,previousConversation);
+              if(previousRuns.length||previousConversation.messages.length)directConversations.set(conversationId,conversation);
+              else directConversations.delete(conversationId);
+              directRunControllers.delete(id);
+            }
+            throw error;
+          } finally {
+            if(!preparationStarted&&startingDirectConversations.get(conversationId)===id)startingDirectConversations.delete(conversationId);
+          }
         }
         const { threadId, turnId, resumed } = await startCodexTurn({
           prompt,
-          cwd: projectRoot,
+          cwd: projectRoot, signal:executionSignal(),
           threadId: wanted,
           onAccepted: (accepted) => mainContextLifecycle.observeAccepted(accepted),
           onUsage: (tokenUsage, meta) => mainContextLifecycle.observeUsage({ ...meta, tokenUsage }),
@@ -5204,7 +5730,8 @@ const handleRequest = async (req, res) => {
           context: await mainContextLifecycle.status()
         });
       } catch (error) {
-        jsonResponse(res, error.status || 502, { error: error.message, threadId: error.threadId || null });
+        jsonResponse(res, error.status || 502, { error: error.message, threadId: error.threadId || null,
+          ...(['CONTINUATION_WORKSPACE_UNAVAILABLE','CONTINUATION_CANDIDATE_UNAVAILABLE'].includes(error.code) ? {code:error.code,workspacePath:error.workspacePath} : {}) });
       }
       return;
     }
@@ -5215,12 +5742,36 @@ const handleRequest = async (req, res) => {
       const body = JSON.parse(await readBody(req));
       const run = directRuns.get(stopRunMatch[1]);
       if (!run || run.treeId !== body.treeId || run.nodeId !== body.nodeId) { jsonResponse(res, 404, { error: '找不到该节点的执行记录' }); return; }
-      if (!['starting', 'running', 'stopping'].includes(run.status)) { jsonResponse(res, 200, { run: publicDirectRun(run) }); return; }
+      // Stop wins even while startup recovery is still acquiring its owner.
+      run.recoveryPending=false;
+      await messageQueue.pause({kind:'node',treeId:run.treeId,nodeId:run.nodeId});
       const controller = directRunControllers.get(run.id);
-      if (!controller) { jsonResponse(res, 409, { error: '执行控制已断开，请刷新状态。' }); return; }
+      // A recovered coordinator can still be executing after the direct turn
+      // lost its controller (or was recorded as failed). Never let that stale
+      // outer status turn Stop into a no-op.
+      const linked = run.parallel?.id ? await parallelCodex.snapshot(run.parallel.id) : null;
+      const linkedActive = linked && !['accepted','completed','failed','blocked','stopped','paused'].includes(linked.status);
+      if (!['starting', 'running', 'stopping'].includes(run.status) && !linkedActive) { jsonResponse(res, 200, { run: publicDirectRun(run) }); return; }
+      if (!controller && !linked) {
+        run.status='stopped';run.finishedAt=new Date().toISOString();
+        const conversation=directConversations.get(run.conversationId);
+        if(conversation?.activeRunId===run.id)conversation.activeRunId='';
+        await persistDirectState();
+        jsonResponse(res,202,{run:publicDirectRun(run)});return;
+      }
       run.status = 'stopping';
       directRunEvent(run, 'stopping', '正在停止模型和工具；已保存的文件不会回滚');
-      controller.abort(new DOMException('用户停止执行', 'AbortError'));
+      controller?.abort(new DOMException('用户停止执行', 'AbortError'));
+      // The parallel run can outlive/recover without this direct turn. Stop
+      // its own cancellation owner too; parent abort alone is not sufficient.
+      if(linked){
+        await messageQueue.pauseAgentRun(linked.id);
+        const stopped=await parallelCodex.stop(linked.id);
+        if(!controller){
+          run.parallel.recoveryRequestedAt ||= new Date().toISOString();
+          syncParallelRecoveryOwner(run,stopped);
+        }
+      }
       await persistDirectState();
       jsonResponse(res, 202, { run: publicDirectRun(run) }); return;
     }
@@ -5236,8 +5787,32 @@ const handleRequest = async (req, res) => {
         status: run?.status, messages: dialogueSnapshot(conversation, run), baseUrl: `http://${req.headers.host}` });
       jsonResponse(res, 200, { ok: true, path: file }); return;
     }
+    const deliveryMatch=reqPath.match(/^\/api\/codex\/(run|parallel)\/([A-Za-z0-9-]+)\/deliveries(\/preview)?$/);
+    if(deliveryMatch&&['GET','POST'].includes(req.method)){
+      try{
+        const [,kind,id,preview]=deliveryMatch;
+        let result;
+        if(req.method==='GET'&&preview){
+          const query=new URL(req.url,'http://localhost').searchParams;
+          result=await candidateDelivery.preview(kind,id,{previewToken:query.get('previewToken'),file:query.get('file')});
+        }else if(req.method==='GET')result=await candidateDelivery.list(kind,id);
+        else if(!preview)result=await candidateDelivery.apply(kind,id,JSON.parse(await readBody(req)));
+        else throw Object.assign(new Error('预览只支持读取'),{status:405});
+        jsonResponse(res,200,result);
+      }catch(error){jsonResponse(res,error.status||500,{error:error.message,code:error.code||'DELIVERY_FAILED',files:error.files||[]});}
+      return;
+    }
     if (reqPath === '/api/codex/runs' && req.method === 'GET') {
-      jsonResponse(res, 200, {runs:latestNodeRuns(directRuns).map(publicDirectRun)});
+      const runs=latestNodeRuns(directRuns);
+      await Promise.all(runs.map(async run=>{
+        await refreshAgentActivity(run,parallelCodex);
+        if(run.parallel?.recoveryRequestedAt&&!directRunControllers.has(run.id)){
+          const parallel=await parallelCodex.snapshot(run.parallel.id);
+          if(parallel)syncParallelRecoveryOwner(run,parallel);
+        }
+      }));
+      const statusOnly=new URL(req.url,`http://${req.headers.host}`).searchParams.get('view')==='status';
+      jsonResponse(res, 200, {runs:statusOnly?runs.map(({id,status})=>({id,status})):runs.map(publicDirectRun)});
       return;
     }
     if (reqPath === '/api/codex/drafts' && ['GET','PUT'].includes(req.method)) {
@@ -5277,7 +5852,21 @@ const handleRequest = async (req, res) => {
     if (directRunMatch && req.method === "GET") {
       const tracked = directRuns.get(directRunMatch[1]);
       if (!tracked) { jsonResponse(res, 404, { error: "找不到节点执行记录" }); return; }
-      jsonResponse(res, 200, { run: publicDirectRun(tracked) });
+      await refreshAgentActivity(tracked,parallelCodex);
+      if(tracked.parallel?.recoveryRequestedAt&&!directRunControllers.has(tracked.id)){
+        const parallel=await parallelCodex.get(tracked.parallel.id);
+        if(parallel&&syncParallelRecoveryOwner(tracked,parallel))await persistDirectState();
+      }
+      const progressOnly=new URL(req.url,`http://${req.headers.host}`).searchParams.get('view')==='progress';
+      const payload = { run: publicDirectRun(tracked,{progressOnly}) };
+      const etag = directRunEtag(payload.run);
+      const validators = String(req.headers['if-none-match'] || '').split(',').map(value=>value.trim().replace(/^W\//,''));
+      if (validators.includes('*') || validators.includes(etag.replace(/^W\//,''))) {
+        res.writeHead(304, { etag, 'cache-control': 'no-cache' });
+        res.end();
+        return;
+      }
+      jsonResponse(res, 200, payload, { etag, 'cache-control': 'no-cache' });
       return;
     }
 
@@ -5287,11 +5876,26 @@ const handleRequest = async (req, res) => {
         const run = await parallelCodex.start(body.jobs,{
           objective:body.objective,sharedContract:body.sharedContract,
           acceptanceCriteria:body.acceptanceCriteria,coverage:body.coverage,
-          treeId:body.treeId,subtree:body.subtree,nodeId:body.nodeId
+          treeId:body.treeId,subtree:body.subtree,nodeId:body.nodeId,
+          ensureSourceTreeDelivery:body.ensureSourceTreeDelivery===true
         });
         jsonResponse(res, 202, { run });
       } catch (error) {
         jsonResponse(res, 400, { error: error.message });
+      }
+      return;
+    }
+
+    const evidenceRecheck = reqPath.match(/^\/api\/codex\/parallel\/([A-Za-z0-9-]+)\/evidence-recheck$/);
+    if(evidenceRecheck && req.method==='POST'){
+      try {
+        let manifest;
+        try{manifest=JSON.parse(await readBody(req));}
+        catch{throw Object.assign(new Error('复验清单必须是 JSON'),{statusCode:400,code:'INVALID_REVIEW_EVIDENCE'});}
+        const receipt=await parallelCodex.recheckEvidence(evidenceRecheck[1],manifest);
+        jsonResponse(res,200,{receipt});
+      }catch(error){
+        jsonResponse(res,error.statusCode||500,{error:error.statusCode?error.message:'无法保存独立复验回执，请稍后再试',code:error.statusCode?error.code:'EVIDENCE_RECHECK_ERROR'});
       }
       return;
     }
@@ -5304,10 +5908,16 @@ const handleRequest = async (req, res) => {
         if (typeof payload !== 'object' || Array.isArray(payload) || payload === null) {
           throw new Error('续跑请求必须是 JSON 对象');
         }
-        jsonResponse(res, 202, { run: await parallelCodex.resume(parallelResume[1],
-          payload.reviewScopeFiles === undefined ? {} : {reviewScopeFiles:payload.reviewScopeFiles}) });
+        const {reviewScopeFiles,taskIds,resumeGuidance}=payload;
+        jsonResponse(res, 202, { run: await parallelCodex.resume(parallelResume[1],{
+          ...(reviewScopeFiles===undefined?{}:{reviewScopeFiles}),
+          ...(taskIds===undefined?{}:{taskIds}),
+          ...(resumeGuidance===undefined?{}:{resumeGuidance})
+        }) });
       } catch (error) {
-        jsonResponse(res, error.message.includes('不支持续跑') ? 409 : 400, { error: error.message });
+        jsonResponse(res,error.statusCode||(error.message.includes('不支持续跑')?409:400),{
+          error:error.message,...(error.code?{code:error.code}:{})
+        });
       }
       return;
     }
@@ -5319,7 +5929,8 @@ const handleRequest = async (req, res) => {
           objective: typeof body.objective === "string" ? body.objective.trim() : "",
           treeId: typeof body.treeId === 'string' ? body.treeId : undefined,
           nodeId: typeof body.nodeId === 'string' ? body.nodeId : undefined,
-          subtree: typeof body.subtree === 'string' ? body.subtree : undefined
+          subtree: typeof body.subtree === 'string' ? body.subtree : undefined,
+          ensureSourceTreeDelivery:body.ensureSourceTreeDelivery===true
         });
         jsonResponse(res, 201, { run });
       } catch (error) {
@@ -5328,13 +5939,50 @@ const handleRequest = async (req, res) => {
       return;
     }
 
+    if(reqPath==='/api/agents'&&req.method==='GET') {
+      try {
+        const query=new URL(req.url,'http://localhost').searchParams;
+        const scope=Object.fromEntries(['treeId','nodeId'].filter(key=>query.has(key)).map(key=>[key,query.get(key)]));
+        jsonResponse(res,200,{agents:await parallelCodex.listAgents(scope)});
+      }catch(error){jsonResponse(res,error.statusCode||400,{error:error.message,code:error.code||'AGENT_DIRECTORY_FAILED'});}
+      return;
+    }
+    const retainedAgent=reqPath.match(/^\/api\/agents\/(agent-[a-f0-9]{64})(\/messages)?$/);
+    if(retainedAgent&&(req.method==='GET'&&!retainedAgent[2]||req.method==='POST'&&retainedAgent[2])) {
+      try {
+        if(req.method==='GET')jsonResponse(res,200,{agent:await parallelCodex.readAgent(retainedAgent[1])});
+        else {
+          const body=JSON.parse(await readBody(req));
+          const result=await parallelCodex.messageAgent({...body,agentId:retainedAgent[1]});
+          const resumed=await parallelCodex.snapshot(result.runId);
+          if(resumed)await markParallelRecovery(resumed);
+          jsonResponse(res,202,result);
+        }
+      }catch(error){jsonResponse(res,error.statusCode||400,{error:error.message,code:error.code||'AGENT_DIRECTORY_FAILED'});}
+      return;
+    }
     const parallelAgentMessages = reqPath.match(/^\/api\/codex\/parallel\/([A-Za-z0-9-]+)\/messages$/);
+    const parallelAgentControl = reqPath.match(/^\/api\/codex\/parallel\/([A-Za-z0-9-]+)\/jobs\/([A-Za-z0-9._-]+)\/control$/);
+    if(parallelAgentControl&&req.method==='POST') {
+      try {
+        const body=JSON.parse(await readBody(req));
+        if(body.action==='pause')await messageQueue.pause({kind:'agent',runId:parallelAgentControl[1],taskId:parallelAgentControl[2]});
+        const result=await parallelCodex.controlAgent(parallelAgentControl[1],parallelAgentControl[2],body);
+        if(body.action==='resume')await markParallelRecovery(result.run);
+        jsonResponse(res,202,result);
+      } catch(error) {
+        jsonResponse(res,error.statusCode||error.status||400,{error:error.message,code:error.code||'INVALID_AGENT_CONTROL'});
+      }
+      return;
+    }
     if(parallelAgentMessages&&req.method==='POST') {
       try {
         const body=JSON.parse(await readBody(req));
-        jsonResponse(res,202,await parallelCodex.sendAgentMessage(parallelAgentMessages[1],body));
+        const result=await parallelCodex.sendAgentMessage(parallelAgentMessages[1],body);
+        if(body.mode==='resume')await markParallelRecovery(result.run);
+        jsonResponse(res,202,result);
       } catch(error) {
-        jsonResponse(res,error.statusCode||400,{error:error.message,code:error.code||'INVALID_AGENT_MESSAGE'});
+        jsonResponse(res,error.statusCode||error.status||400,{error:error.message,code:error.code||'INVALID_AGENT_MESSAGE'});
       }
       return;
     }
@@ -5378,6 +6026,15 @@ const handleRequest = async (req, res) => {
       return;
     }
 
+    const parallelBriefMatch=reqPath.match(/^\/api\/codex\/parallel\/([A-Za-z0-9-]+)\/jobs\/([^/]+)\/summary$/);
+    if(parallelBriefMatch&&req.method==='GET') {
+      const detail=await parallelCodex.getJob(parallelBriefMatch[1],decodeURIComponent(parallelBriefMatch[2]));
+      if(!detail){jsonResponse(res,404,{error:'找不到这个并行分支'});return;}
+      if(detail.job.role==='repair'){jsonResponse(res,200,{status:'ready',summary:detail.job.error||detail.job.activity?.label||detail.job.summary||'',version:detail.job.finishedAt||detail.job.activity?.at||detail.job.startedAt||''});return;}
+      const brief=progressSummaries.read(parallelBriefMatch[1],{...detail.job,treeId:detail.treeId},{retry:new URL(req.url,'http://localhost').searchParams.get('retry')==='1'});
+      jsonResponse(res,['pending','updating'].includes(brief.status)?202:200,brief);
+      return;
+    }
     const parallelJobMatch = reqPath.match(/^\/api\/codex\/parallel\/([A-Za-z0-9-]+)\/jobs\/([^/]+)$/);
     if (parallelJobMatch && req.method === 'GET') {
       const detail = await parallelCodex.getJob(parallelJobMatch[1], decodeURIComponent(parallelJobMatch[2]));
@@ -5400,19 +6057,24 @@ const handleRequest = async (req, res) => {
       return;
     }
 
+    if (reqPath === '/api/runtime/reload' && req.method === 'POST') {
+      const body=req.headers['content-length']?JSON.parse((await readBody(req))||'{}'):{};
+      if(body.checkpoint!==undefined&&typeof body.checkpoint!=='boolean'){
+        jsonResponse(res,400,{error:'checkpoint must be boolean'});return;
+      }
+      const result=await runtimeReload.request({checkpoint:body.checkpoint===true});
+      jsonResponse(res,result.status,result.body);
+      // The signal path cannot see “this SIGTERM came from an admitted reload”
+      // once the request returns, so record the decision here. Without it the
+      // shutdown treats a code replacement as an explicit stop and revokes
+      // queue authorization the user had just granted.
+      if(result.status===202){runtimeReload.replacing=true;setImmediate(()=>process.kill(process.pid,'SIGTERM'));}
+      return;
+    }
+
     if (reqPath === "/api/shutdown" && req.method === "POST") {
       jsonResponse(res, 200, { ok: true, message: "shutting down task tree server and local background services" });
-      clearInterval(mainContextWatcherTimer);
-      setTimeout(async () => {
-        // Armed before awaiting: a background service that never resolves used to leave the
-        // process alive holding the kit directory, while the caller was told it stopped.
-        const hardExit = setTimeout(() => process.exit(0), 3000);
-        await shutdownBackgroundServices().catch(() => {});
-        clearTimeout(hardExit);
-        tlsListener?.close();
-        server.close(() => process.exit(0));
-        setTimeout(() => process.exit(0), 500);
-      }, 50);
+      setImmediate(() => { void shutdownProject({background:true}); });
       return;
     }
 
@@ -5436,15 +6098,15 @@ const handleRequest = async (req, res) => {
         return;
       }
       const saved = await queueTreeWrite(scope.filePath, async () => {
-        if(body.source !== 'ui') assertMainTreeWrite(existsSync(scope.filePath)?await readFile(scope.filePath,'utf8'):'',body.markdown);
+        if(body.source !== 'ui') assertMainTreeWrite(existsSync(scope.filePath)?await readFile(scope.filePath,'utf8'):'',body.markdown,body);
         return persistTreeMarkdown(scope, body.markdown, body);
       });
       jsonResponse(res, 200, {
         ok: true,
         tree: { ...scope.tree, active: scope.active },
-        flowSync: saved.flowSync,
         changes: saved.changes,
-        changedNodeIds: changedNodeIds(saved.changes)
+        changedNodeIds: changedNodeIds(saved.changes),
+        receiptVerification:saved.receiptVerification
       });
       return;
     }
@@ -5460,7 +6122,9 @@ const handleRequest = async (req, res) => {
         jsonResponse(res, 404, { error: "tree not found" });
         return;
       }
-      await writeCurrentVersion(body.markdown, scope.tree);
+      await queueTreeWrite(scope.filePath, async () => {
+        if (existsSync(scope.filePath)) await writeCurrentVersion(await readFile(scope.filePath, 'utf8'), scope.tree);
+      });
       jsonResponse(res, 200, { ok: true, versions: await listVersions(scope.tree) });
       return;
     }
@@ -5504,18 +6168,17 @@ const handleRequest = async (req, res) => {
         jsonResponse(res, 400, { error: "invalid subtree path" });
         return;
       }
-      const versionName = path.basename(String(body.name || ""));
-      const versionPath = path.join(subtreeVersionsDir(rel), versionName);
-      if (!versionPath.startsWith(subtreeVersionsDir(rel)) || !existsSync(versionPath)) {
-        jsonResponse(res, 404, { error: "version not found" });
-        return;
-      }
-      const current = existsSync(filePath) ? await readFile(filePath, "utf8") : "";
-      if (typeof body.currentMarkdown === "string" && existsSync(filePath)) {
-        await backupSubtreeFile(rel, "回退前快照");
-      }
-      const markdown = await readFile(versionPath, "utf8");
-      await writeFile(filePath, markdown, "utf8");
+      const markdown = await readTreeHistory(subtreeVersionsDir(rel), body.name);
+      if (markdown === null) { jsonResponse(res, 404, {error:'version not found'}); return; }
+      const current = await queueTreeWrite(filePath, async () => {
+        const previous = existsSync(filePath) ? await readFile(filePath, 'utf8') : '';
+        await recordTreeHistory(subtreeVersionsDir(rel), previous, '回退前版本');
+        if (typeof body.currentMarkdown === 'string' && body.currentMarkdown !== previous)
+          await recordTreeHistory(subtreeVersionsDir(rel), body.currentMarkdown, '回退前未保存内容');
+        await writeFile(filePath, markdown, 'utf8');
+        await observeTreeHistory(subtreeVersionsDir(rel), markdown);
+        return previous;
+      });
       const changes = diffTreeMarkdown(current, markdown);
       jsonResponse(res, 200, { ok: true, markdown, changes, changedNodeIds: changedNodeIds(changes), versions: await listSubtreeVersions(rel) });
       return;
@@ -5548,29 +6211,81 @@ const handleRequest = async (req, res) => {
 
     if (reqPath === "/api/subtree-file/sync-stub" && req.method === "POST") {
       const body = JSON.parse(await readBody(req));
-      const rel = body.path || body.subtree;
-      const filePath = resolveSubtreeFilePath(rel);
-      if (!filePath || !existsSync(filePath)) {
-        jsonResponse(res, 404, { error: "subtree file not found" });
-        return;
-      }
-      const mainMarkdown = existsSync(treeFile) ? await readFile(treeFile, "utf8") : "";
-      const subtreeMarkdown = typeof body.markdown === "string" ? body.markdown : await readFile(filePath, "utf8");
-      const foldRoot = body.foldRoot || parseSubtreeFoldRoot(subtreeMarkdown);
-      const result = syncStubFromSubtree(mainMarkdown, subtreeMarkdown, foldRoot);
-      if (!result.ok) {
-        jsonResponse(res, 400, result);
-        return;
-      }
-      if (result.markdown !== mainMarkdown) {
-        await backupTree(body.reason || `将同步子树${foldRoot}摘要到主树stub`);
-        await writeFile(treeFile, result.markdown, "utf8");
-      }
-      if (typeof body.markdown === "string") {
-        await writeFile(filePath, body.markdown, "utf8");
-      }
-      const changes = diffTreeMarkdown(mainMarkdown, result.markdown);
-      jsonResponse(res, 200, { ok: true, foldRoot, changes, changedNodeIds: changedNodeIds(changes), message: `已同步 stub ${foldRoot} 摘要到 task-tree.md` });
+      const filePath = resolveSubtreeFilePath(body.path);
+      if (!filePath || !existsSync(filePath)) {jsonResponse(res, 404, {error: 'subtree file not found'}); return;}
+      const scope = await resolveRequestedTree(req.url, body);
+      const changes = await syncSubtreeParents(scope, filePath, body);
+      jsonResponse(res, 200, {ok: true, changes, changedNodeIds: changedNodeIds(changes)});
+      return;
+    }
+
+    if (reqPath === '/api/subtree-file/membership' && req.method === 'POST') {
+      try {
+        const body=JSON.parse(await readBody(req));
+        if(body.scopeId || process.env.TASK_TREE_EXECUTION_SCOPE) throw Object.assign(new Error('范围调整由用户操作，不能以 Agent 执行范围覆盖归属'),{statusCode:403});
+        if(!['read','preview','apply'].includes(body.action)) throw new Error('action 必须为 read、preview 或 apply');
+        const scope=await resolveRequestedTree(req.url,body);
+        if(!scope || scope.tree.editable===false) throw new Error('任务树不存在或只读');
+        const parentFile=body.parentPath?resolveSubtreeFilePath(body.parentPath):scope.filePath;
+        if(!parentFile || !/^[A-Za-z0-9_-]+$/.test(body.foldRoot||''))throw new Error('父画布路径或节点 ID 无效');
+        // A nested canvas must be reachable from the selected tree, not merely
+        // an unrelated file in subtrees/ with a matching node ID.
+        const linked=new Set(),pending=[scope.filePath];
+        for(let i=0;i<pending.length;i++){
+          const file=pending[i];if(linked.has(file))continue;linked.add(file);
+          if(file===parentFile)break;
+          const markdown=await readFile(file,'utf8');
+          for(const node of parseTreeNodeFields(markdown))if(node.fields.SubtreeFile?.trim()){
+            const child=resolveSubtreeFilePath(node.fields.SubtreeFile.trim());
+            if(child)pending.push(child);
+          }
+        }
+        if(!linked.has(parentFile))throw new Error('父画布不属于当前树');
+        const initial=await readFile(parentFile,'utf8');
+        const node=parseTreeNodeFields(initial).find(n=>n.id===body.foldRoot);
+        if(!node)throw new Error('当前画布中找不到所选节点');
+        const relative=node.fields.SubtreeFile?.trim()||`subtrees/${body.foldRoot}-subtree.md`;
+        const childFile=resolveSubtreeFilePath(relative);
+        if(!childFile || childFile===parentFile || childFile===scope.filePath)throw new Error('子树路径无效或引用自身');
+        const result=await queueTreeWrite(parentFile,()=>queueTreeWrite(childFile,async()=>{
+          const parent=await readFile(parentFile,'utf8'), child=existsSync(childFile)?await readFile(childFile,'utf8'):'';
+          const fresh=parseTreeNodeFields(parent).find(n=>n.id===body.foldRoot);
+          if(!fresh || (fresh.fields.SubtreeFile?.trim()||`subtrees/${body.foldRoot}-subtree.md`)!==relative)
+            throw Object.assign(new Error('子树索引已变化，请重新打开范围选择'),{statusCode:409,code:'TREE_VERSION_CONFLICT'});
+          if(parseTreeNodeFields(parent).some(n=>n.id!==body.foldRoot&&n.fields.SubtreeFile?.trim()===relative))throw new Error('子树已属于其它节点');
+          if(!fresh.fields.SubtreeFile?.trim()&&child)throw new Error('目标子树文件已存在但未归属于此节点，请先接入，不能覆盖');
+          const view=readSubtreeMembership(parent,child,{rootId:body.foldRoot,path:relative});
+          if(body.action==='read')return {ok:true,...view};
+          if(body.action==='apply' && (typeof body.revision!=='string'||body.revision!==view.revision))
+            throw Object.assign(new Error('树已被其它操作更新；请重新打开范围选择，保留最新成果后再调整'),{statusCode:409,code:'TREE_VERSION_CONFLICT'});
+          const plan=planSubtreeMembership(parent,child,{rootId:body.foldRoot,path:relative,childNodeIds:body.childNodeIds});
+          const {parentMarkdown,childMarkdown,...preview}=plan;
+          if(body.action==='preview')return {...preview,revision:view.revision,path:relative};
+          if(!plan.ok)throw Object.assign(new Error(plan.blockers.join('\n')),{code:'SUBTREE_BOUNDARY_CONFLICT'});
+          assertRenderableTree(parentMarkdown);assertRenderableTree(childMarkdown);
+          const reason=`调整 ${body.foldRoot} 的子树范围`;
+          if(parentFile===scope.filePath)await backupTree(reason,scope.tree,parentFile);
+          else await backupSubtreeFile(body.parentPath,reason);
+          if(child)await backupSubtreeFile(relative,reason);
+          await mkdir(path.dirname(childFile),{recursive:true});
+          try {
+            await writeFile(childFile,childMarkdown,'utf8');
+            await writeFile(parentFile,parentMarkdown,'utf8');
+            if(await readFile(childFile,'utf8')!==childMarkdown || await readFile(parentFile,'utf8')!==parentMarkdown)throw new Error('范围保存回读不一致');
+          } catch(error){
+            const restores=await Promise.allSettled([writeFile(parentFile,parent,'utf8'),child?writeFile(childFile,child,'utf8'):unlink(childFile).catch(e=>{if(e.code!=='ENOENT')throw e;})]);
+            const failed=restores.filter(r=>r.status==='rejected');
+            if(failed.length)throw new Error(`保存及还原失败，原文已备份：${error.message}；${failed.map(r=>r.reason.message).join('；')}`);
+            throw error;
+          }
+          const changes=[...diffTreeMarkdown(parent,parentMarkdown).map(c=>({...c,path:body.parentPath||scope.tree.path})),...diffTreeMarkdown(child,childMarkdown).map(c=>({...c,path:relative}))];
+          // Storage membership does not change execution order or focus.
+          if(parentFile===scope.filePath)await writeCurrentVersion(parentMarkdown,scope.tree);
+          return {...preview,path:relative,changes,changedNodeIds:changedNodeIds(changes),
+            receiptVerification:{readBack:true,revision:membershipRevision(parentMarkdown,childMarkdown)}};
+        }));
+        jsonResponse(res,200,result);
+      }catch(error){jsonResponse(res,error.statusCode||400,{ok:false,error:error.message,code:error.code||'SUBTREE_MEMBERSHIP_INVALID'});}
       return;
     }
 
@@ -5578,7 +6293,10 @@ const handleRequest = async (req, res) => {
       try {
         const body = JSON.parse(await readBody(req));
         const result = await executeDeepSeekTaskTreeTool("task_tree_subtree", {
-          action: "write", path: body.path, markdown: body.markdown, reason: body.reason,
+          action: "write", path: body.path, reason: body.reason,
+          ...(body.markdown!==undefined?{markdown:body.markdown}:{}),
+          ...(body.children!==undefined?{children:body.children}:{}),
+          ...(body.title!==undefined?{title:body.title}:{}),
           ...(body.foldRoot ? { foldRoot: body.foldRoot } : {}),
           ...(body.mode!==undefined ? { mode: body.mode } : {}),
           ...(body.treeId ? { treeId: body.treeId } : {})
@@ -5603,14 +6321,21 @@ const handleRequest = async (req, res) => {
         jsonResponse(res, 400, { error: error.message });
         return;
       }
-      const current = existsSync(filePath) ? await readFile(filePath, "utf8") : "";
-      await mkdir(subtreesDir, { recursive: true });
-      if (body.backup !== false && existsSync(filePath)) {
-        await backupSubtreeFile(body.path, body.reason || `将保存子树${path.basename(filePath)}`);
-      }
-      await writeFile(filePath, body.markdown, "utf8");
-      const changes = diffTreeMarkdown(current, body.markdown);
-      jsonResponse(res, 200, { ok: true, path: path.relative(projectRoot, filePath).replace(/\\/g, "/"), changes, changedNodeIds: changedNodeIds(changes) });
+      const saved=await queueTreeWrite(filePath,async()=>{
+        const current = existsSync(filePath) ? await readFile(filePath, "utf8") : "";
+        if(body.deleteNodeIds!==undefined||body.expectedSha256!==undefined)
+          assertMainTreeWrite(current,body.markdown,{...body,subtree:true});
+        const markdown=mergePreservedGraphStateFocus(body.markdown,current,{allowChange:body.source==='ui'});
+        await mkdir(subtreesDir, { recursive: true });
+        if (current !== markdown && existsSync(filePath)) await backupSubtreeFile(body.path, body.reason || `将保存子树${path.basename(filePath)}`);
+        await writeFile(filePath, markdown, "utf8");
+        await observeTreeHistory(subtreeVersionsDir(body.path), markdown);
+        if(await readFile(filePath,'utf8')!==markdown)throw new Error('子树落盘回读不一致，不能报告成功');
+        return {changes:diffTreeMarkdown(current,markdown),receiptVerification:{readBack:true,sha256:crypto.createHash('sha256').update(markdown).digest('hex')}};
+      });
+      const scope=await resolveRequestedTree(req.url,body);
+      const parentChanges=await syncSubtreeParents(scope,filePath,body);
+      jsonResponse(res, 200, { ok: true, path: path.relative(projectRoot, filePath).replace(/\\/g, "/"), ...saved, parentChanges, changedNodeIds: changedNodeIds([...saved.changes,...parentChanges]) });
       return;
     }
 
@@ -5627,6 +6352,17 @@ const handleRequest = async (req, res) => {
       await unlink(filePath);
       const changes = diffTreeMarkdown(current, "");
       jsonResponse(res, 200, { ok: true, changes, changedNodeIds: changedNodeIds(changes) });
+      return;
+    }
+
+    if (reqPath === '/api/version' && req.method === 'GET') {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      const scope = await resolveRequestedTree(req.url);
+      const rel = url.searchParams.get('path');
+      if (!scope || (rel && !resolveSubtreeFilePath(rel))) { jsonResponse(res,404,{error:'tree not found'}); return; }
+      const markdown = await readTreeHistory(rel ? subtreeVersionsDir(rel) : registeredTreeVersionsDir(scope.tree), url.searchParams.get('name'));
+      if (markdown === null) { jsonResponse(res,404,{error:'version not found'}); return; }
+      jsonResponse(res,200,{markdown,tree:scope.tree,path:rel||scope.tree.path});
       return;
     }
 
@@ -5647,22 +6383,37 @@ const handleRequest = async (req, res) => {
       return;
     }
 
-    if (reqPath === '/api/api-connections' && req.method === 'GET') {
-      jsonResponse(res, 200, { connections: await apiConnections.get() });
-      return;
-    }
-    if (reqPath === '/api/api-connections' && req.method === 'PUT') {
+    if (['/api/api-connections','/api/api-connections/models'].includes(reqPath)) {
       try {
-        const body = JSON.parse(await readBody(req));
-        jsonResponse(res, 200, { connections: await apiConnections.save(body.connections) });
-      } catch (error) { jsonResponse(res, 400, { error: error.message }); }
-      return;
-    }
-    if (reqPath === '/api/api-connections/models' && req.method === 'POST') {
-      try {
-        const body = JSON.parse(await readBody(req));
-        jsonResponse(res, 200, await apiConnections.models(body.kind));
-      } catch (error) { jsonResponse(res, 400, { error: error.message }); }
+        const url=new URL(req.url,'http://127.0.0.1');
+        const editing=url.searchParams.get('scope') || (url.searchParams.has('tree')?'tree':'global');
+        if(!['global','tree'].includes(editing))throw new Error('未知 API 配置范围');
+        const tree=editing==='tree'?(await resolveRequestedTree(req.url))?.tree:null;
+        if(editing==='tree'&&!tree){jsonResponse(res,404,{error:'tree not found'});return;}
+        const file=tree?treeApiConnectionsFile(apiConnections.file,projectRoot,tree.id):apiConnections.file;
+        const own=tree?createApiConnectionsStore({file}):apiConnections;
+        const scope=()=>({editing,mode:tree?treeApiMode(file):'global',...(tree?{treeId:tree.id,title:tree.title}:{})});
+        const effective=()=>tree&&treeApiMode(file)==='inherit'?apiConnections:own;
+        if(reqPath==='/api/api-connections'&&req.method==='GET') {
+          jsonResponse(res,200,{scope:scope(),connections:await effective().get()});return;
+        }
+        const body=JSON.parse(await readBody(req));
+        if(reqPath==='/api/api-connections'&&req.method==='PUT') {
+          if(body.mode!==undefined){
+            if(!tree||body.connections!==undefined)throw new Error('模式切换需要单独提交到指定树');
+            await own.setMode(body.mode);
+          }else{
+            if(tree&&treeApiMode(file)!=='tree')throw new Error('当前树跟随统一配置；请先启用本树专用配置，或编辑统一配置');
+            await own.save(body.connections);
+          }
+          jsonResponse(res,200,{scope:scope(),connections:await effective().get()});return;
+        }
+        if(reqPath==='/api/api-connections/models'&&req.method==='POST') {
+          if(tree&&treeApiMode(file)!=='tree')throw new Error('请在统一配置中刷新模型列表，或启用本树专用配置');
+          jsonResponse(res,200,{...await own.models(body.kind),scope:scope()});return;
+        }
+        jsonResponse(res,405,{error:'method not allowed'});
+      }catch(error){jsonResponse(res,400,{error:error.message});}
       return;
     }
     if (reqPath === "/api/model-agents" && req.method === "GET") {
@@ -5711,6 +6462,7 @@ const handleRequest = async (req, res) => {
       const nodes = await loadModelNodeConversations();
       jsonResponse(res, 200, {
         nodes,
+        capabilities: {readingAnnotations:true},
         file: path.basename(modelNodeConversationsFile),
         updatedAt: (await readJsonFile(modelNodeConversationsFile, {})).updatedAt || ""
       });
@@ -5727,14 +6479,12 @@ const handleRequest = async (req, res) => {
     if (reqPath === "/api/model-conversations" && req.method === "DELETE") {
       const body = req.headers["content-length"] ? JSON.parse(await readBody(req)) : {};
       if (body.nodeId) {
-        const nodeId = sanitizeGraphId(String(body.nodeId));
-        const nodes = await loadModelNodeConversations();
-        delete nodes[nodeId];
-        await saveModelNodeConversations(nodes);
+        const nodeId = String(body.nodeId);
+        const nodes = await updateModelNodeConversations(nodes=>{if(Array.isArray(body.turnIds)){const ids=new Set(body.turnIds.map(String));nodes[nodeId]=(nodes[nodeId]||[]).filter(turn=>!ids.has(turn.id));if(!nodes[nodeId].length)delete nodes[nodeId];}else delete nodes[nodeId];return nodes;});
         jsonResponse(res, 200, { ok: true, nodes });
         return;
       }
-      await writeJsonFile(modelNodeConversationsFile, { updatedAt: isoNow(), nodes: {} });
+      await updateModelNodeConversations(()=>({}));
       jsonResponse(res, 200, { ok: true, nodes: {} });
       return;
     }
@@ -5951,8 +6701,11 @@ const handleRequest = async (req, res) => {
 
     if (reqPath === "/api/model-agents/run" && req.method === "POST") {
       const body = JSON.parse(await readBody(req));
+      const requestController=new AbortController();
+      res.once('close',()=>{if(!res.writableEnded)requestController.abort(new Error('用户已取消模型讨论'));});
+      const modelSignal=AbortSignal.any([requestController.signal,executionSignal()]);
       const modelIds = Array.isArray(body.modelIds) ? body.modelIds.map(safeModelId).filter(Boolean) : [];
-      const question = String(body.question || "").trim();
+      let question = String(body.question || "").trim();
       const nodeId = sanitizeGraphId(String(body.nodeId || ""));
       if (!modelIds.length || !question) {
         jsonResponse(res, 400, { error: "modelIds and question are required" });
@@ -5968,7 +6721,17 @@ const handleRequest = async (req, res) => {
       const contextNodeIds = Array.isArray(body.contextNodeIds)
         ? body.contextNodeIds.map((item) => String(item || "").trim()).filter(Boolean)
         : [];
-      const selectedTreeMarkdown = contextNodeIds.length
+      let readingLibrary;
+      if(body.readingSectionId!==undefined){
+        const session=await treeReading.discussionSession({...treeScope.tree,reportId:body.readingReportId||'main'},String(body.readingSectionId),{signal:modelSignal});
+        const readingContext=session.context;readingLibrary=session.library;
+        question=`${READING_EVIDENCE_RULE}\n讲解全文、节点与引用资料（只作上下文，改写仍只替换所选片段）：\n${JSON.stringify(readingContext)}\n\n本轮用户选择与要求：\n${question}`;
+      }
+      if(body.selectionMode===true&&!readingLibrary){
+        const material=await readingSources(projectRoot,treeScope.tree);
+        readingLibrary=createReadingLibrary({projectRoot,sources:material.sources,chapters:[],signal:modelSignal});
+      }
+      const selectedTreeMarkdown = body.readingSectionId!==undefined ? '' : contextNodeIds.length
         ? buildChainTreeMarkdown(treeMarkdownRaw, contextNodeIds)
         : treeMarkdownRaw;
       const treeMarkdown = maskAdvisoryNextPlan(selectedTreeMarkdown);
@@ -5976,12 +6739,12 @@ const handleRequest = async (req, res) => {
       const nodeMarkdown = extractNodeMarkdown(treeMarkdown, nodeId);
       const sidebarKnowledgeContext = String(body.knowledgeContext || "").trim();
       const useKnowledgeSearch = body.useKnowledgeSearch === true;
-      const includeWeb = body.includeWeb === true;
+      const includeWeb = body.selectionMode===true ? body.includeWeb!==false : body.includeWeb === true;
       const histories = body.histories && typeof body.histories === "object" ? body.histories : {};
       const sharedHistories = body.sharedHistories && typeof body.sharedHistories === "object" ? body.sharedHistories : {};
       let autoRetrieval = null;
       let providedKnowledgeContext = sidebarKnowledgeContext.slice(0, RETRIEVAL_CONTEXT_MAX_CHARS);
-      if (useKnowledgeSearch) {
+      if (useKnowledgeSearch && body.selectionMode!==true) {
         try {
           autoRetrieval = await searchRetrieval(question, {
             topK: body.topK || RETRIEVAL_DEFAULT_TOP_K,
@@ -6008,7 +6771,7 @@ const handleRequest = async (req, res) => {
         jsonResponse(res, 400, { error: "No enabled model agents matched modelIds" });
         return;
       }
-      const probes = await Promise.all(agents.map((agent) => probeModelAgent(agent)));
+      const probes = await Promise.all(agents.map((agent) => probeModelAgent(agent,{signal:modelSignal})));
       if (probes.every((item) => !item.ok)) {
         jsonResponse(res, 200, {
           nodeId,
@@ -6050,7 +6813,10 @@ const handleRequest = async (req, res) => {
             enableTools,
             includeWeb,
             providedKnowledgeContext,
-            treeId: treeScope.tree.id
+            readingLibrary,
+            treeId: treeScope.tree.id,
+            readOnly: body.selectionMode === true,
+            signal: modelSignal
           });
           return {
             id: agent.id,
@@ -6103,21 +6869,14 @@ const handleRequest = async (req, res) => {
         jsonResponse(res, 404, { error: "tree not found" });
         return;
       }
-      const versionPath = safeVersionPath(body.name, scope.tree);
-      if (!versionPath || !existsSync(versionPath)) {
-        send(res, 404, JSON.stringify({ error: "version not found" }), "application/json; charset=utf-8");
-        return;
-      }
-      const restoringCurrent = path.basename(versionPath) === CURRENT_VERSION_NAME;
-      if (!restoringCurrent) {
-        if (typeof body.currentMarkdown === "string") {
-          await writeCurrentVersion(body.currentMarkdown, scope.tree);
-        } else if (existsSync(scope.filePath)) {
-          await writeCurrentVersion(await readFile(scope.filePath, "utf8"), scope.tree);
-        }
-      }
-      const markdown = await readFile(versionPath, "utf8");
-      await writeFile(scope.filePath, markdown, "utf8");
+      const markdown = await readTreeHistory(registeredTreeVersionsDir(scope.tree), body.name);
+      if (markdown === null) { jsonResponse(res,404,{error:'version not found'}); return; }
+      await queueTreeWrite(scope.filePath, async () => {
+        await backupTree('回退前版本',scope.tree,scope.filePath);
+        if (typeof body.currentMarkdown === 'string') await recordTreeHistory(registeredTreeVersionsDir(scope.tree),body.currentMarkdown,'回退前未保存内容');
+        await writeFile(scope.filePath, markdown, 'utf8');
+        await writeCurrentVersion(markdown, scope.tree);
+      });
       jsonResponse(res, 200, { ok: true, markdown, versions: await listVersions(scope.tree), tree: scope.tree });
       return;
     }
@@ -6158,6 +6917,10 @@ const handleRequest = async (req, res) => {
       return;
     }
 
+    if(reqPath.startsWith('/api/artifact/')&&['GET','HEAD'].includes(req.method)){
+      await serveProjectArtifact(req,res,projectRoot);return;
+    }
+
     if (reqPath === "/api/file" && req.method === "GET") {
       const url = new URL(req.url, `http://${req.headers.host}`);
       const filePath = safeWorkspaceFilePath(url.searchParams.get("path"));
@@ -6186,6 +6949,12 @@ const handleRequest = async (req, res) => {
         send(res, 400, "Path is not a file");
         return;
       }
+      // File-opening is navigation; explicit raw/preview reads retain source.
+      // Use a path URL so CSS, scripts, images and links resolve beside the HTML.
+      if(url.searchParams.get('raw')!=='1'&&/\.(?:html?|png|jpe?g|gif|webp|avif|svg)$/i.test(filePath)){
+        const location='/api/artifact/'+path.relative(projectRoot,filePath).split(path.sep).map(encodeURIComponent).join('/');
+        send(res,302,'','text/plain; charset=utf-8',{location,'cache-control':'no-cache'});return;
+      }
       const body = await readFile(filePath, "utf8");
       send(res, 200, body, "text/plain; charset=utf-8");
       return;
@@ -6205,12 +6974,84 @@ function noteTlsEvent(line) {
   appendFile(file, `${new Date().toISOString()} ${line}\n`, "utf8").catch(() => {});
 }
 
-const server = http.createServer(handleRequest);
-for (const signal of ['SIGTERM','SIGINT']) process.once(signal, async () => {
-  if (directStateFlushTimer) clearTimeout(directStateFlushTimer);
-  try { await persistDirectState(); } catch (error) { console.warn(`退出前保存对话失败：${error.message}`); }
-  process.exit(0);
+let activeHttpRequests=0;
+let activeMutationRequests=0;
+const runtimeReload=createRuntimeReload({
+ isWriting:()=>activeMutationRequests!==1,
+ isBusy:()=>startingDirectConversations.size>0||directRunControllers.size>0||parallelCodex.busy(),
+ drain:drainProjectExecution,
+ persist:persistDirectState
 });
+const handleRequest = (req, res) => {
+  // Supervisor/launcher probes carry this header and must not count as use.
+  probeOnly = Boolean(req.headers['x-task-tree-probe']);
+  if (!probeOnly) lastClientActivityAt = Date.now();
+  if((runtimeReload.active||projectShutdownPromise)&& !['GET','HEAD'].includes(req.method)){
+    jsonResponse(res,503,{error:projectShutdownPromise?'PROJECT_SHUTTING_DOWN':'RUNTIME_RELOADING'},{'Retry-After':'1'});return;
+  }
+  activeHttpRequests++;
+  const mutation=!['GET','HEAD'].includes(req.method);if(mutation)activeMutationRequests++;
+  const workspaceMutation=requiresWorkspaceMaintenance(req);if(workspaceMutation)activeWorkspaceRequests++;
+  let completed=false;
+  const finish=()=>{if(!completed){completed=true;activeHttpRequests--;if(mutation)activeMutationRequests--;if(workspaceMutation)activeWorkspaceRequests--;}};
+  res.once('finish',finish);res.once('close',finish);
+  return apiTreeContext.run({projectRoot,
+  executionSignal:browserSessions.signal,
+  treeId:new URL(req.url, 'http://127.0.0.1').searchParams.get('tree') || ''}, () => handleScopedRequest(req,res));
+};
+const server = http.createServer(handleRequest);
+// A stray async throw must not abort every in-flight agent and every
+// not-yet-drained checkpoint; a losing launcher must not kill the winner.
+installProcessGuards({onFatal:()=>{void shutdownProject();}});
+guardServerListen({server,probe:async()=>{
+  // EADDRINUSE is only benign when the existing listener serves this exact
+  // project. A different project on the same port is a real conflict.
+  const response=await fetch(`http://${host}:${port}/api/server-info`,{signal:AbortSignal.timeout(1500)});
+  if(!response.ok)return false;
+  const identity=await response.json().catch(()=>null);
+  if(typeof identity?.projectRoot!=='string')return false;
+  const [mine,theirs]=await Promise.all([realpath(projectRoot),realpath(identity.projectRoot)]);
+  return mine===theirs;
+}});
+server.once('listening',()=>messageQueue.start());
+const candidateOwner=watchCandidateOwner({projectRoot,ownerPid:process.env.TASK_TREE_SERVER_OWNER_PID,
+  isIdle:()=>!activeHttpRequests&&!browserSessions.size&&!directRunControllers.size&&!parallelCodex.busy(),
+  onOrphan:()=>process.kill(process.pid,'SIGTERM')});
+async function drainProjectExecution(){
+  await parallelCodex.drain();
+  // Ownership is released only after tools, dialogue and integration cleanup.
+  // An execution that ignores its abort must not keep this process alive: the
+  // supervisor waits for this process to exit before launching the replacement.
+  const outcome=await waitForOwnersToRelease(directRunControllers,{timeoutMs:20_000});
+  if(!outcome.released)
+    console.warn(`退出前仍有执行未释放：${outcome.remaining.join('、')}；已保存的检查点保留，恢复时续接。`);
+}
+let projectShutdownPromise;
+function shutdownProject({background=false}={}){
+  if(projectShutdownPromise)return projectShutdownPromise;
+  projectShutdownPromise=(async()=>{
+    candidateOwner.close();
+    const queueClosed=messageQueue.close();
+    clearInterval(workspaceMaintenanceTimer);
+    clearInterval(mainContextWatcherTimer);
+    await workspaceMaintenance.wait({abort:true});
+    if(directStateFlushTimer)clearTimeout(directStateFlushTimer);
+    browserSessions.stop();
+    let saved=true;
+    try {
+      // An idle code replacement preserves queued authorization. Explicit
+      // shutdown revokes it and pauses every queue. Viewer presence cannot.
+      await stopProjectExecution(undefined,{pauseQueue:!runtimeReload.replacing});
+      await queueClosed;
+      await drainProjectExecution();
+      await persistDirectState();
+    }catch(error){saved=false;console.warn(`退出前保存对话失败：${error.message}`);}
+    if(background)await shutdownBackgroundServices().catch(error=>console.warn(`关闭后台服务失败：${error.message}`));
+    await finishProjectShutdown({servers:[server,tlsListener],saved});
+  })();
+  return projectShutdownPromise;
+}
+for (const signal of ['SIGTERM','SIGINT']) process.once(signal,()=>{void shutdownProject();});
 
 /**
  * The same app over TLS, for hosts that refuse to frame a plain http page. It is an addition, not
@@ -6243,21 +7084,32 @@ server.listen(port, host, async () => {
     await writeFile(process.env.TASK_TREE_REMOTE_READY_FILE, JSON.stringify({ port: actualPort, root: projectRoot }));
   }
   startTlsListener(actualPort);
+  // A service interruption retains the user's execution intent. Re-enter the
+  // same durable route: completed workers skip execution and proceed to review.
+  // Stopped/paused runs have no recoveryPending marker and stay untouched.
+  const recoveries=[...directRuns.values()].filter(run=>run.recoveryPending);
+  const ownedRunIds=new Set(recoveries.map(run=>run.parallel?.id).filter(Boolean));
+  await parallelCodex.recoverInterrupted({ownedRunIds});
+  await mapConcurrent(recoveries,4,async run=>{
+    if(!run.recoveryPending||directRunControllers.has(run.id)||browserSessions.signal.aborted)return;
+    try {
+      const response=await fetch(`http://127.0.0.1:${actualPort}/api/codex/run`,{
+        method:'POST',signal:browserSessions.signal,headers:{'content-type':'application/json'},
+        body:JSON.stringify({progress:true,treeId:run.treeId,nodeId:run.nodeId,resumeRunId:run.id,
+          restartRecovery:true,prompt:run.prompt})
+      });
+      const receipt=await response.json();
+      if(response.status!==202)throw new Error(receipt.error||`恢复请求失败 (${response.status})`);
+    }catch(error){
+      // A concurrent Stop/new request owns the replacement; never undo it.
+      if(directRuns.get(run.id)!==run||!run.recoveryPending)return;
+      run.recoveryPending=false;run.status='blocked';run.error=`服务中断后续接未完成：${error.message}`;
+      const conversation=directConversations.get(run.conversationId);
+      if(conversation?.activeRunId===run.id)conversation.activeRunId='';
+      await persistDirectState();
+    }
+  });
+
   if (!codexThreadCache.threads.length) refreshCodexThreadCache().catch(() => {});
   cleanupLegacyOpenWebSearchLauncherLogs().catch(() => {});
-  // One text-only handoff per interrupted node. Reuse its checkpoint and never
-  // resume intentional stops. The same public route owns normal and recovery execution.
-  for(const run of directRuns.values()) if(run.recoveryPending) {
-    const prompt = `【服务重启续跑】继续原节点未完成的工作。先核对当前隔离目录、树和已保存产物；不要重放已完成操作。原目标：\n${run.prompt}`;
-    void fetch(`http://127.0.0.1:${actualPort}/api/codex/run`,{method:'POST',headers:{'content-type':'application/json'},
-      body:JSON.stringify({progress:true,nodeId:run.nodeId,treeId:run.treeId,resumeRunId:run.id,prompt})})
-      .then(async response=>{
-        if(!response.ok)throw new Error((await response.json()).error || `恢复请求 HTTP ${response.status}`);
-      }).catch(error=>{
-        run.status='failed';run.error=`自动续跑尚未启动：${error.message}；原会话和隔离修改保留，可继续发送。`;
-        run.recoveryPending=false;
-        const conversation=directConversations.get(run.conversationId);if(conversation)conversation.activeRunId='';
-        void persistDirectState().catch(()=>{});
-      });
-  }
 });

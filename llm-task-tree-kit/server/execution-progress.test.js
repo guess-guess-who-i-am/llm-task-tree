@@ -1,6 +1,92 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { executionProgress, recordRunDuration, readableExecutionError, recordCompactionProgress, recordIntegrationProgress } from './execution-progress.js';
+import { executionProgress, recordRunDuration, readableExecutionError, recordCompactionProgress,
+  recordIntegrationProgress, recordParallelExecutionPhase, recordWorkerIntegrationPhase, endWorkerIntegrationPhase } from './execution-progress.js';
+
+test('review Hook failure ends the active Hook stage instead of showing an ongoing wait',()=>{
+ const run={status:'running',phase:'checking'};
+ recordIntegrationProgress(run,{method:'hook/started',params:{event:'Stop'}});
+ recordIntegrationProgress(run,{method:'hook/failed',params:{event:'Stop',causeCode:'HOOK_COMMAND_FAILED'}});
+ assert.match(run.reviewActivity.message,/失败/);assert.ok(run.reviewActivity.activityEndedAt);
+ assert.equal(run.reviewActivity.stage,'hook-result');
+});
+
+test('a resumed worker clears old merge activity and counts only intervals owned by the current process',()=>{
+  const start=Date.parse('2026-11-18T03:40:00Z');
+  const old={name:'merging',label:'正在解决 58 个合并冲突',startedAt:'2026-11-18T00:56:07.930Z',
+    durationsMs:{integrating:300}};
+  const job={status:'preparing',workerCompleted:false,integrationPhase:old};
+  endWorkerIntegrationPhase(job,start);
+  assert.equal(job.integrationPhase.name,undefined);assert.equal(job.integrationPhase.label,undefined);
+  assert.deepEqual(job.integrationPhase.durationsMs,{integrating:300});
+  recordWorkerIntegrationPhase(job,'merging','本次冲突',start+5);
+  endWorkerIntegrationPhase(job,start+35);
+  endWorkerIntegrationPhase(job,start+80);
+  recordWorkerIntegrationPhase(job,'integrating','重试整合',start+100);
+  assert.deepEqual(job.integrationPhase.durationsMs,{integrating:300,merging:30});
+  assert.equal(Date.parse(job.integrationPhase.startedAt),start+100);
+});
+
+test('review activity shows live stream and no-tool continuations instead of a generic acceptance label',()=>{
+  const run={status:'running',phase:'checking',createdAt:new Date().toISOString()};
+  recordIntegrationProgress(run,{method:'runtime/loading'});
+  recordIntegrationProgress(run,{method:'model/request-started',params:{round:1}});
+  recordIntegrationProgress(run,{method:'model/stream-progress',params:{textChars:0,reasoningChars:120,toolArgumentChars:80,toolCalls:1}});
+  assert.match(executionProgress(run).label,/正在生成/);
+  assert.equal(run.reviewActivity.stream.reasoningChars,120);
+  recordIntegrationProgress(run,{method:'model/round-completed',params:{round:1,toolCalls:1,totalMs:20000}});
+  recordIntegrationProgress(run,{method:'model/continuing',params:{reason:'final-format',message:'正在修正最终回执'}});
+  assert.equal(run.reviewActivity.roundsWithoutTools,1);
+  assert.match(executionProgress(run).label,/修正最终回执.*1 轮未执行取证工具/);
+  recordIntegrationProgress(run,{method:'tool/started',params:{toolName:'read_file'}});
+  assert.equal(run.reviewActivity.roundsWithoutTools,0);
+  assert.equal(run.reviewActivity.stage,'tool');
+  recordIntegrationProgress(run,{method:'review/submitted',params:{verdict:'failed'}});
+  assert.match(executionProgress(run).label,/判定已收到/);
+  assert.equal(run.status,'running','submission alone is not final delivery');
+});
+
+test('a blocked prerequisite has a frozen clock and a pending-condition label, never execution failure',()=>{
+  const run={status:'blocked',createdAt:'2026-11-13T00:00:00Z',updatedAt:'2026-11-13T00:00:10Z'};
+  const first=executionProgress(run,[],Date.parse('2026-11-13T01:00:00Z'));
+  const later=executionProgress(run,[],Date.parse('2026-11-13T02:00:00Z'));
+  assert.equal(first.phase,'blocked');assert.match(first.label,/待补充条件或协调/);assert.doesNotMatch(first.label,/失败/);
+  assert.equal(first.elapsedMs,10000);assert.equal(later.elapsedMs,first.elapsedMs);assert.equal(first.estimatedRemainingMs,0);
+});
+
+test('delegation preparation and its failure are not presented as running parallel workers',()=>{
+  const run={status:'running',phase:'model',executionMode:'single',parallel:{jobs:[]}};
+  recordParallelExecutionPhase(run,{status:'preparing',phase:'checkpoint',message:'保存已有成果后拆分剩余工作'});
+  assert.equal(run.phase,'delegating');assert.equal(run.executionMode,'single');
+  assert.match(executionProgress(run).label,/子任务尚未启动/);
+  recordParallelExecutionPhase(run,{status:'failed',event:'delegation_preparation_failed',message:'存储失败，成果保留'});
+  assert.equal(run.phase,'delegation-failed');assert.equal(run.status,'running');
+  assert.match(executionProgress(run).label,/分工准备失败/);
+  recordParallelExecutionPhase(run,{id:'actual',status:'running',jobs:[{taskId:'a'},{taskId:'b'}]});
+  assert.equal(run.executionMode,'parallel');assert.equal(run.phase,'parallel');
+});
+
+test('parallel handback displays execution repair through worker notifications until fresh review',()=>{
+  const run={status:'running',phase:'checking',output:'原成果',reviewActivity:{message:'验收调用 read_file'},parallel:{coordination:{phase:'repairing'}}};
+  recordParallelExecutionPhase(run,{status:'checking',event:'review_repair_started',detail:{taskIds:['a','b']}});
+  assert.equal(run.phase,'repairing');assert.match(run.reviewActivity.message,/退回.*执行阶段/);
+  recordParallelExecutionPhase(run,{event:'review_repair_progress',detail:{taskId:'a',notification:{method:'tool/started',params:{toolName:'exec_commands'}}}});
+  assert.equal(run.phase,'repairing');assert.match(run.reviewActivity.message,/执行阶段修复.*exec_commands/);
+  recordParallelExecutionPhase(run,{notification:{method:'model/request-started'},taskId:'a'});
+  assert.equal(run.phase,'repairing');
+  recordParallelExecutionPhase(run,{event:'final_review_phase',detail:{phase:'checking',message:'执行阶段修复已保存，重新只读验收。'}});
+  assert.equal(run.phase,'checking');assert.match(run.reviewActivity.message,/重新只读验收/);
+  recordParallelExecutionPhase(run,{status:'checking',event:'final_review_progress',detail:{notification:{method:'tool/started'}}});
+  assert.equal(run.phase,'checking');assert.equal(run.output,'原成果');assert.equal(run.status,'running');
+});
+
+test('direct handback notifications describe execution repair rather than reviewer tool calls',()=>{
+  const run={status:'running',phase:'repairing',output:'保留答案'};
+  recordIntegrationProgress(run,{method:'tool/started',params:{toolName:'exec_commands'}});
+  assert.match(run.reviewActivity.message,/执行阶段修复.*exec_commands/);
+  assert.doesNotMatch(run.reviewActivity.message,/验收调用/);
+  assert.equal(run.output,'保留答案');assert.equal(run.phase,'repairing');
+});
 
 test('review continuation exposes receipt repair and retains round diagnostics, not private model content',()=>{
   const run={status:'running',phase:'checking',output:'执行者产物'};
@@ -19,7 +105,7 @@ test('review progress preserves worker answer and running status until final acc
   const activity=recordIntegrationProgress(run,{method:'tool/started',params:{toolName:'read_file'}});
   assert.equal(activity,'验收调用 read_file');assert.equal(run.status,'running');
   assert.equal(run.output,'本轮全部完成');assert.equal(JSON.stringify(run.streams),before);
-  assert.match(executionProgress(run).label,/最终验收.*尚未完成/);
+  assert.equal(executionProgress(run).label,'验收调用 read_file');
   recordIntegrationProgress(run,{method:'item/updated',params:{item:{type:'agentMessage',delta:'私有验收输出'}}});
   assert.match(run.reviewActivity.message,/正在接收验收输出/);
   assert.equal(run.reviewActivity.receivedChars,'私有验收输出'.length);
@@ -79,6 +165,37 @@ test('parallel progress exposes failed and blocked branches instead of counting 
     {status:'completed'},{status:'completed'},{status:'failed'},{status:'blocked'},{status:'running'}
   ]}});
   assert.match(progress.label,/2\/5 完成，1 失败，1 阻塞，1 进行中/);
+});
+
+test('all delivery-waiting branches are shown as waiting while task wall time remains explicit',()=>{
+  const now=Date.now();
+  const progress=executionProgress({status:'running',phase:'parallel',createdAt:new Date(now-60000).toISOString(),parallel:{jobs:[
+    {status:'running',deliveryActivity:{status:'waiting'}},
+    {status:'running',deliveryActivity:{status:'waiting'}}
+  ]}},[],now);
+  assert.match(progress.label,/等待用户补充或交付条件变化/);
+  assert.match(progress.label,/0 进行中，2 等待/);
+  assert.equal(progress.waitingBranches,2);
+  assert.equal(progress.elapsedMs,60000,'elapsed remains total wall-clock time, not active model time');
+});
+
+test('all delivery-waiting branches are shown as waiting while task wall time remains explicit',()=>{
+  const now=Date.now();
+  const progress=executionProgress({status:'running',phase:'parallel',createdAt:new Date(now-60000).toISOString(),parallel:{jobs:[
+    {status:'running',deliveryActivity:{status:'waiting'}},
+    {status:'running',deliveryActivity:{status:'waiting'}}
+  ]}},[],now);
+  assert.match(progress.label,/等待用户补充或交付条件变化/);
+  assert.match(progress.label,/0 进行中，2 等待/);
+  assert.equal(progress.waitingBranches,2);
+  assert.equal(progress.elapsedMs,60000,'elapsed remains total wall-clock time, not active model time');
+});
+
+test('handed-off coordinators never enter the business delivery denominator',()=>{
+  const progress=executionProgress({status:'running',phase:'parallel',createdAt:new Date().toISOString(),parallel:{jobs:[
+    {taskId:'parent',status:'delegated',splitChildren:['a','b']},{taskId:'a',status:'completed'},{taskId:'b',status:'running'}
+  ]}});
+  assert.match(progress.label,/1\/2 完成/);assert.match(progress.label,/1 已交棒/);
 });
 
 test('integration, independent check and repair remain visible running phases', () => {
@@ -174,4 +291,97 @@ test('recovery is a running phase; exhausted retries are explicit and terminal',
   assert.match(executionProgress({...run,retryAt:now+120000},[],now).label,/120 秒后再次请求/);
   assert.match(executionProgress({...run,retryAt:now+120000},[],now+30000).label,/90 秒后再次请求/);
   assert.match(readableExecutionError('DeepSeek HTTP 502（已重试 2 次）: <html>'),/已自动重试 2 次，仍失败/);
+});
+
+test('live branch evidence overrides stale delegation checkpoint activity',()=>{
+  const run={status:'running',phase:'delegating',delegationActivity:{status:'preparing'},parallel:{id:'started',status:'running',jobs:[{taskId:'a',status:'running'},{taskId:'b',status:'queued'}]}};
+  const progress=executionProgress(run);
+  assert.equal(progress.phase,'parallel');assert.match(progress.label,/正在执行拆分任务/);
+  assert.doesNotMatch(progress.label,/尚未启动/);
+  run.phase='checking';assert.match(executionProgress(run).label,/最终验收/,'review phase remains authoritative');
+  run.updatedAt='2000-01-01T00:00:00Z';
+  recordParallelExecutionPhase(run,{taskId:'a',notification:{method:'tool/completed'}});
+  assert.ok(Date.parse(run.updatedAt)>Date.parse('2000-01-01T00:00:00Z'),'child activity refreshes the parent last-activity timestamp');
+});
+
+
+
+test('delegation preparation shows the actual merge and startup message rather than a stale checkpoint',()=>{
+  const run={status:'running',createdAt:new Date().toISOString()};
+  recordParallelExecutionPhase(run,{event:'delegation_preparing',status:'preparing',phase:'merging',message:'正在解决3个合并冲突'});
+  assert.equal(run.executionMode,'single');
+  assert.match(executionProgress(run).label,/正在解决3个合并冲突/);
+  recordParallelExecutionPhase(run,{event:'delegation_preparing',status:'preparing',phase:'delegation-start',message:'已有成果已保存，正在创建并行工作区'});
+  assert.match(executionProgress(run).label,/正在创建并行工作区/);
+  recordParallelExecutionPhase(run,{id:'started',status:'running'});
+  assert.equal(run.delegationActivity,undefined);
+});
+
+test('review tool elapsed is distinct from the whole task and freezes on receipt',()=>{
+ const run={status:'running',phase:'checking',createdAt:new Date(Date.now()-86*60000).toISOString()};
+ recordIntegrationProgress(run,{method:'tool/started',params:{toolName:'completion_review_verify',toolCallId:'a'}});
+ const start=Date.parse(run.reviewActivity.activityStartedAt);
+ const first=executionProgress(run,[],start+3000);assert.equal(first.activityElapsedMs,3000);assert.equal(first.activityRunning,true);assert.ok(first.elapsedMs>85*60000);
+ recordIntegrationProgress(run,{method:'tool/completed',params:{toolName:'completion_review_verify',result:{ok:true}}});
+ const ended=Date.parse(run.reviewActivity.activityEndedAt);assert.equal(executionProgress(run,[],ended+90000).activityElapsedMs,ended-start);assert.equal(executionProgress(run,[],ended+90000).activityRunning,false);
+});
+
+test('verification copy progress identifies host preparation without adding a model round',()=>{
+ const run={status:'running',phase:'checking'};
+ recordIntegrationProgress(run,{method:'model/request-started',params:{}});
+ const round=run.reviewActivity.round;
+ const started=recordIntegrationProgress(run,{method:'review/verification-preparation',params:{status:'started',toolCallId:'a',workspaceKind:'test-copy'}});
+ assert.match(started,/准备.*副本/);assert.match(started,/尚未启动/);
+ assert.equal(run.reviewActivity.stage,'verification-preparation');
+ assert.equal(run.reviewActivity.round,round);
+ const done=recordIntegrationProgress(run,{method:'review/verification-preparation',params:{status:'completed',toolCallId:'a',workspaceKind:'test-copy',durationMs:3200}});
+ assert.match(done,/准备完成/);assert.equal(run.reviewActivity.stage,'tool');
+ assert.equal(run.reviewActivity.round,round);
+});
+
+test('a returned Stop hook no longer accumulates hook execution time',()=>{
+ const run={status:'running',phase:'checking'};
+ recordIntegrationProgress(run,{method:'hook/started',params:{event:'Stop'}});
+ recordIntegrationProgress(run,{method:'hook/completed',params:{event:'Stop'}});
+ const end=Date.parse(run.reviewActivity.activityEndedAt);
+ assert.ok(Number.isFinite(end));assert.equal(executionProgress(run,[],end+60000).activityRunning,false);
+});
+
+test('parallel progress distinguishes model transport, local tools, preparation and integration',()=>{
+ const run={status:'running',phase:'parallel',parallel:{jobs:[
+  {status:'preparing'},{status:'preparing',workerCompleted:true,integrationPhase:{name:'merging'}},
+  {status:'running',activeTools:{one:'exec_command'}},{status:'running',activeModelRequests:2},
+  {status:'running',capacityActivity:{status:'waiting'}},{status:'completed',activeModelRequests:3},
+  {status:'queued'}
+ ]}};
+ const result=executionProgress(run);
+ assert.deepEqual(result.branchActivity,{requests:2,modelBranches:1,preparing:1,integrating:1,tools:1,executing:1,retrying:0,waitingForUpstream:0});
+ assert.match(result.label,/模型请求 2/);
+ assert.match(result.label,/整合 1/);
+});
+
+test('parallel progress distinguishes upstream wait from free or occupied API slots',()=>{
+ const run={status:'running',phase:'parallel',parallel:{jobs:[
+   {taskId:'a',status:'running',activeModelRequests:1,workerCompleted:true},
+   {taskId:'b',status:'queued',dependsOn:['a']},
+   {taskId:'c',status:'queued',dependsOn:['b']},
+   {taskId:'d',status:'queued',dependsOn:[]},
+   {taskId:'e',status:'blocked',failure:{code:'DEPENDENCY_BLOCKED'}},
+   {taskId:'f',status:'blocked',failure:{code:'MERGE_CONFLICT_BLOCKED'}},
+   {taskId:'g',status:'queued',dependsOn:['a'],splitChildren:['b','c']}
+ ]}};
+ const result=executionProgress(run);
+ assert.equal(result.branchActivity.requests,1);
+ assert.equal(result.branchActivity.waitingForUpstream,3);
+ assert.match(result.label,/等上游 3/);
+});
+
+test('submitted review shows the specific host dependency wait and its completion',()=>{
+ const run={status:'running',phase:'checking'};
+ recordIntegrationProgress(run,{method:'review/submitted',params:{verdict:'pass'}});
+ recordIntegrationProgress(run,{method:'review/stage',params:{operation:'review.dependencies.inspect',status:'started'}});
+ assert.match(executionProgress(run).label,/核对.*输入/);
+ assert.equal(run.reviewActivity.stage,'host');assert.ok(!run.reviewActivity.activityEndedAt);
+ recordIntegrationProgress(run,{method:'review/stage',params:{operation:'review.dependencies.inspect',status:'failed',durationMs:20}});
+ assert.match(executionProgress(run).label,/中断/);assert.ok(run.reviewActivity.activityEndedAt);
 });

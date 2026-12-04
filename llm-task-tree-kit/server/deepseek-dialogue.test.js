@@ -9,20 +9,21 @@ import { createSharedAgentRuntime } from './shared-agent-worker.js';
 import { createDirectNodeWorkspace } from './direct-node-workspace.js';
 import { dialogueWithCompletionReceipt } from './dialogue-state.js';
 import { dialogueMarkdown } from './dialogue-actions.js';
+import {readRequestText} from './test-request-body.js';
 
 test('HTTP compaction response continues through real tool execution, Git acceptance and readable export',async t=>{
-  const cwd=await mkdtemp(path.join(os.tmpdir(),'compaction-delivery-http-')),codexHome=path.join(cwd,'home');await mkdir(codexHome);
+  const cwd=await mkdtemp(path.join(os.tmpdir(),'compaction-delivery-http-')),codexHome=cwd+'-home';await mkdir(codexHome);
   const messages=[{role:'user',content:'请实际创建 result.txt'}];
   const requests=[];let pid;
   const server=http.createServer(async(req,res)=>{
-    let text='';for await(const chunk of req)text+=chunk;const body=JSON.parse(text);requests.push(body);
+    const text=await readRequestText(req);const body=JSON.parse(text);requests.push(body);
     const message=requests.length===1?{content:'<analysis>这是当前的压缩请求。</analysis>\n<summary>当前工作：待写文件。可选下一步：创建 result.txt。</summary>'}:
       requests.length===2?{tool_calls:[{id:'write',type:'function',function:{name:'exec_command',arguments:JSON.stringify({command:`${JSON.stringify(process.execPath)} -e "require('fs').writeFileSync('result.txt','实际产物')"`})}}]}:
       requests.length===3?{content:'已创建 result.txt。'}:{tool_calls:[{id:'review',type:'function',function:{name:'completion_review_submit',arguments:JSON.stringify({verdict:'pass',reason:'实际文件内容正确',evidence:['result.txt 读回为实际产物'],dependencyScope:{complete:false,files:[]}})}}]};
     res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}]}));
   });
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
-  t.after(async()=>{await new Promise(r=>server.close(r));if(pid)try{process.kill(pid,'SIGTERM');}catch{}await rm(cwd,{recursive:true,force:true});});
+  t.after(async()=>{await new Promise(r=>server.close(r));if(pid)try{process.kill(pid,'SIGTERM');}catch{}await rm(cwd,{recursive:true,force:true});await rm(codexHome,{recursive:true,force:true});});
   const environment={CODEX_HOME:codexHome,MODEL_AGENT_MAIN_BASE_URL:`http://127.0.0.1:${server.address().port}`,MODEL_AGENT_MAIN_API_KEY:'test',MODEL_AGENT_MAIN_MODEL:'test'};
   const executor=createDirectNodeWorkspace({projectRoot:cwd,reviewTurn:async options=>{
     assert.equal(await readFile(path.join(options.cwd,'result.txt'),'utf8'),'实际产物');
@@ -45,10 +46,10 @@ test('HTTP compaction response continues through real tool execution, Git accept
 test('actual HTTP model consumer retrieves old narration through the real shared worker without polluting raw dialogue',async t=>{
   const cwd=await mkdtemp(path.join(os.tmpdir(),'history-model-http-')),codexHome=path.join(cwd,'home');await mkdir(codexHome);
   const messages=[{role:'user',content:'讨论导出'}, {role:'assistant',content:'历史专属约定：CSV 使用 UTF-8，保留中文和所有空格。'},
-    {role:'user',content:'可以'}, {role:'assistant',content:'另一话题'}, {role:'user',content:'回忆 CSV 编码约定'}];
+    {role:'user',content:'接下来讨论筛选'}, {role:'assistant',content:'另一话题'}, {role:'user',content:'继续处理待办'}];
   const requests=[];let pid;
   const server=http.createServer(async(req,res)=>{
-    let text='';for await(const chunk of req)text+=chunk;const body=JSON.parse(text);requests.push(body);
+    const text=await readRequestText(req);const body=JSON.parse(text);requests.push(body);
     const message=requests.length===1?{tool_calls:[{id:'history',type:'function',function:{name:'history_search',arguments:'{"query":"CSV 编码 UTF-8"}'}}]}:{content:'CSV 使用 UTF-8，保留中文和空格。'};
     res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}]}));
   });
@@ -73,7 +74,7 @@ test('provider-native workers resume and fork full saved dialogue without reusin
   await writeFile(path.join(cwd,'marker.txt'),'tool-only-sentinel');
   const requests=[];
   const server=http.createServer(async(req,res)=>{
-    let s='';for await(const chunk of req)s+=chunk;const body=JSON.parse(s);requests.push(body);
+    const s=await readRequestText(req);const body=JSON.parse(s);requests.push(body);
     const message=requests.length===1
       ? {content:'先读取文件',tool_calls:[{id:'read1',type:'function',function:{name:'read_file',arguments:'{"path":"marker.txt"}'}}]}
       : {content:requests.length===2?'first answer':requests.length===6?'{"tool":"search","query":"transient"}':'continued answer'};
@@ -91,11 +92,11 @@ test('provider-native workers resume and fork full saved dialogue without reusin
   const second=await startDeepSeekTurn({...options,prompt:'second user',threadId:first.threadId});
   assert.equal(second.status,'completed',JSON.stringify(second.error));
   const history=requests[2].messages.filter(m=>m.role!=='system');
-  assert.deepEqual(history,[{role:'user',content:'first user'},{role:'assistant',content:'first answer'},{role:'user',content:'second user'}]);
+  assert.deepEqual(history,[{role:'user',content:'first user'},{role:'assistant',content:'先读取文件'},{role:'assistant',content:'first answer'},{role:'user',content:'second user'}]);
   const fork=await startDeepSeekTurn({...options,prompt:'fork user',forkThreadId:first.threadId});
   assert.equal(fork.status,'completed',JSON.stringify(fork.error));assert.notEqual(fork.threadId,first.threadId);
   assert.ok(requests[3].messages.some(m=>m.role==='user'&&m.content==='second user'));
-  assert.equal(requests[3].messages.at(-1).content,'fork user');
+  assert.equal(requests[3].messages.findLast(message=>message.role==='user'&&!message.content.startsWith('【目标续进核对】')).content,'fork user');
   const isolated=await startDeepSeekTurn({...options,prompt:'real question',messages:[{role:'user',content:'TOOL_RESULT search with transient retrieved context'},{role:'user',content:'real question'}],dialogueContext:[{role:'user',content:'real question'}]});
   assert.equal(isolated.status,'completed',JSON.stringify(isolated.error));
   const actual=JSON.parse(await readFile(path.join(codexHome,'task-tree-dialogues',isolated.threadId+'.json'),'utf8'));
@@ -111,7 +112,7 @@ test('HTTP gateway and shared-worker restart preserve full dialogue and reuse it
   const codexHome = path.join(cwd, 'codex'); await mkdir(codexHome);
   const requests = []; let modelRounds = 0, writes = 0, pid;
   const server = http.createServer(async (req, res) => {
-    let text = ''; for await (const chunk of req) text += chunk;
+    const text=await readRequestText(req);
     const body = JSON.parse(text); requests.push(body);
     const message = body.messages[0]?.content?.includes('只生成中文交接摘要') ? { content: '目标：保留完整对话；已经成功保存的序号不得重复；下一步继续未完成序号。' }
       : ++modelRounds <= 50 ? { content: null, tool_calls: [{ id: `write-${modelRounds}`, type: 'function', function: { name: 'save_item', arguments: JSON.stringify({ index: modelRounds }) } }] }

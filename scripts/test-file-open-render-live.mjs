@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {createRequire} from 'node:module';
+import {findChromium} from '../llm-task-tree-kit/server/graph-render.js';
+const root='/Users/pku1727/Desktop/ide/前端设计与排版';
+const url='http://127.0.0.1:5505/api/file?path=design-research%2Freuse-kit%2Findex.html';
+const files=['task-tree.md','design-research/reuse-kit/index.html','design-research/reuse-kit/gallery.css','design-research/reuse-kit/gallery.js'];
+const hashes=async()=>Object.fromEntries(await Promise.all(files.map(async p=>[p,createHash('sha256').update(await readFile(root+'/'+p)).digest('hex')])));
+const before=await hashes();
+const {chromium}=createRequire(import.meta.url)('/Users/pku1727/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const browser=await chromium.launch({headless:true,executablePath:findChromium()});
+try{
+ const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[],responses=[];
+ page.on('pageerror',e=>errors.push(e.message));page.on('response',r=>{if(/gallery\.(css|js)/.test(r.url()))responses.push({url:r.url(),status:r.status()});});
+ const response=await page.goto(url,{waitUntil:'networkidle'});
+ assert.match(response.headers()['content-type'],/^text\/html/);assert.match(page.url(),/\/api\/artifact\/design-research\/reuse-kit\/index.html$/);
+ assert.match(await page.title(),/页面复用库/);assert.ok(await page.locator('h1').isVisible());
+ assert.ok(await page.locator('h1').evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>32),'stylesheet applied');
+ await page.locator('[data-filter="marketing"]').click();assert.equal(await page.locator('[data-filter="marketing"]').getAttribute('aria-pressed'),'true');
+ assert.equal(await page.locator('article.specimen:visible').count(),1,'gallery filtering is executed by external JS');
+ const image=page.locator('.local-preview img').first();await image.scrollIntoViewIfNeeded();await image.evaluate(img=>img.decode());
+ await page.locator('[data-filter="all"]').click();assert.equal(await page.locator('article.specimen:visible').count(),3);
+ assert.equal(responses.length,2);assert.ok(responses.every(x=>x.status===200));assert.deepEqual(errors,[]);
+ await page.evaluate(()=>scrollTo(0,0));
+ const dir='docs/model-output-media-20261115';await mkdir(dir,{recursive:true});await page.screenshot({path:dir+'/file-open-5505.png'});
+ assert.deepEqual(await hashes(),before);
+ const result={inputUrl:url,renderedUrl:page.url(),title:await page.title(),contentType:response.headers()['content-type'],stylesApplied:true,externalJsInteraction:true,imageDecoded:true,responses,errors,projectFilesUnchanged:true};
+ await writeFile(dir+'/file-open-5505.json',JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));
+}finally{await browser.close();}

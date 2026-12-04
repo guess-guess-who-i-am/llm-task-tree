@@ -80,3 +80,44 @@ test('renderer-added empty edge metadata is harmless, but a changed endpoint rem
   assert.equal(mergeIndependentTreeFields(withEdge,
     rendered.replace('Endpoints: ROOT, A', 'Endpoints: ROOT, B'), result), null);
 });
+
+const runId='3788ec84-c00e-41df-8cac-54ac24fa1032';
+const executionId=`P_${runId.replaceAll('-','')}`;
+const executionFile=`trees/parallel-${runId}.md`;
+const pending='本分支已实施并整合，待整体最终验收。';
+const failed='本轮未获验收，失败原因与保留成果见并行运行窗口。';
+const executionBase=base.replaceAll('ROOT',executionId).replaceAll('## A -',`## ${executionId}_a -`)
+  .replaceAll('## B -',`## ${executionId}_b -`);
+
+test('generated execution receipts keep the live host state while merging independent business fields',()=>{
+ const initial=patch(executionBase,executionId+'_a',{Completion:'未开始',CurrentResult:'宿主正在推进本分支，尚未交付。'});
+ const live=patch(initial,executionId+'_a',{Completion:'需重做',CurrentResult:failed});
+ const branch=patch(patch(initial,executionId+'_a',{Completion:'进行中',CurrentResult:pending}),executionId+'_b',{Problem:'新需求保留'});
+ const merged=mergeIndependentTreeFields(initial,live,branch,{file:executionFile});
+ assert.equal(merged,patch(live,executionId+'_b',{Problem:'新需求保留'}));
+ assert.equal(mergeIndependentTreeFields(initial,live,branch),null,'ordinary semantic trees keep competing values unresolved');
+});
+
+test('a stale execution receipt cannot regress the unchanged live state',()=>{
+ const live=patch(executionBase,executionId+'_a',{Completion:'需重做',CurrentResult:failed});
+ const stale=patch(live,executionId+'_a',{Completion:'进行中',CurrentResult:pending});
+ assert.equal(mergeIndependentTreeFields(live,live,stale,{file:executionFile}),live);
+});
+
+test('two separately added execution indexes merge without inventing a Git ancestor',()=>{
+ const live=patch(executionBase,executionId+'_a',{Completion:'需重做',CurrentResult:failed});
+ const stale=patch(live,executionId+'_a',{Completion:'进行中',CurrentResult:pending});
+ assert.equal(mergeIndependentTreeFields(null,live,stale,{file:executionFile}),live);
+ assert.equal(mergeIndependentTreeFields(null,live,patch(stale,executionId+'_b',{Problem:'different business requirement'}),{file:executionFile}),null);
+ assert.equal(mergeIndependentTreeFields(null,live,stale),null);
+});
+
+test('generated-path detection never swallows authored results or another run identity',()=>{
+ const initial=patch(executionBase,executionId+'_a',{Completion:'进行中',CurrentResult:pending});
+ const live=patch(initial,executionId+'_a',{Completion:'需重做',CurrentResult:failed});
+ const authored=patch(initial,executionId+'_a',{CurrentResult:'实测准确率下降，必须保留这项业务结论。'});
+ assert.equal(mergeIndependentTreeFields(initial,live,authored,{file:executionFile}),null);
+ const branch=patch(initial,executionId+'_a',{CurrentResult:'本分支已实施并通过适用验收。'});
+ assert.equal(mergeIndependentTreeFields(initial,live,branch,{file:'task-tree.md'}),null);
+ assert.equal(mergeIndependentTreeFields(initial,live,branch,{file:executionFile.replace(runId,'11111111-1111-1111-1111-111111111111')}),null);
+});

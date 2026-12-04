@@ -1,0 +1,658 @@
+{
+  "samples": [
+    {
+      "checkedAt": "2026-10-08T13:58:12.844Z",
+      "results": [
+        {
+          "host": "https://api.yujianwudi.top",
+          "website": {
+            "status": 301,
+            "location": "https://yujianwudi.top/",
+            "contentType": "text/html"
+          },
+          "status": "failed",
+          "totalMs": 26895,
+          "timing": {
+            "startedAt": "2026-10-08T13:57:47.222Z",
+            "requestMs": null,
+            "totalMs": 25003,
+            "provider": "deepseek",
+            "rounds": [
+              {
+                "round": 1,
+                "startedAt": "2026-10-08T13:57:47.223Z",
+                "requestMs": null,
+                "streamMs": null,
+                "totalMs": 25002,
+                "toolCalls": 0,
+                "requestBytes": 236,
+                "model": "deepseek-v4.1-flash",
+                "attempts": [
+                  {
+                    "attempt": 1,
+                    "startedAt": "2026-10-08T13:57:47.223Z",
+                    "status": null,
+                    "requestMs": 25002,
+                    "responseHeaders": {},
+                    "errorCode": "20"
+                  }
+                ]
+              }
+            ],
+            "tools": [],
+            "runtimeMs": 1,
+            "workerPid": null,
+            "hooks": [
+              {
+                "event": "SessionStart",
+                "toolCallId": null,
+                "durationMs": 0
+              },
+              {
+                "event": "UserPromptSubmit",
+                "toolCallId": null,
+                "durationMs": 0
+              }
+            ]
+          },
+          "providerStatus": null,
+          "errorCategory": "local deadline",
+          "answer": null
+        },
+        {
+          "host": "https://yujianwudi.top",
+          "website": {
+            "status": 200,
+            "location": null,
+            "contentType": "text/html; charset=utf-8"
+          },
+          "status": "failed",
+          "totalMs": 27505,
+          "timing": {
+            "startedAt": "2026-10-08T13:57:47.840Z",
+            "requestMs": null,
+            "totalMs": 25001,
+            "provider": "deepseek",
+            "rounds": [
+              {
+                "round": 1,
+                "startedAt": "2026-10-08T13:57:47.840Z",
+                "requestMs": null,
+                "streamMs": null,
+                "totalMs": 25001,
+                "toolCalls": 0,
+                "requestBytes": 236,
+                "model": "deepseek-v4.1-flash",
+                "attempts": [
+                  {
+                    "attempt": 1,
+                    "startedAt": "2026-10-08T13:57:47.840Z",
+                    "status": null,
+                    "requestMs": 25001,
+                    "responseHeaders": {},
+                    "errorCode": "20"
+                  }
+                ]
+              }
+            ],
+            "tools": [],
+            "runtimeMs": 0,
+            "workerPid": null,
+            "hooks": [
+              {
+                "event": "SessionStart",
+                "toolCallId": null,
+                "durationMs": 0
+              },
+              {
+                "event": "UserPromptSubmit",
+                "toolCallId": null,
+                "durationMs": 0
+              }
+            ]
+          },
+          "providerStatus": null,
+          "errorCategory": "local deadline",
+          "answer": null
+        },
+        {
+          "host": "https://yujianwudi.net",
+          "website": {
+            "status": 301,
+            "location": "https://yujianwudi.top/",
+            "contentType": "text/html"
+          },
+          "status": "failed",
+          "totalMs": 26202,
+          "timing": {
+            "startedAt": "2026-10-08T13:57:46.535Z",
+            "requestMs": null,
+            "totalMs": 25004,
+            "provider": "deepseek",
+            "rounds": [
+              {
+                "round": 1,
+                "startedAt": "2026-10-08T13:57:46.536Z",
+                "requestMs": null,
+                "streamMs": null,
+                "totalMs": 25003,
+                "toolCalls": 0,
+                "requestBytes": 236,
+                "model": "deepseek-v4.1-flash",
+                "attempts": [
+                  {
+                    "attempt": 1,
+                    "startedAt": "2026-10-08T13:57:46.536Z",
+                    "status": null,
+                    "requestMs": 25003,
+                    "responseHeaders": {},
+                    "errorCode": "20"
+                  }
+                ]
+              }
+            ],
+            "tools": [],
+            "runtimeMs": 0,
+            "workerPid": null,
+            "hooks": [
+              {
+                "event": "SessionStart",
+                "toolCallId": null,
+                "durationMs": 0
+              },
+              {
+                "event": "UserPromptSubmit",
+                "toolCallId": null,
+                "durationMs": 0
+              }
+            ]
+          },
+          "providerStatus": null,
+          "errorCategory": "local deadline",
+          "answer": null
+        }
+      ]
+    },
+    {
+      "checkedAt": "2026-10-08T13:59:50.025Z",
+      "results": [
+        {
+          "host": "https://api.yujianwudi.top",
+          "website": {
+            "status": 301,
+            "location": "https://yujianwudi.top/",
+            "contentType": "text/html"
+          },
+          "routes": [
+            {
+              "route": "/v1/models",
+              "status": 200,
+              "location": null,
+              "contentType": "application/json; charset=utf-8",
+              "hasModel": true,
+              "durationMs": 857
+            },
+            {
+              "route": "/chat/completions",
+              "status": 301,
+              "location": "https://yujianwudi.top/",
+              "contentType": "text/html",
+              "hasModel": false,
+              "durationMs": 890
+            }
+          ],
+          "status": "failed",
+          "totalMs": 26729,
+          "timing": {
+            "startedAt": "2026-10-08T13:59:22.228Z",
+            "requestMs": null,
+            "totalMs": 25004,
+            "provider": "deepseek",
+            "rounds": [
+              {
+                "round": 1,
+                "startedAt": "2026-10-08T13:59:22.230Z",
+                "requestMs": null,
+                "streamMs": null,
+                "totalMs": 25002,
+                "toolCalls": 0,
+                "requestBytes": 236,
+                "model": "deepseek-v4.1-flash",
+                "attempts": [
+                  {
+                    "attempt": 1,
+                    "startedAt": "2026-10-08T13:59:22.230Z",
+                    "status": null,
+                    "requestMs": 25002,
+                    "responseHeaders": {},
+                    "errorCode": "20"
+                  }
+                ]
+              }
+            ],
+            "tools": [],
+            "runtimeMs": 0,
+            "workerPid": null,
+            "hooks": [
+              {
+                "event": "SessionStart",
+                "toolCallId": null,
+                "durationMs": 0
+              },
+              {
+                "event": "UserPromptSubmit",
+                "toolCallId": null,
+                "durationMs": 0
+              }
+            ]
+          },
+          "providerStatus": null,
+          "errorCategory": "local deadline",
+          "answer": null
+        },
+        {
+          "host": "https://yujianwudi.top",
+          "website": {
+            "status": 200,
+            "location": null,
+            "contentType": "text/html; charset=utf-8"
+          },
+          "routes": [
+            {
+              "route": "/v1/models",
+              "status": 200,
+              "location": null,
+              "contentType": "application/json; charset=utf-8",
+              "hasModel": true,
+              "durationMs": 1255
+            },
+            {
+              "route": "/chat/completions",
+              "status": 200,
+              "location": null,
+              "contentType": "text/html; charset=utf-8",
+              "hasModel": false,
+              "durationMs": 2662
+            }
+          ],
+          "status": "failed",
+          "totalMs": 28634,
+          "timing": {
+            "startedAt": "2026-10-08T13:59:24.139Z",
+            "requestMs": null,
+            "totalMs": 25003,
+            "provider": "deepseek",
+            "rounds": [
+              {
+                "round": 1,
+                "startedAt": "2026-10-08T13:59:24.139Z",
+                "requestMs": null,
+                "streamMs": null,
+                "totalMs": 25003,
+                "toolCalls": 0,
+                "requestBytes": 236,
+                "model": "deepseek-v4.1-flash",
+                "attempts": [
+                  {
+                    "attempt": 1,
+                    "startedAt": "2026-10-08T13:59:24.139Z",
+                    "status": null,
+                    "requestMs": 25003,
+                    "responseHeaders": {},
+                    "errorCode": "20"
+                  }
+                ]
+              }
+            ],
+            "tools": [],
+            "runtimeMs": 0,
+            "workerPid": null,
+            "hooks": [
+              {
+                "event": "SessionStart",
+                "toolCallId": null,
+                "durationMs": 0
+              },
+              {
+                "event": "UserPromptSubmit",
+                "toolCallId": null,
+                "durationMs": 0
+              }
+            ]
+          },
+          "providerStatus": null,
+          "errorCategory": "local deadline",
+          "answer": null
+        },
+        {
+          "host": "https://yujianwudi.net",
+          "website": {
+            "status": 301,
+            "location": "https://yujianwudi.top/",
+            "contentType": "text/html"
+          },
+          "routes": [
+            {
+              "route": "/v1/models",
+              "status": 200,
+              "location": null,
+              "contentType": "application/json; charset=utf-8",
+              "hasModel": true,
+              "durationMs": 772
+            },
+            {
+              "route": "/chat/completions",
+              "status": 301,
+              "location": "https://yujianwudi.top/",
+              "contentType": "text/html",
+              "hasModel": false,
+              "durationMs": 2240
+            }
+          ],
+          "status": "failed",
+          "totalMs": 29512,
+          "timing": {
+            "startedAt": "2026-10-08T13:59:25.020Z",
+            "requestMs": null,
+            "totalMs": 25002,
+            "provider": "deepseek",
+            "rounds": [
+              {
+                "round": 1,
+                "startedAt": "2026-10-08T13:59:25.020Z",
+                "requestMs": null,
+                "streamMs": null,
+                "totalMs": 25002,
+                "toolCalls": 0,
+                "requestBytes": 236,
+                "model": "deepseek-v4.1-flash",
+                "attempts": [
+                  {
+                    "attempt": 1,
+                    "startedAt": "2026-10-08T13:59:25.020Z",
+                    "status": null,
+                    "requestMs": 25002,
+                    "responseHeaders": {},
+                    "errorCode": "20"
+                  }
+                ]
+              }
+            ],
+            "tools": [],
+            "runtimeMs": 0,
+            "workerPid": null,
+            "hooks": [
+              {
+                "event": "SessionStart",
+                "toolCallId": null,
+                "durationMs": 0
+              },
+              {
+                "event": "UserPromptSubmit",
+                "toolCallId": null,
+                "durationMs": 0
+              }
+            ]
+          },
+          "providerStatus": null,
+          "errorCategory": "local deadline",
+          "answer": null
+        }
+      ]
+    },
+    {
+      "checkedAt": "2026-10-08T14:05:08.976Z",
+      "reusedRouteMetadata": true,
+      "results": [
+        {
+          "host": "https://api.yujianwudi.top",
+          "website": {
+            "status": 301,
+            "location": "https://yujianwudi.top/",
+            "contentType": "text/html"
+          },
+          "routes": [
+            {
+              "route": "/v1/models",
+              "status": 200,
+              "location": null,
+              "contentType": "application/json; charset=utf-8",
+              "hasModel": true,
+              "durationMs": 857
+            },
+            {
+              "route": "/chat/completions",
+              "status": 301,
+              "location": "https://yujianwudi.top/",
+              "contentType": "text/html",
+              "hasModel": false,
+              "durationMs": 890
+            }
+          ],
+          "status": "completed",
+          "totalMs": 7684,
+          "timing": {
+            "startedAt": "2026-10-08T14:05:01.304Z",
+            "requestMs": 5374,
+            "totalMs": 7671,
+            "provider": "deepseek",
+            "rounds": [
+              {
+                "round": 1,
+                "startedAt": "2026-10-08T14:05:01.304Z",
+                "requestMs": 5374,
+                "streamMs": 2297,
+                "totalMs": 7671,
+                "toolCalls": 0,
+                "requestBytes": 236,
+                "model": "deepseek-v4.1-flash",
+                "attempts": [
+                  {
+                    "attempt": 1,
+                    "endpoint": "https://api.yujianwudi.top/v1",
+                    "startedAt": "2026-10-08T14:05:01.304Z",
+                    "status": 200,
+                    "requestMs": 5374,
+                    "responseHeaders": {
+                      "server": "nginx"
+                    }
+                  }
+                ],
+                "finishReason": "stop"
+              }
+            ],
+            "tools": [],
+            "runtimeMs": 0,
+            "workerPid": null,
+            "hooks": [
+              {
+                "event": "SessionStart",
+                "toolCallId": null,
+                "durationMs": 0
+              },
+              {
+                "event": "UserPromptSubmit",
+                "toolCallId": null,
+                "durationMs": 0
+              },
+              {
+                "event": "Stop",
+                "toolCallId": null,
+                "durationMs": 0
+              }
+            ]
+          },
+          "providerStatus": null,
+          "errorCategory": null,
+          "answer": "你好"
+        },
+        {
+          "host": "https://yujianwudi.top",
+          "website": {
+            "status": 200,
+            "location": null,
+            "contentType": "text/html; charset=utf-8"
+          },
+          "routes": [
+            {
+              "route": "/v1/models",
+              "status": 200,
+              "location": null,
+              "contentType": "application/json; charset=utf-8",
+              "hasModel": true,
+              "durationMs": 1255
+            },
+            {
+              "route": "/chat/completions",
+              "status": 200,
+              "location": null,
+              "contentType": "text/html; charset=utf-8",
+              "hasModel": false,
+              "durationMs": 2662
+            }
+          ],
+          "status": "completed",
+          "totalMs": 7676,
+          "timing": {
+            "startedAt": "2026-10-08T14:05:01.292Z",
+            "requestMs": 6188,
+            "totalMs": 7675,
+            "provider": "deepseek",
+            "rounds": [
+              {
+                "round": 1,
+                "startedAt": "2026-10-08T14:05:01.293Z",
+                "requestMs": 6187,
+                "streamMs": 1487,
+                "totalMs": 7674,
+                "toolCalls": 0,
+                "requestBytes": 236,
+                "model": "deepseek-v4.1-flash",
+                "attempts": [
+                  {
+                    "attempt": 1,
+                    "endpoint": "https://yujianwudi.top/v1",
+                    "startedAt": "2026-10-08T14:05:01.293Z",
+                    "status": 200,
+                    "requestMs": 6187,
+                    "responseHeaders": {
+                      "server": "cloudflare",
+                      "cf-ray": "a475b2b918be1360-LAX"
+                    }
+                  }
+                ],
+                "finishReason": "stop"
+              }
+            ],
+            "tools": [],
+            "runtimeMs": 0,
+            "workerPid": null,
+            "hooks": [
+              {
+                "event": "SessionStart",
+                "toolCallId": null,
+                "durationMs": 0
+              },
+              {
+                "event": "UserPromptSubmit",
+                "toolCallId": null,
+                "durationMs": 0
+              },
+              {
+                "event": "Stop",
+                "toolCallId": null,
+                "durationMs": 0
+              }
+            ]
+          },
+          "providerStatus": null,
+          "errorCategory": null,
+          "answer": "你好"
+        },
+        {
+          "host": "https://yujianwudi.net",
+          "website": {
+            "status": 301,
+            "location": "https://yujianwudi.top/",
+            "contentType": "text/html"
+          },
+          "routes": [
+            {
+              "route": "/v1/models",
+              "status": 200,
+              "location": null,
+              "contentType": "application/json; charset=utf-8",
+              "hasModel": true,
+              "durationMs": 772
+            },
+            {
+              "route": "/chat/completions",
+              "status": 301,
+              "location": "https://yujianwudi.top/",
+              "contentType": "text/html",
+              "hasModel": false,
+              "durationMs": 2240
+            }
+          ],
+          "status": "completed",
+          "totalMs": 7587,
+          "timing": {
+            "startedAt": "2026-10-08T14:05:01.300Z",
+            "requestMs": 6228,
+            "totalMs": 7578,
+            "provider": "deepseek",
+            "rounds": [
+              {
+                "round": 1,
+                "startedAt": "2026-10-08T14:05:01.300Z",
+                "requestMs": 6228,
+                "streamMs": 1350,
+                "totalMs": 7578,
+                "toolCalls": 0,
+                "requestBytes": 236,
+                "model": "deepseek-v4.1-flash",
+                "attempts": [
+                  {
+                    "attempt": 1,
+                    "endpoint": "https://yujianwudi.net/v1",
+                    "startedAt": "2026-10-08T14:05:01.300Z",
+                    "status": 200,
+                    "requestMs": 6228,
+                    "responseHeaders": {
+                      "server": "cloudflare",
+                      "cf-ray": "a475b2b91c8aa591-LAX"
+                    }
+                  }
+                ],
+                "finishReason": "stop"
+              }
+            ],
+            "tools": [],
+            "runtimeMs": 0,
+            "workerPid": null,
+            "hooks": [
+              {
+                "event": "SessionStart",
+                "toolCallId": null,
+                "durationMs": 0
+              },
+              {
+                "event": "UserPromptSubmit",
+                "toolCallId": null,
+                "durationMs": 0
+              },
+              {
+                "event": "Stop",
+                "toolCallId": null,
+                "durationMs": 0
+              }
+            ]
+          },
+          "providerStatus": null,
+          "errorCategory": null,
+          "answer": "你好"
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,12 @@
 import {parseTreeNodeFields} from './tree-quality.js';
 import {readFile, readdir} from 'node:fs/promises';
 import path from 'node:path';
+import {createHash} from 'node:crypto';
+
+export const TREE_RESTRUCTURE_PROPERTIES = {
+  deleteNodeIds:{type:'array',minItems:1,uniqueItems:true,items:{type:'string',minLength:1},description:'用户授权重构时，明确列出完整 markdown 删除的旧节点 ID；与 expectedSha256 一起传，不能删除当前焦点或执行链节点。'},
+  expectedSha256:{type:'string',pattern:'^[a-f0-9]{64}$',description:'task_tree_read 返回的 sha256；重构时在写入队列内核对最新版本，过期须重新读取并合并。'}
+};
 
 const treePath = file => file === 'task-tree.md' || /^(subtrees|trees)\/(?:[^/]+\/)*[^/]+\.md$/.test(file);
 const relativePath = value => String(value || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
@@ -61,12 +67,33 @@ export function assertRenderableTree(markdown) {
   for(const match of String(markdown).split(/^# Edges\s*$/m)[1]?.matchAll(/^##\s+(\S+)/gm)||[]) if(!/^E[A-Za-z0-9_-]*$/.test(match[1])) throw new Error('界面的边 ID 必须以 E 开头，仅含字母、数字、下划线或横线');
 }
 
-export function assertMainTreeWrite(current, next) {
+export function assertMainTreeWrite(current, next, {deleteNodeIds,expectedSha256,subtree=false} = {}) {
   assertRenderableTree(next);
-  if (/^# .*Subtree\b|^>\s*Fold root:/mi.test(next)) {
+  if (!subtree && /^# .*Subtree\b|^>\s*Fold root:/mi.test(next)) {
     throw new Error('这是子树内容，不能覆盖主树。请调用 task_tree_subtree(action="write", path="subtrees/<节点>-subtree.md", foldRoot="<节点>", markdown=子树正文)。');
   }
   const ids = new Set(parseTreeNodeFields(next).map(n=>n.id));
   const missing = parseTreeNodeFields(current).filter(n=>!ids.has(n.id)).map(n=>n.id);
-  if (missing.length) throw new Error(`整树写入会丢失原节点 ${missing.join('、')}，已拒绝。展开子树使用 task_tree_subtree；更新节点使用 nodeId+fields；删除节点请使用界面中的明确删除操作。`);
+  if(deleteNodeIds!==undefined||expectedSha256!==undefined){
+    if(!Array.isArray(deleteNodeIds)||!deleteNodeIds.length||deleteNodeIds.some(id=>typeof id!=='string'||!id.trim())
+      ||new Set(deleteNodeIds).size!==deleteNodeIds.length||!/^[a-f0-9]{64}$/.test(expectedSha256||''))
+      throw new Error('结构重构需非空且无重复的 deleteNodeIds 和最新树的 expectedSha256');
+    if(createHash('sha256').update(current).digest('hex')!==expectedSha256)
+      throw Object.assign(new Error('任务树版本已更新；请重新读取最新树并合并，不能覆盖其它修改'),{code:'TREE_VERSION_CONFLICT',statusCode:409});
+    if(deleteNodeIds.length!==missing.length||missing.some(id=>!deleteNodeIds.includes(id)))
+      throw new Error('deleteNodeIds 与实际删除的旧节点不匹配；请精确声明全部删除节点');
+    const state=String(current).split(/^# GraphState\s*$/m)[1]?.split(/^# /m)[0]||'';
+    const focused=[...state.matchAll(/^- (?:Current|Next|Chain|ChainForceNext):\s*([^\r\n]*)/gm)]
+      .flatMap(match=>match[1].split(/[\s,，]+/)).filter(Boolean);
+    if(missing.some(id=>focused.includes(id)))throw new Error('不能删除用户当前焦点或执行链节点；请先由用户调整焦点或保留该节点');
+    const parsed=parseTreeNodeFields(next);
+    if(!parsed.length||parsed.length!==ids.size||!/^# GraphState\s*$/m.test(next)||!/^# Edges\s*$/m.test(next))
+      throw new Error('重构结果须包含唯一节点、GraphState 和 Edges');
+    for(const match of String(next).split(/^# Edges\s*$/m)[1].matchAll(/^- Endpoints:\s*([^\r\n]*)/gm)){
+      const endpoints=match[1].split(',').map(id=>id.trim());
+      if(endpoints.length!==2||endpoints.some(id=>!ids.has(id)))throw new Error(`重构后的边引用无效：${match[1]}`);
+    }
+    return;
+  }
+  if (missing.length) throw new Error(`整树写入会丢失原节点 ${missing.join('、')}，已拒绝。展开子树使用 task_tree_subtree；更新节点使用 nodeId+fields；用户授权重构删除时请精确传 deleteNodeIds 和 task_tree_read 的 expectedSha256。`);
 }

@@ -13,3 +13,8 @@
 
 - [step.json](./step.json)
 - [prompts/01.zh.md](./prompts/01.zh.md)
+
+
+## 面向人的问题与解决思路
+
+上层节点保留必要背景、问题、因果理由、评价标准和结论，重要解释在节点内；操作细节留在底层。51项定向与运行时检查通过；真实GPT试写受模型通道阻碍，质量收益未证。部署与测试依据：docs/tree-reasoning-writing-20261116/report.zh.md。

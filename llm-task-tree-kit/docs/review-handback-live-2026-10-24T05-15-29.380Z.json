@@ -1,0 +1,126 @@
+{
+  "ok": true,
+  "reviews": 2,
+  "repairs": 1,
+  "artifact": "export default () => 42;\n",
+  "review": {
+    "dependencyScope": {
+      "complete": true,
+      "files": [
+        "result.mjs",
+        "task-tree.md"
+      ]
+    },
+    "evidence": [
+      "result.mjs 内容为 `export default () => 42;`",
+      "node -e 独立导入并调用默认导出，输出 `number 42 false`",
+      "ROOT 节点 CurrentResult 与实际交付一致"
+    ],
+    "reason": "实际读取 result.mjs 为 `export default () => 42;`，并在只读沙箱独立运行 node 导入并调用，输出 `number 42 false`，确认默认导出为同步函数、返回数值 42 且非 Promise。",
+    "treeState": {
+      "reason": "ROOT 节点 CurrentResult 与真实产物及验证结论一致",
+      "status": "consistent"
+    },
+    "verdict": "pass",
+    "delivery": {
+      "output": "修复完成：result.mjs 由 `export default () => 0;` 改为返回 42。独立运行验证输出 `number 42 false`，确认默认导出同步函数返回数值 42、非 Promise。ROOT 节点 CurrentResult 已同步更新（旧值“候选已交付…” → 新值含验证结论）。未引入依赖或服务。本轮回交修复完成，最终判定留给只读验收者。"
+    }
+  },
+  "wallMs": 101675.658417,
+  "fixture": "/var/folders/q1/fjylgh7x6cx04ljtdp550ls40000gn/T/review-handback-live-pIoEcY",
+  "events": [
+    {
+      "event": "tool/completed",
+      "tool": "task_tree_node"
+    },
+    {
+      "event": "model/round-completed",
+      "round": 1
+    },
+    {
+      "event": "tool/completed",
+      "tool": "read_file"
+    },
+    {
+      "event": "model/round-completed",
+      "round": 2
+    },
+    {
+      "event": "tool/completed",
+      "tool": "completion_review_verify"
+    },
+    {
+      "event": "model/round-completed",
+      "round": 3
+    },
+    {
+      "event": "model/round-completed",
+      "round": 1
+    },
+    {
+      "event": "tool/completed",
+      "tool": "task_tree_continue_single"
+    },
+    {
+      "event": "model/round-completed",
+      "round": 2
+    },
+    {
+      "event": "tool/completed",
+      "tool": "read_file"
+    },
+    {
+      "event": "model/round-completed",
+      "round": 3
+    },
+    {
+      "event": "tool/completed",
+      "tool": "exec_command"
+    },
+    {
+      "event": "model/round-completed",
+      "round": 4
+    },
+    {
+      "event": "tool/completed",
+      "tool": "task_tree_write"
+    },
+    {
+      "event": "model/round-completed",
+      "round": 5
+    },
+    {
+      "event": "tool/completed",
+      "tool": "task_tree_write"
+    },
+    {
+      "event": "model/round-completed",
+      "round": 6
+    },
+    {
+      "event": "tool/completed",
+      "tool": "task_tree_node"
+    },
+    {
+      "event": "model/round-completed",
+      "round": 1
+    },
+    {
+      "event": "tool/completed",
+      "tool": "read_file"
+    },
+    {
+      "event": "model/round-completed",
+      "round": 2
+    },
+    {
+      "event": "tool/completed",
+      "tool": "completion_review_verify"
+    },
+    {
+      "event": "model/round-completed",
+      "round": 3
+    }
+  ],
+  "limitation": "单个真实模型窄样本，不代表大型任务性能或产品已完成；诊断探针最多等待240秒，不是任务总时限。"
+}

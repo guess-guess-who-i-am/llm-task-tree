@@ -221,8 +221,8 @@ function retryDelay(ms, signal) {
 // duplicate output. Remote inference/billing is not guaranteed exactly-once.
 async function requestModel(baseUrls, init, roundTiming, notify, imageFallback, route, capacity) {
   const circuit=route?.providerCircuit;
-  const ticket=route?.providerRecoveryTicket||await circuit?.beforeRequest(init.signal);let transferred=false;
-  if(route)delete route.providerRecoveryTicket;
+  const ticket=route?.providerRecoveryTicket||await circuit?.beforeRequest(init.signal,undefined,{force:route?.providerResumeProbe===true});let transferred=false;
+  if(route){delete route.providerRecoveryTicket;delete route.providerResumeProbe;}
   // Three attempts per request is a burst limit, not the whole allowance: an
   // exhausted burst renews at the session boundary and tries again, so a long
   // outage does not end the branch. Keeping the burst small bounds the wait
@@ -801,6 +801,10 @@ export async function startDeepSeekTurn({
   initialToolCalls = [],
   resumeDelegationCall,
   resumeExecutionRequest = false,
+  // The kind of provider fault this resume answers. A user's explicit resume
+  // of a quota/auth block is itself evidence the account was repaired, so it
+  // must not be turned away by a cooldown recorded before that repair.
+  resumeProviderKind = '',
   executionCheckpointKey = '',
   contextMessages = [],
   responseFormat = null,
@@ -1759,6 +1763,9 @@ export async function startDeepSeekTurn({
       const emptyStreamFailures=new Map();
       let consecutiveStreamStalls=0,streamRecoveryModel='';
       let exhaustedRequestRecoveries=0,availabilityRecoveries=0;
+      // The user's resume of a quota/auth block sends one real request past the
+      // recorded cooldown. Later rounds in the same turn respect it again.
+      let resumeProbePending=['quota','authentication'].includes(resumeProviderKind);
       let formatRecovery = false, recoveryCount = 0;
       const reviewResultRecovery=completionReview?createReviewResultRecovery(terminalTool):null;
       let originalFormatExchange, latestFormatExchange=[];
@@ -2170,6 +2177,7 @@ export async function startDeepSeekTurn({
         delete config.providerRecoveryTicket;
         const requestRoute=streamRecoveryModel?{...config,model:streamRecoveryModel,fallbackModels:[]}:config;
         if(recoveryTicket)requestRoute.providerRecoveryTicket=recoveryTicket;
+        if(resumeProbePending){requestRoute.providerResumeProbe=true;resumeProbePending=false;}
         const {response,cleanup,readOptions,confirmHealthy,reportUsage} = await requestModel(config.baseUrls, {
           method: "POST",
           headers: { authorization: `Bearer ${config.apiKey}`, "content-type": "application/json", accept: "text/event-stream" },

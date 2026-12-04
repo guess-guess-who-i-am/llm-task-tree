@@ -53,24 +53,53 @@ export function findChromium() {
   return candidates.find((candidate) => candidate && existsSync(candidate)) || "";
 }
 
-function runHeadless(browser, args, output) {
+function runHeadless(browser, args, output, signal) {
+  signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const child = spawn(browser, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(browser, args, { stdio: ["ignore", "pipe", "pipe"], detached:process.platform!=='win32' });
+    // This is a disposable, uniquely profiled screenshot process, never the
+    // user's browser. Kill its group so cancellation cannot leave renderers alive.
+    let groupStopped=false;
+    const stop = () => {
+      if(!child.pid || groupStopped)return;
+      groupStopped=true;
+      if(process.platform==='win32')spawn('taskkill',['/pid',String(child.pid),'/T','/F'],{stdio:'ignore'}).on('error',()=>child.kill());
+      else try{process.kill(-child.pid,'SIGKILL');}catch(error){if(error.code!=='ESRCH')child.kill('SIGKILL');}
+    };
+    const abort=()=>stop();
+    signal?.addEventListener('abort',abort,{once:true});
+    if(signal?.aborted)abort();
+    child.stdout.resume();
     let stderr = "";
-    let screenshotWritten = false;
+    let screenshotWritten = false, checking = false;
+    // Browser process exit/logging is not the screenshot output contract. A
+    // finished PNG may exist while Chromium keeps background pipes alive.
+    const inspectOutput=async()=>{
+      if(checking || screenshotWritten || signal?.aborted)return;
+      checking=true;
+      try{
+        const bytes=await readFile(output);
+        decodePng(bytes); // Reject partial writes; a later check can finish them.
+        screenshotWritten=true;stop();
+      }catch(error){if(error.code!=='ENOENT')stderr=(stderr+'\nPNG尚未完整：'+error.message).slice(-16000);}
+      finally{checking=false;}
+    };
+    const outputTimer=setInterval(()=>{void inspectOutput();},250);
 
     child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString("utf8");
+      stderr = (stderr + chunk.toString("utf8")).slice(-16000);
       // Current macOS Chrome can keep background processes alive after writing the screenshot.
       // The file is the output contract, so stop the browser once it reports completion.
       if (output && !screenshotWritten && /\d+ bytes written to file /.test(stderr) && existsSync(output)) {
-        screenshotWritten = true;
-        child.kill();
+        void inspectOutput();
       }
     });
-    child.on("error", reject);
-    child.on("exit", (code) => {
-      resolve({ code, stderr });
+    const cleanup=()=>{clearInterval(outputTimer);signal?.removeEventListener('abort',abort);};
+    child.on('error',error=>{cleanup();reject(error);});
+    child.on('close',code=>{
+      cleanup();stop();
+      if(signal?.aborted)reject(signal.reason || new Error('截图已取消'));
+      else resolve({code,stderr});
     });
   });
 }
@@ -85,8 +114,10 @@ export async function renderGraphPng({
   width = DEFAULT_WIDTH,
   height = DEFAULT_HEIGHT,
   scale = 1,
-  tree = ""
+  tree = "",
+  signal
 } = {}) {
+  signal?.throwIfAborted();
   const browser = findChromium();
   if (!browser) {
     throw new Error("找不到可用的 Chromium（Edge/Chrome）；设置 TASK_TREE_CHROME 指向浏览器可执行文件");
@@ -116,7 +147,7 @@ export async function renderGraphPng({
       `--virtual-time-budget=${budget}`,
       `--screenshot=${output}`,
       target.toString()
-    ], output);
+    ], output, signal);
 
     if (!existsSync(output)) {
       throw new Error(`截图失败（exit ${result.code}）：${(result.stderr || "").slice(0, 400)}`);

@@ -12,6 +12,124 @@ const tree='# LLM Task Graph\n## ROOT - 当前目标\n- Problem: 交付本任务
 const shell=options=>options.onNotification({method:'tool/started',params:{toolName:'exec_command',arguments:{cmd:'verify declared inputs'}}});
 const pass={status:'completed',output:'{"verdict":"pass","reason":"实际产物与声明输入已核对"}'};
 
+test('direct checker receives an addressable candidate diff and persisted target without broadcasting artifacts',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'review-evidence-packet-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));await writeFile(path.join(root,'task-tree.md'),tree);
+  let calls=0;
+  const executor=createDirectNodeWorkspace({projectRoot:root,reviewTurn:async options=>{
+    calls++;
+    assert.match(options.prompt,/\.task-tree-runs\/review-candidate-evidence\.json/);
+    assert.doesNotMatch(options.prompt,/delivery-facts\.md|EVIDENCE_SENTINEL|diff --git/);
+    const evidence=JSON.parse(await readFile(path.join(options.cwd,'.task-tree-runs/review-candidate-evidence.json'),'utf8'));
+    assert.deepEqual(evidence.changedFiles,['delivery-facts.md']);
+    assert.match(evidence.patchPreview,/EVIDENCE_SENTINEL/);
+    assert.deepEqual(options.initialToolCalls.map(c=>[c.function.name,JSON.parse(c.function.arguments)]),[['task_tree_node',{nodeId:'ROOT'}]]);
+    return pass;
+  }});
+  const state=await executor.prepare('packet');
+  await writeFile(path.join(state.workerPath,'delivery-facts.md'),'EVIDENCE_SENTINEL: time window path found');
+  const receipt=await executor.finish(state,{nodeId:'ROOT',treeFile:'task-tree.md',objective:'解释设置路径',status:'completed',output:'已完成说明。'});
+  assert.ok(!receipt.appliedFiles.includes('.task-tree-runs/review-candidate-evidence.json'),'host evidence is not a business change');
+  await assert.rejects(readFile(path.join(root,'.task-tree-runs/review-candidate-evidence.json')),{code:'ENOENT'});
+  assert.equal(calls,1);
+});
+
+test('checker gets the final delivery once, with complete process archived rather than re-inlined',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'review-process-packet-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));await writeFile(path.join(root,'task-tree.md'),tree);
+  const process='PROCESS_NOT_DELIVERY_SENTINEL '.repeat(10000),answer='已交付report.md；限制：未实测线上。';
+  let promptBytes=0;
+  const executor=createDirectNodeWorkspace({projectRoot:root,reviewTurn:async options=>{
+    promptBytes=Buffer.byteLength(options.prompt);
+    assert.match(options.prompt,/已交付report.md；限制：未实测线上/);
+    assert.doesNotMatch(options.prompt,/PROCESS_NOT_DELIVERY_SENTINEL/);
+    const evidence=JSON.parse(await readFile(path.join(options.cwd,'.task-tree-runs/review-candidate-evidence.json'),'utf8'));
+    assert.equal(evidence.workerOutput,process+answer);
+    assert.deepEqual(evidence.workerPresentation,{process,answer});
+    return pass;
+  }});
+  const state=await executor.prepare('process-packet');
+  await writeFile(path.join(state.workerPath,'report.md'),'checked facts');
+  await executor.finish(state,{nodeId:'ROOT',status:'completed',output:process+answer,presentation:{process,answer}});
+  assert.ok(promptBytes<12000);
+});
+
+test('unknown concurrent edits are clarified in one checker rather than discarding its completed evidence',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'review-clarification-scope-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));await writeFile(path.join(root,'task-tree.md'),tree);
+  await writeFile(path.join(root,'facts.txt'),'fact');
+  let calls=0;const samples=[];
+  const executor=createDirectNodeWorkspace({projectRoot:root,reviewTurn:async options=>{
+    calls++;shell(options);await writeFile(path.join(root,'sibling.txt'),'other task changed');
+    const uncertain={verdict:'pass',reason:'facts verified',evidence:['read facts.txt'],dependencyScope:{complete:false,files:[]}};
+    const clarification=await options.completionReviewGuard(uncertain);
+    assert.match(clarification,/sibling\.txt/);
+    assert.match(clarification,/不重做/);
+    const precise={...uncertain,dependencyScope:{complete:true,files:['facts.txt','report.md']}};
+    assert.equal(await options.completionReviewGuard(precise),undefined);
+    return {status:'completed',output:JSON.stringify(precise)};
+  }});
+  const state=await executor.prepare('clarify');
+  await writeFile(path.join(state.workerPath,'report.md'),'report');
+  const receipt=await executor.finish(state,{nodeId:'ROOT',status:'completed',onTiming:sample=>samples.push(sample)});
+  assert.equal(receipt.review.verdict,'pass');assert.equal(calls,1);
+  assert.ok(samples.some(s=>s.role==='review-dependency-clarification'&&s.changedFiles.includes('sibling.txt')));
+  assert.ok(!samples.some(s=>s.role==='review-invalidated'));
+});
+
+for(const changedAgain of [false,true])test(`unknown overall scope can exclude only version-bound irrelevant deltas (${changedAgain})`,async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'review-delta-receipt-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));await writeFile(path.join(root,'task-tree.md'),tree);
+  await writeFile(path.join(root,'facts.txt'),'actual fact');await writeFile(path.join(root,'sibling.txt'),'initial');
+  let calls=0;
+  const executor=createDirectNodeWorkspace({projectRoot:root,reviewTurn:async options=>{
+    calls++;shell(options);
+    const verdict={verdict:'pass',reason:'fact verified',dependencyScope:{complete:false,files:[]}};
+    if(calls===1){
+      await writeFile(path.join(root,'sibling.txt'),'unrelated change');
+      assert.match(await options.completionReviewGuard(verdict),/review-concurrent-inputs\.json/);
+      const packet=JSON.parse(await readFile(path.join(options.cwd,'.task-tree-runs/review-concurrent-inputs.json'),'utf8'));
+      assert.deepEqual(packet.changedFiles,['sibling.txt']);
+      assert.equal(await readFile(path.join(options.cwd,packet.changes[0].before.path),'utf8'),'initial');
+      assert.equal(await readFile(path.join(options.cwd,packet.changes[0].after.path),'utf8'),'unrelated change');
+      const result={...verdict,unrelatedInputChanges:[{file:'sibling.txt',reason:'这是其他任务的独立文本，与当前事实和说明没有依赖关系'}]};
+      if(changedAgain)await writeFile(path.join(root,'sibling.txt'),'different version after clarification');
+      assert.equal(await options.completionReviewGuard(result),undefined);
+      return {status:'completed',output:JSON.stringify(result)};
+    }
+    return {status:'completed',output:JSON.stringify({...verdict,dependencyScope:{complete:true,files:['facts.txt','report.md']}})};
+  }});
+  const state=await executor.prepare('delta');await writeFile(path.join(state.workerPath,'report.md'),'report');
+  const receipt=await executor.finish(state,{nodeId:'ROOT',status:'completed'});
+  assert.equal(receipt.review.verdict,'pass');assert.equal(calls,changedAgain?2:1);
+  assert.equal(await readFile(path.join(root,'sibling.txt'),'utf8'),changedAgain?'different version after clarification':'unrelated change');
+  assert.ok(!receipt.appliedFiles.some(file=>file.startsWith('.task-tree-runs/')));
+});
+
+for(const mode of ['real-dependency','still-unknown'])test(`dependency clarification cannot accept a stale or still-unknown result (${mode})`,async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'review-clarification-safety-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));await writeFile(path.join(root,'task-tree.md'),tree);
+  await writeFile(path.join(root,'facts.txt'),'old fact');
+  let calls=0;const samples=[];
+  const executor=createDirectNodeWorkspace({projectRoot:root,reviewTurn:async options=>{
+    calls++;shell(options);
+    const uncertain={verdict:'pass',reason:'verified',evidence:['fact'],dependencyScope:{complete:false,files:[]}};
+    if(calls===1){
+      await writeFile(path.join(root,mode==='real-dependency'?'facts.txt':'sibling.txt'),'changed');
+      assert.match(await options.completionReviewGuard(uncertain),/依赖澄清/);
+      const submitted=mode==='real-dependency'?{...uncertain,dependencyScope:{complete:true,files:['facts.txt']}}:uncertain;
+      assert.equal(await options.completionReviewGuard(submitted),undefined);
+      return {status:'completed',output:JSON.stringify(submitted)};
+    }
+    assert.equal(await readFile(path.join(options.cwd,'facts.txt'),'utf8'),mode==='real-dependency'?'changed':'old fact');
+    return {status:'completed',output:JSON.stringify({...uncertain,dependencyScope:{complete:true,files:['facts.txt','report.md']}})};
+  }});
+  const state=await executor.prepare('clarification-safety');await writeFile(path.join(state.workerPath,'report.md'),'report');
+  const receipt=await executor.finish(state,{nodeId:'ROOT',status:'completed',onTiming:s=>samples.push(s)});
+  assert.equal(receipt.review.verdict,'pass');assert.equal(calls,2);
+  assert.equal(samples.filter(s=>s.role==='review-invalidated').length,1);
+});
+
 for (const dependencyChanged of [false,true]) test(`reviewer declares its complete actual dependencies without restarting for unrelated edits (${dependencyChanged})`,async t=>{
   const root=await mkdtemp(path.join(os.tmpdir(),'review-receipt-dependencies-'));
   t.after(()=>rm(root,{recursive:true,force:true}));

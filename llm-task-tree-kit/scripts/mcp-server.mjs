@@ -62,25 +62,17 @@ function canonicalKey(value) {
 }
 
 function resolveProjectRoot() {
-  // A worker Agent runs with cwd inside its own checkout. Tree records belong
-  // to the owning project: writing them into the worker copy makes them
-  // invisible in the main tree until (and unless) a delivery merges them back.
-  // The host passes the owning root separately, so prefer it over the worker
-  // path; without it, behavior is unchanged.
-  const owner = String(process.env.TASK_TREE_OWNER_PROJECT_ROOT || "").trim();
-  if (owner && path.isAbsolute(owner)) return path.resolve(owner);
   const index = process.argv.indexOf("--project-root");
-  const explicit = index >= 0 ? process.argv[index + 1] : "";
-  // Worktree callers pass an exact tool workspace. The provider configuration
-  // root in the inherited environment must never redirect writes to live files.
+  // A host-bound worktree must stage its tree changes for Git integration.
+  // The inherited owning project is only the default for unbound launches.
   if (index >= 0) {
+    const explicit = process.argv[index + 1];
     if (!explicit || !path.isAbsolute(explicit)) throw new Error("--project-root 必须是绝对工作区路径");
     return path.resolve(explicit);
   }
-  return locateProjectRoot({
-    cwd: explicit || process.cwd(),
-    fallbackDir: explicit || process.cwd()
-  });
+  const owner = String(process.env.TASK_TREE_OWNER_PROJECT_ROOT || "").trim();
+  if (owner && path.isAbsolute(owner)) return path.resolve(owner);
+  return locateProjectRoot({cwd:process.cwd(),fallbackDir:process.cwd()});
 }
 
 const defaultProjectRoot = resolveProjectRoot();

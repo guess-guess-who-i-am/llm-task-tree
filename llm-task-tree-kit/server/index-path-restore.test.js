@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,readFile,symlink,chmod,rm} from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import {gitCommand,restoreIndexPaths} from './parallel-worktree.js';
+
+test('exact index restoration preserves special filenames, modes, symlinks and directory transitions without touching the user index',async t=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'index-entry-restore-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const git=(args,opts)=>gitCommand(root,args,opts);
+ await git(['init','-q']);await git(['config','user.name','Fixture']);await git(['config','user.email','fixture@local']);
+ await writeFile(path.join(root,'tabs\tand\nnewlines'),'original');
+ await writeFile(path.join(root,'executable'),'original');await chmod(path.join(root,'executable'),0o755);
+ await symlink('executable',path.join(root,'link'));
+ await writeFile(path.join(root,'becomes-directory'),'original');
+ await mkdir(path.join(root,'becomes-file'));await writeFile(path.join(root,'becomes-file/nested'),'original');
+ await git(['add','-A']);await git(['commit','-qm','baseline']);const baseline=String(await git(['rev-parse','HEAD'])).trim();
+ await writeFile(path.join(root,'tabs\tand\nnewlines'),'changed');await chmod(path.join(root,'executable'),0o644);
+ await rm(path.join(root,'link'));await symlink('other',path.join(root,'link'));
+ await rm(path.join(root,'becomes-directory'));await mkdir(path.join(root,'becomes-directory'));await writeFile(path.join(root,'becomes-directory/nested'),'changed');
+ await rm(path.join(root,'becomes-file'),{recursive:true});await writeFile(path.join(root,'becomes-file'),'changed');await writeFile(path.join(root,'added'),'new');
+ await git(['add','-A']);await git(['commit','-qm','candidate']);const current=String(await git(['rev-parse','HEAD'])).trim();
+ const before=await readFile(path.join(root,'.git/index')),env={GIT_INDEX_FILE:path.join(root,'private.index')};
+ const files=String(await git(['diff','--no-renames','--name-only','-z',baseline,current])).split('\0').filter(Boolean);
+ await git(['read-tree',current],{env});await restoreIndexPaths(gitCommand,root,current,baseline,files,env);
+ assert.equal(String(await git(['write-tree'],{env})).trim(),String(await git(['rev-parse',baseline+'^{tree}'])).trim());
+ const controller=new AbortController();controller.abort();
+ await assert.rejects(restoreIndexPaths(gitCommand,root,current,baseline,files,env,{signal:controller.signal}),error=>error.name==='AbortError'||error.cause?.name==='AbortError'||error.code==='ABORT_ERR');
+ assert.deepEqual(await readFile(path.join(root,'.git/index')),before);
+ assert.equal(await readFile(path.join(root,'tabs\tand\nnewlines'),'utf8'),'changed');
+});

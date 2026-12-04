@@ -3,23 +3,153 @@
   "nodeId": "N9",
   "title": "可移植任务树 Kit 打包",
   "reportZh": "report.zh.md",
-  "updatedAt": "2026-07-08T08:20:00.000Z",
+  "updatedAt": "2026-11-15T01:26:38.594265+00:00",
   "substeps": [
     {
       "title": "Kit 同步 build-kit",
       "functions": [
-        { "path": "scripts/build-kit.ps1", "line": 3, "name": "Sync llm-task-tree-kit" }
+        {
+          "path": "scripts/build-kit.ps1",
+          "line": 3,
+          "name": "Sync llm-task-tree-kit"
+        }
       ],
       "promptZh": "prompts/01.zh.md",
-      "inputs": [{ "path": "task-tree.md", "line": 159 }],
-      "outputs": [{ "path": "llm-task-tree-kit/", "line": 1 }]
+      "inputs": [
+        {
+          "path": "task-tree.md",
+          "line": 159
+        }
+      ],
+      "outputs": [
+        {
+          "path": "llm-task-tree-kit/",
+          "line": 1
+        }
+      ]
     },
     {
       "title": "一键更新 17 项目",
       "functions": [
-        { "path": "llm-task-tree-kit/one-click-update.ps1", "line": 1, "name": "discover projects" }
+        {
+          "path": "llm-task-tree-kit/one-click-update.ps1",
+          "line": 1,
+          "name": "discover projects"
+        }
       ],
-      "outputs": [{ "path": "task-tree.md", "line": 171 }]
+      "outputs": [
+        {
+          "path": "task-tree.md",
+          "line": 171
+        }
+      ]
+    },
+    {
+      "title": "SSH 远程工作区部署与实机验证",
+      "functions": [
+        {
+          "path": "server/remote-ssh.js",
+          "name": "createRemoteSshManager"
+        },
+        {
+          "path": "scripts/remote-workspace-bootstrap.mjs",
+          "name": "bootstrapRemoteWorkspace"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/remote-ssh.zh.md"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/remote-ssh.zh.md"
+        },
+        {
+          "path": "scripts/test-remote-ssh-live.mjs"
+        },
+        {
+          "path": "scripts/test-remote-ssh-live-ui.mjs"
+        }
+      ]
+    },
+    {
+      "title": "所有项目共用IDE程序与空闲自动更新",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/shared-runtime-service.js",
+          "name": "startProjectService"
+        },
+        {
+          "path": "llm-task-tree-kit/server/remote-runtime-storage.js",
+          "name": "publishRemoteRuntime"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/shared-ide-runtime-20261108/report.zh.md"
+        },
+        {
+          "path": "docs/shared-ide-runtime-20261108/final.tap"
+        },
+        {
+          "path": "docs/shared-ide-runtime-20261108/remote-auto-refresh.json"
+        }
+      ]
+    },
+    {
+      "title": "SSH Node20自动准备专用Node22及端口转发诊断",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/remote-node-runtime.js",
+          "name": "buildRemoteNode"
+        },
+        {
+          "path": "llm-task-tree-kit/server/remote-ssh.js",
+          "name": "createRemoteSshManager"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "scripts/steps/N9/latest/outputs/ssh-node22-live.json"
+        },
+        {
+          "path": "docs/remote-ssh.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "5932退出占端口与项目启动修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/projects.js",
+          "name": "ensureProjectServer"
+        },
+        {
+          "path": "llm-task-tree-kit/server.js",
+          "name": "shutdownProject"
+        },
+        {
+          "path": "llm-task-tree-kit/server/project-shutdown.js",
+          "name": "finishProjectShutdown"
+        },
+        {
+          "path": "llm-task-tree-kit/server/shared-runtime-service.js",
+          "name": "startProjectService"
+        }
+      ],
+      "promptZh": "prompts/startup-5932.zh.md",
+      "outputs": [
+        {
+          "path": "docs/project-startup-5932-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/project-startup-5932-20261115/live-verification.json"
+        },
+        {
+          "path": "docs/project-startup-5932-20261115/recovered.png"
+        }
+      ]
     }
   ]
 }

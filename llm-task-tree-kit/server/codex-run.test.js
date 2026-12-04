@@ -5,9 +5,9 @@ import { PassThrough, Writable } from "node:stream";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { archiveCodexThread, isTaskTreeSystemThread, normalizeThreadTokenUsage, readCodexRolloutContextSnapshot, readCodexThread, readCodexThreadRolloutPath, startCodexTurn } from "./codex-run.js";
+import { archiveCodexThread, isTaskTreeSystemThread, listProjectThreads, normalizeThreadTokenUsage, readCodexRolloutContextSnapshot, readCodexThread, readCodexThreadRolloutPath, startCodexTurn } from "./codex-run.js";
 
-function fakeAppServer({ requests = [], resumeCwd = "E:\\project", ignoreMethods = [], tokenUsage = null, completeOnTurn = false } = {}) {
+function fakeAppServer({ requests = [], resumeCwd = "E:\\project", ignoreMethods = [], tokenUsage = null, completeOnTurn = false, threadPages = [] } = {}) {
   const child = new EventEmitter();
   child.killed = false;
   child.stdout = new PassThrough();
@@ -23,7 +23,9 @@ function fakeAppServer({ requests = [], resumeCwd = "E:\\project", ignoreMethods
         requests.push(request);
         if (request.id === undefined) continue;
         if (ignoreMethods.includes(request.method)) continue;
-        const result = request.method === "thread/start"
+        const result = request.method === "thread/list"
+          ? threadPages[request.params.cursor ? 1 : 0] || { data: [] }
+          : request.method === "thread/start"
           ? { thread: { id: "thread-test", cwd: "E:\\project" } }
           : request.method === "thread/fork"
             ? { thread: { id: "thread-forked", cwd: request.params.cwd, forkedFromId: request.params.threadId } }
@@ -47,6 +49,21 @@ function fakeAppServer({ requests = [], resumeCwd = "E:\\project", ignoreMethods
   });
   return child;
 }
+
+test("global Codex conversation listing pages across projects and exposes active state without starting turns",async()=>{
+  const requests=[];
+  const spawnCodex=()=>fakeAppServer({requests,threadPages:[
+    {data:[{id:'one',cwd:'/projects/a',name:'A',status:'active'},{id:'two',cwd:'/projects/b',preview:'B'}],nextCursor:'page-2'},
+    {data:[{id:'three',cwd:'/projects/c',name:'C',status:'completed'}]}
+  ]});
+  const threads=await listProjectThreads({cwd:'/projects/current',allProjects:true,limit:20,spawnCodex});
+  assert.deepEqual(threads.map(thread=>thread.id),['one','two','three']);
+  assert.equal(threads[0].active,true);
+  assert.equal(threads[1].active,false);
+  assert.equal(threads[2].status,'completed');
+  assert.deepEqual(requests.map(request=>request.method),['initialize','initialized','thread/list','thread/list']);
+  assert.equal(requests.some(request=>request.method==='turn/start'),false);
+});
 
 test("task-tree system conversations are separated from project conversations", () => {
   assert.equal(isTaskTreeSystemThread({ name: "任务图 · 自动规划（系统）", preview: "" }), true);

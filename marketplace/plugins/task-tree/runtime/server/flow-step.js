@@ -1,3 +1,4 @@
+import {retainLatestBackup} from './backup-retention.js';
 /**
  * Per-step audit packs under scripts/steps/<nodeId>/latest/
  * Linked from execution-flow task blocks (nodeId).
@@ -66,6 +67,7 @@ export async function putFlowStep({ scriptsDir, nodeId, step, reason }) {
     await mkdir(runsDir, { recursive: true });
     await copyFile(stepFile, path.join(runsDir, `${stamp}_${String(reason || "backup").slice(0, 40).replace(/[^\w\u4e00-\u9fff-]+/g, "_")}.json`)).catch(() => {});
   }
+  await retainLatestBackup(path.join(scriptsDir, 'steps', String(nodeId).replace(/[^\w.-]+/g, '_'), 'runs'),{extension:'.json'});
   await writeFile(stepFile, `${JSON.stringify(normalized, null, 2)}\n`, "utf8");
   return { ok: true, nodeId, step: normalized };
 }

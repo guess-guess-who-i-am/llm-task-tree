@@ -1,0 +1,13 @@
+{
+  "sourceTree": {
+    "id": "method",
+    "title": "方法迭代",
+    "path": "task-tree.md"
+  },
+  "taskId": "wide-20-20",
+  "sourceNodeId": "N1",
+  "title": "独立结果20",
+  "instruction": "完成第20个独立结果",
+  "branchContext": "【任务树分支上下文：摘要优先】\n根目标：自动拆出全部独立交付物\n当前阶段（N1）：每个独立结果都可并行推进\n本轮目标：并行完成20个独立结果\n本分支来源节点：N1\n主树地图摘要（由最新文件生成；不含折叠后代）：\n{\"schema\":\"task-tree-summary/v1\",\"treeId\":\"method\",\"treePath\":\"task-tree.md\",\"graphState\":{\"current\":\"N1\",\"next\":\"N1\"},\"nodes\":[{\"id\":\"ROOT\",\"title\":\"最大并行前沿\",\"fields\":{\"Problem\":\"自动拆出全部独立交付物\"}},{\"id\":\"N1\",\"title\":\"当前阶段\",\"fields\":{\"Problem\":\"每个独立结果都可并行推进\"}}],\"edges\":[],\"readPolicy\":\"摘要只含主树地图及折叠根当前状态，不展开子树后代。需要细节时用 task_tree_read 读取完整主树，或 task_tree_subtree(action=read,path) 读取指定子树。\",\"generatedAt\":\"2026-10-19T09:22:24.426Z\",\"sources\":[{\"path\":\"task-tree.md\",\"sha256\":\"9cbae975245029f53f2504563a86517017bb9ac57c57c3dcf94682294d8ff42c\"}],\"fingerprint\":\"d43a3d3d67ad8d3c52cdbdd66974b6fb4703631794abcd8642f666451a432700\",\"mainBytes\":205,\"snapshotPath\":\".task-tree-maintenance/tree-summaries/f3ad6b93bc40cebdd56f394d96f08d1eebe0619a85c485627fe6f1114edb1642.json\"}\n最近运行索引（完整结果按需从共享运行元数据读取，不重复投入历史正文）：\n[]\n按需展开：task_tree_read 读完整主树；task_tree_node(nodeId) 读指定节点；task_tree_subtree(action=read,path) 读指定子树。整文件写入前先读取最新原文，字段补丁无需读全部。\n",
+  "dependsOn": []
+}

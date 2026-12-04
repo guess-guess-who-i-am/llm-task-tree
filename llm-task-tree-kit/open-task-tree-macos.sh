@@ -101,6 +101,17 @@ NODE
   done
 fi
 
+# One retry: a first attempt can lose a race with a service that was shutting
+# down or upgrading. Failing here leaves the project unopenable, so try again
+# before reporting, instead of asking the user to run launchctl by hand.
+if ! is_project_server && [[ "$(uname -s)" == "Darwin" ]]; then
+  "$NODE_BIN" "$KIT_DIR/scripts/project-service-macos.mjs" start "$STUB_DIR" "$PROJECT_ROOT" "$PORT" "$HOST" "$GLOBAL_ENV_FILE" || true
+  for _ in $(seq 1 80); do
+    if is_project_server; then break; fi
+    sleep 0.25
+  done
+fi
+
 if ! is_project_server; then
   echo "Task tree server did not start on $URL. See $LOG_FILE" >&2
   exit 1

@@ -1,0 +1,153 @@
+{
+  "fixture": "/var/folders/q1/fjylgh7x6cx04ljtdp550ls40000gn/T/tree-context-live-24rbkW",
+  "model": "unchanged configured production model",
+  "cases": [
+    {
+      "name": "summary-sufficient",
+      "status": "completed",
+      "error": "",
+      "output": "```json\n{\n  \"branches\": [\n    {\n      \"node\": \"N1\",\n      \"edge\": \"E1（ROOT→N1，界面分支）\",\n      \"direction\": \"界面方向：展示中文进度\"\n    },\n    {\n      \"node\": \"N2\",\n      \"edge\": \"E2（ROOT→N2，服务分支）\",\n      \"direction\": \"服务方向：保存执行结果\"\n    }\n  ]\n}\n```",
+      "tools": [],
+      "rounds": [
+        {
+          "round": 1,
+          "startedAt": "2026-10-09T02:52:29.803Z",
+          "requestMs": 23803,
+          "streamMs": 497,
+          "totalMs": 24300,
+          "toolCalls": 0,
+          "requestBytes": 41327,
+          "model": "deepseek-v4.1-flash",
+          "attempts": [
+            {
+              "attempt": 1,
+              "endpoint": "https://api.yujianwudi.top/v1",
+              "startedAt": "2026-10-09T02:52:29.803Z",
+              "status": null,
+              "requestMs": 10551,
+              "responseHeaders": {},
+              "errorCode": "UND_ERR_CONNECT_TIMEOUT",
+              "totalMs": 10551,
+              "retryDelayMs": 445
+            },
+            {
+              "attempt": 2,
+              "endpoint": "https://yujianwudi.top/v1",
+              "startedAt": "2026-10-09T02:52:40.802Z",
+              "status": null,
+              "requestMs": 10057,
+              "responseHeaders": {},
+              "errorCode": "UND_ERR_CONNECT_TIMEOUT",
+              "totalMs": 10057,
+              "retryDelayMs": 678
+            },
+            {
+              "attempt": 3,
+              "endpoint": "https://yujianwudi.net/v1",
+              "startedAt": "2026-10-09T02:52:51.539Z",
+              "status": 200,
+              "requestMs": 2067,
+              "responseHeaders": {
+                "server": "cloudflare",
+                "cf-ray": "a47a17893a0ecf05-SJC"
+              }
+            }
+          ],
+          "finishReason": "stop"
+        }
+      ],
+      "totalMs": 37913,
+      "model": "deepseek-v4.1-flash",
+      "verified": true,
+      "strictJson": false
+    },
+    {
+      "name": "optional-full-main",
+      "status": "completed",
+      "error": "",
+      "output": "```json\n{\"keyword\":\"蓝鲸\"}\n```\n\n说明：摘要不含 Notes 字段，因此用只读工具 `task_tree_read` 读取完整主树，从 N2（服务）节点的 `Notes` 中取到原始验收关键词。本轮为只读分析，未写入任何文件或执行命令。",
+      "tools": [
+        "task_tree_read"
+      ],
+      "rounds": [
+        {
+          "round": 1,
+          "startedAt": "2026-10-09T02:52:35.645Z",
+          "requestMs": 23333,
+          "streamMs": 524,
+          "totalMs": 23857,
+          "toolCalls": 1,
+          "requestBytes": 41351,
+          "model": "deepseek-v4.1-flash",
+          "attempts": [
+            {
+              "attempt": 1,
+              "endpoint": "https://api.yujianwudi.top/v1",
+              "startedAt": "2026-10-09T02:52:35.646Z",
+              "status": null,
+              "requestMs": 10203,
+              "responseHeaders": {},
+              "errorCode": "UND_ERR_CONNECT_TIMEOUT",
+              "totalMs": 10203,
+              "retryDelayMs": 378
+            },
+            {
+              "attempt": 2,
+              "endpoint": "https://yujianwudi.top/v1",
+              "startedAt": "2026-10-09T02:52:46.230Z",
+              "status": null,
+              "requestMs": 10136,
+              "responseHeaders": {},
+              "errorCode": "UND_ERR_CONNECT_TIMEOUT",
+              "totalMs": 10136,
+              "retryDelayMs": 729
+            },
+            {
+              "attempt": 3,
+              "endpoint": "https://yujianwudi.net/v1",
+              "startedAt": "2026-10-09T02:52:57.098Z",
+              "status": 200,
+              "requestMs": 1880,
+              "responseHeaders": {
+                "server": "cloudflare",
+                "cf-ray": "a47a17a8180ecf05-SJC"
+              }
+            }
+          ],
+          "finishReason": "tool_calls"
+        },
+        {
+          "round": 2,
+          "startedAt": "2026-10-09T02:52:59.522Z",
+          "requestMs": 1677,
+          "streamMs": 442,
+          "totalMs": 2119,
+          "toolCalls": 0,
+          "requestBytes": 42175,
+          "model": "deepseek-v4.1-flash",
+          "attempts": [
+            {
+              "attempt": 1,
+              "endpoint": "https://yujianwudi.net/v1",
+              "startedAt": "2026-10-09T02:52:59.522Z",
+              "status": 200,
+              "requestMs": 1677,
+              "responseHeaders": {
+                "server": "cloudflare",
+                "cf-ray": "a47a17b619bdcf05-SJC"
+              }
+            }
+          ],
+          "finishReason": "stop"
+        }
+      ],
+      "totalMs": 45453,
+      "model": "deepseek-v4.1-flash",
+      "verified": true,
+      "strictJson": false
+    }
+  ],
+  "treeUnchanged": true,
+  "ok": true,
+  "verification": "Replayed original responses; no new API request. Semantic retrieval checks only; strictJson reports formatting separately."
+}

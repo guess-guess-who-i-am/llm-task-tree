@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,copyFile,writeFile,readFile,rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createPeerMailbox} from './peer-mailbox.js';
@@ -48,19 +48,24 @@ test('live activity keeps overlapping tools, full text and retry state without t
   assert.equal(job.activity.label,'网关重试中');assert.doesNotMatch(JSON.stringify(job),/secret|not copied/);
 });
 
-const workspace={
+const workspace=root=>({
   async prepare(){return {integrationPath:'integration',snapshotCommit:'base'};},
-  async head(){return 'base';},async createWorker(_,id){return `worker/${id}`;},
+  async head(){return 'base';},async createWorker(_,id){
+    const workerPath=path.join(root,'worker',id);
+    await mkdir(workerPath,{recursive:true});
+    await copyFile(path.join(root,'task-tree.md'),path.join(workerPath,'task-tree.md'));
+    return workerPath;
+  },
   async inspectChanges(){return {changedFiles:[],violations:[]};},async commit(){return null;},async integrate(){},async removeWorker(){},
   async summarize(){return {changedFiles:[],patchPreview:''};},async accept(){return {appliedFiles:[]};},async cleanup(){}
-};
+});
 test('two running workers stay concurrent; only the addressed worker receives guidance in its existing request boundary',async t=>{
   const root=await mkdtemp(path.join(os.tmpdir(),'agent-participation-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
   await writeFile(path.join(root,'task-tree.md'),'# LLM Task Graph\n## ROOT - 项目\n# GraphState\n- Current: ROOT\n- Next: ROOT\n# Edges\n');
   const started=new Map(),releases=new Map(),mail=new Map();let calls=0;
   const ready=Promise.withResolvers();
-  const coordinator=createParallelCodexCoordinator({projectRoot:root,workspace,startTurn:async options=>{
+  const coordinator=createParallelCodexCoordinator({projectRoot:root,workspace:workspace(root),startTurn:async options=>{
     calls++;
     const id=options.prompt.match(/Task id: (\S+)/)?.[1]||options.prompt.match(/Task id[^\n]*\n/)?.[0];
     assert.ok(id,'task id exists');
@@ -87,7 +92,7 @@ test('two running workers stay concurrent; only the addressed worker receives gu
   assert.equal(result.status,'accepted',result.error);assert.equal(calls,2,'no extra task/model turn for steering');
   assert.match(mail.get('a')[0].content,/保留边界检查/);assert.deepEqual(mail.get('b'),[]);
   assert.equal(result.userMessages[0].status,'delivered');
-  await assert.rejects(coordinator.sendAgentMessage(run.id,{...body,clientMessageId:'late'}),{code:'AGENT_NOT_RUNNING'});
+  await assert.rejects(coordinator.sendAgentMessage(run.id,{...body,clientMessageId:'late'}),{code:'FOLLOWUP_CONFIRMATION_REQUIRED'});
   await assert.rejects(coordinator.sendAgentMessage('missing',body),{code:'RUN_NOT_FOUND'});
 });
 
@@ -96,7 +101,7 @@ test('a message accepted during model finalization resumes the same branch befor
   await writeFile(path.join(root,'task-tree.md'),'# LLM Task Graph\n## ROOT - 项目\n# GraphState\n- Current: ROOT\n- Next: ROOT\n# Edges\n');
   const ready=Promise.withResolvers(),hold=Promise.withResolvers();t.after(()=>hold.resolve());
   let calls=0,received=[];
-  const coordinator=createParallelCodexCoordinator({projectRoot:root,workspace,startTurn:async options=>{
+  const coordinator=createParallelCodexCoordinator({projectRoot:root,workspace:workspace(root),startTurn:async options=>{
     calls++;
     if(calls===1){await options.onAccepted({threadId:'same-session',turnId:'first'});ready.resolve();await hold.promise;}
     else {assert.equal(options.threadId,'same-session');received=await options.beforeModelRequest();}

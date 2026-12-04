@@ -12,14 +12,17 @@
  * The `@file` form avoids handing multi-line JSON to a shell that will reinterpret its quotes.
  */
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ownRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cli = process.argv.slice(2);
 const rootIndex = cli.indexOf("--project-root");
-const projectRoot = rootIndex >= 0 ? path.resolve(cli[rootIndex + 1] || "") : ownRoot;
+if (rootIndex >= 0 && (!cli[rootIndex + 1] || cli[rootIndex + 1].startsWith('--'))) {
+  throw new Error('--project-root 缺少工作区路径');
+}
+const projectRoot = path.resolve(rootIndex >= 0 ? cli[rootIndex + 1] : process.cwd());
 if (rootIndex >= 0) cli.splice(rootIndex, 2);
 const [tool, rawArgs = "{}"] = cli;
 
@@ -28,14 +31,9 @@ if (!tool) {
   process.exit(2);
 }
 
-const entry = [
-  path.join(projectRoot, "scripts", "mcp-server.mjs"),
-  path.join(projectRoot, "llm-task-tree", "mcp-server.mjs")
-].find(existsSync);
-if (!entry) {
-  console.error(`task-tree MCP entry not found under ${projectRoot}`);
-  process.exit(2);
-}
+// Program location selects the runtime; caller cwd selects the data workspace.
+// A project need not carry its own runtime/stub to use the shared installation.
+const entry = path.join(ownRoot, 'scripts', 'mcp-server.mjs');
 
 const argumentsJson = rawArgs.startsWith("@")
   ? readFileSync(path.resolve(rawArgs.slice(1)), "utf8").replace(/^\uFEFF/, "")
@@ -46,7 +44,7 @@ const requests = [
   { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: tool, arguments: JSON.parse(argumentsJson) } }
 ];
 
-const child = spawn(process.execPath, [entry], {
+const child = spawn(process.execPath, [entry, '--project-root', projectRoot], {
   cwd: projectRoot,
   stdio: ["pipe", "pipe", "pipe"]
 });

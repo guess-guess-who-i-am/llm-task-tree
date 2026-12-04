@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {mkdtemp,writeFile,rm,stat,utimes} from 'node:fs/promises';
+import {promisify} from 'node:util';
+import {execFile} from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+import {createReviewInputWatch} from './review-input-watch.js';
+const run=promisify(execFile);
+test('unchanged review inputs are read once, but same-size edits with restored mtime are still rejected',async t=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'review-read-reuse-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ await run('git',['init','-q',root]);const file=path.join(root,'source.txt');await writeFile(file,'original facts');
+ const previous=await stat(file),original=fs.createReadStream;let reads=0;
+ fs.createReadStream=function(name,...args){if(name===file)reads++;return original.call(this,name,...args);};syncBuiltinESMExports();
+ t.after(()=>{fs.createReadStream=original;syncBuiltinESMExports();});
+ const input=await createReviewInputWatch({projectRoot:root,candidatePath:root,files:['source.txt'],platform:'linux'});t.after(()=>input.close());
+ await input.observe({method:'tool/started',params:{toolName:'exec_command',arguments:{cmd:'check'}}});
+ await input.inspect();await input.validate();
+ assert.equal(reads,1,'unchanged source bytes must not be streamed again for add/inspect/validate');
+ await writeFile(file,'modified facts');await utimes(file,previous.atime,previous.mtime);
+ await assert.rejects(input.validate(),{code:'REVIEW_INPUT_CHANGED',file:'source.txt'});
+ assert.ok(reads>1,'changed metadata must force a real content read');
+});

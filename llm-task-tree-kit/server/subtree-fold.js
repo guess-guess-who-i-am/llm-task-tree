@@ -1,5 +1,6 @@
 import {parseTreeNodeFields} from './tree-quality.js';
 import '../public/tree-layout.js';
+import '../public/tree-presentation.js';
 
 const STUB_FIELDS=new Set(['Folded','SubtreeFile','SubtreeCount']);
 
@@ -70,6 +71,9 @@ export function planSubtreeFold(current,subtree,{rootId,previous='',mode='fold'}
     if(header && header!==rootId) throw new Error('Fold root 与折叠根不一致');
     if(!doc.nodes.some(n=>n.id===rootId)) throw new Error(`子树缺少折叠根 ${rootId}`);
   }
+  // Branch attachment changes content and storage, never the user's existing
+  // subtree focus, chain or memo. New documents keep their initial state.
+  if(previous)proposed.state=old.state;
   const nodeIds=new Set(byId.keys()), treeRoot=nodeIds.has('ROOT')?'ROOT':main.nodes[0]?.id;
   // Layout reachability is only the legacy fold selection. Attaching an
   // independent document never infers ownership from graph relationships.
@@ -90,7 +94,16 @@ export function planSubtreeFold(current,subtree,{rootId,previous='',mode='fold'}
 
   const oldNodes=new Map(old.nodes.map(n=>[n.id,n]));
   const nodes=new Map();
-  for(const n of proposed.nodes) nodes.set(n.id,mergeNode(n,[oldNodes.get(n.id),byId.get(n.id)],{unfold:n.id===rootId}));
+  for(let n of proposed.nodes) {
+    if(n.id===rootId && globalThis.TaskTreePresentation.generic(n.title)) {
+      const {generic,overview}=globalThis.TaskTreePresentation;
+      const fields=parseTreeNodeFields(n.raw)[0]?.fields||{};
+      const title=[oldNodes.get(n.id)?.title,byId.get(n.id)?.title,
+        fields.Problem?overview({title:n.title,problem:fields.Problem}).title:''].find(value=>value&&!generic(value));
+      if(title)n={...n,title,raw:n.raw.replace(/^##[^\n]*/,()=>`## ${n.id} - ${title}`)};
+    }
+    nodes.set(n.id,mergeNode(n,[oldNodes.get(n.id),byId.get(n.id)],{unfold:n.id===rootId}));
+  }
   for(const n of [...old.nodes,...main.nodes.filter(n=>branch.has(n.id))]) if(!nodes.has(n.id)) nodes.set(n.id,mergeNode(n,[],{unfold:n.id===rootId}));
   const ids=new Set(nodes.keys()), internalMain=main.edges.filter(e=>e.endpoints.every(id=>branch.has(id)));
   const remainingEdges=main.edges.filter(e=>!e.endpoints.every(id=>branch.has(id)));
@@ -144,3 +157,6 @@ export function planSubtreeFold(current,subtree,{rootId,previous='',mode='fold'}
     movedNodeIds,renamedEdges,retainedMainEdges
   };
 }
+
+// Shared lossless parser/serializer for explicit user-owned subtree membership.
+export {document as readSubtreeDocument, render as renderSubtreeDocument};

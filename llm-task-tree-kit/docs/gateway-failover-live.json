@@ -1,0 +1,213 @@
+{
+  "fixture": "/var/folders/q1/fjylgh7x6cx04ljtdp550ls40000gn/T/gateway-recovery-live-FWyJsY",
+  "status": "completed",
+  "timing": {
+    "startedAt": "2026-10-08T14:02:41.536Z",
+    "requestMs": 8262,
+    "totalMs": 18822,
+    "provider": "deepseek",
+    "rounds": [
+      {
+        "round": 1,
+        "startedAt": "2026-10-08T14:02:43.337Z",
+        "requestMs": 6461,
+        "streamMs": 1601,
+        "totalMs": 8062,
+        "toolCalls": 1,
+        "requestBytes": 40826,
+        "model": "deepseek-v4.1-flash",
+        "attempts": [
+          {
+            "attempt": 1,
+            "endpoint": "https://api.yujianwudi.top/v1",
+            "startedAt": "2026-10-08T14:02:43.338Z",
+            "status": 200,
+            "requestMs": 6460,
+            "responseHeaders": {
+              "server": "nginx"
+            }
+          }
+        ],
+        "finishReason": "tool_calls"
+      },
+      {
+        "round": 2,
+        "startedAt": "2026-10-08T14:02:51.411Z",
+        "requestMs": 7014,
+        "streamMs": 1926,
+        "totalMs": 8940,
+        "toolCalls": 0,
+        "requestBytes": 41872,
+        "model": "deepseek-v4.1-flash",
+        "attempts": [
+          {
+            "attempt": 1,
+            "endpoint": "https://api.yujianwudi.top/v1",
+            "startedAt": "2026-10-08T14:02:51.411Z",
+            "status": 200,
+            "requestMs": 7012,
+            "responseHeaders": {
+              "server": "nginx"
+            }
+          }
+        ],
+        "finishReason": "stop"
+      }
+    ],
+    "tools": [
+      {
+        "round": 0,
+        "toolCallId": "host-task_tree_read",
+        "toolName": "task_tree_read",
+        "startedAt": "2026-10-08T14:02:43.331Z",
+        "preHookMs": 0,
+        "executeMs": 0,
+        "postHookMs": 0,
+        "durationMs": 0,
+        "endedAt": "2026-10-08T14:02:43.331Z"
+      },
+      {
+        "round": 0,
+        "toolCallId": "host-task_tree_focus",
+        "toolName": "task_tree_focus",
+        "startedAt": "2026-10-08T14:02:43.331Z",
+        "preHookMs": 1,
+        "executeMs": 4,
+        "postHookMs": 1,
+        "durationMs": 6,
+        "endedAt": "2026-10-08T14:02:43.337Z"
+      },
+      {
+        "round": 1,
+        "toolCallId": "call_00_FcIrz3Aj8wDZrrcUgmmS3710",
+        "toolName": "read_file",
+        "startedAt": "2026-10-08T14:02:51.399Z",
+        "preHookMs": 8,
+        "executeMs": 2,
+        "postHookMs": 2,
+        "durationMs": 12,
+        "endedAt": "2026-10-08T14:02:51.411Z"
+      }
+    ],
+    "runtimeMs": 61,
+    "workerPid": 58630,
+    "hooks": [
+      {
+        "event": "SessionStart",
+        "toolCallId": null,
+        "durationMs": 117
+      },
+      {
+        "event": "UserPromptSubmit",
+        "toolCallId": null,
+        "durationMs": 1615
+      },
+      {
+        "event": "PreToolUse",
+        "toolCallId": "host-task_tree_focus",
+        "durationMs": 1
+      },
+      {
+        "event": "PostToolUse",
+        "toolCallId": "host-task_tree_focus",
+        "durationMs": 1
+      },
+      {
+        "event": "PreToolUse",
+        "toolCallId": "call_00_FcIrz3Aj8wDZrrcUgmmS3710",
+        "durationMs": 7
+      },
+      {
+        "event": "PostToolUse",
+        "toolCallId": "call_00_FcIrz3Aj8wDZrrcUgmmS3710",
+        "durationMs": 2
+      },
+      {
+        "event": "Stop",
+        "toolCallId": null,
+        "durationMs": 5
+      }
+    ],
+    "readWaves": [
+      {
+        "round": 0,
+        "wave": 1,
+        "width": 2,
+        "itemIds": [
+          "host-task_tree_focus",
+          "host-task_tree_read"
+        ],
+        "startedAt": "2026-10-08T14:02:43.331Z",
+        "endedAt": "2026-10-08T14:02:43.337Z",
+        "durationMs": 6.375916999999845,
+        "failed": 1,
+        "executions": [
+          {
+            "itemId": "host-task_tree_focus",
+            "index": 0,
+            "startedAt": "2026-10-08T14:02:43.331Z",
+            "endedAt": "2026-10-08T14:02:43.337Z",
+            "durationMs": 6.294415999999956,
+            "failed": false,
+            "status": "fulfilled"
+          },
+          {
+            "itemId": "host-task_tree_read",
+            "index": 1,
+            "startedAt": "2026-10-08T14:02:43.331Z",
+            "endedAt": "2026-10-08T14:02:43.331Z",
+            "durationMs": 0.06791599999996834,
+            "failed": true,
+            "status": "fulfilled"
+          }
+        ]
+      },
+      {
+        "round": 1,
+        "wave": 1,
+        "width": 1,
+        "itemIds": [
+          "call_00_FcIrz3Aj8wDZrrcUgmmS3710"
+        ],
+        "startedAt": "2026-10-08T14:02:51.399Z",
+        "endedAt": "2026-10-08T14:02:51.411Z",
+        "durationMs": 11.40599999999904,
+        "failed": 0,
+        "executions": [
+          {
+            "itemId": "call_00_FcIrz3Aj8wDZrrcUgmmS3710",
+            "index": 0,
+            "startedAt": "2026-10-08T14:02:51.399Z",
+            "endedAt": "2026-10-08T14:02:51.411Z",
+            "durationMs": 11.344082999999955,
+            "failed": false,
+            "status": "fulfilled"
+          }
+        ]
+      }
+    ]
+  },
+  "notifications": [
+    {
+      "type": "tool/completed",
+      "name": "task_tree_read",
+      "ok": false
+    },
+    {
+      "type": "tool/completed",
+      "name": "task_tree_focus",
+      "ok": true
+    },
+    {
+      "type": "tool/completed",
+      "name": "read_file",
+      "ok": true
+    }
+  ],
+  "assertions": {
+    "actualToolCall": true,
+    "correctAnswer": true,
+    "unchangedFiles": true,
+    "fullGlobalRuntime": true
+  }
+}

@@ -1,10 +1,8 @@
 /**
  * Which project does a Codex-hosted MCP tool call land in?
  *
- * The desktop app registers one global `mcp_servers.task_tree` with no project argument, so the
- * answer decides whether "open the graph" can mean "this conversation's project": if the tool
- * resolves against the app's working directory instead of the thread's, one registration can only
- * ever serve one project.
+ * The desktop app registers one global `mcp_servers.task_tree`. Each tool call
+ * explicitly supplies its projectRoot, independent of the MCP launch directory.
  *
  * One app-server, started from a neutral directory, is asked to run the same tool in two threads
  * with different `cwd`s. `mcpServer/tool/call` is host-driven, so this costs no model turn.
@@ -78,7 +76,7 @@ try {
         threadId: row.threadId,
         server: "task_tree",
         tool,
-        arguments: {}
+        arguments: { projectRoot: cwd }
       });
       const text = result?.content?.[0]?.text ?? result?.result?.content?.[0]?.text ?? JSON.stringify(result);
       let parsed = null;

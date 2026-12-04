@@ -39,15 +39,11 @@ export async function loadThreadContext({ codexHome, threadId } = {}) {
   } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 }
 
-// Remove from the live lookup, preserving a private recoverable copy.
+// Explicit deletion removes the requested dialogue, without a hidden copy.
 export async function archiveThreadDialogue({ codexHome, threadId } = {}) {
   const file = dialogueFile(codexHome, threadId);
   if (writes.has(file)) await writes.get(file);
-  const folder = path.join(path.dirname(file), 'deleted');
-  await mkdir(folder, { recursive: true, mode: 0o700 });
-  try {
-    await rename(file, path.join(folder, `${threadId}-${randomUUID()}.json`));
-  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  await unlink(file).catch(error=>{if(error.code!=='ENOENT')throw error;});
 }
 
 export async function saveThreadDialogue({ codexHome, threadId, cwd, messages, contextCache } = {}) {

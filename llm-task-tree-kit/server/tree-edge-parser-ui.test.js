@@ -3,10 +3,20 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 
-const roots=['..','../llm-task-tree-kit','../marketplace/plugins/task-tree/runtime'];
+// Each root names a distribution copy. When the kit itself is the project, some
+// of them resolve to the same directory, and testing one twice reported a
+// missing file that was only a duplicate label. Compare resolved paths.
+import { realpath } from 'node:fs/promises';
+const candidates = [...new Set(['..', '../llm-task-tree-kit', '../marketplace/plugins/task-tree/runtime']
+  .map(root => new URL(`${root}/public/app.js`, import.meta.url)))];
+const roots = [];
+for (const candidate of candidates) {
+  let resolved = '';
+  try { resolved = await realpath(candidate); } catch { continue; }
+  roots.push(resolved);
+}
 for(const root of roots) test(`graph section accepts namespaced edge IDs without silently dropping them: ${root}`,async()=>{
-  const file=new URL(`${root}/public/app.js`,import.meta.url);
-  const source=await readFile(file,'utf8');
+  const source=await readFile(root,'utf8');
   const context=vm.createContext({workspaceMode:'main'});
   vm.runInContext(source.slice(source.indexOf('const nodeFieldLabels ='),source.indexOf('\nlet nodes =')),context);
   for(const name of ['unique','sanitizeId','parseEndpointList','normalizeEdges','nextEdgeId','parseMarkdown']) {

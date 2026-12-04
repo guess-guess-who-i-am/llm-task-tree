@@ -1,60 +1,67 @@
-// Model input projection only. Never mutate the durable/exported dialogue.
-// Semantic natural-language supersession is deliberately not guessed.
-export const ACTIVE_HISTORY_POLICY = 'tree-user-history/v1';
+import {createHash} from 'node:crypto';
+// Projection never rewrites user requirements or the durable dialogue.
+export const ACTIVE_HISTORY_POLICY = 'tree-user-history/v3';
 
-function configBlocks(text) {
-  const blocks = [];
-  const marker = /(?:配置完整JSON|最新更正)[：:]\s*/g;
-  for (const match of text.matchAll(marker)) {
-    const start = match.index + match[0].length;
-    if (text[start] !== '{') continue;
-    let depth = 0, quoted = false, escaped = false;
-    for (let end = start; end < text.length; end++) {
-      const char = text[end];
-      if (quoted) {
-        if (escaped) escaped = false;
-        else if (char === '\\') escaped = true;
-        else if (char === '"') quoted = false;
-      } else if (char === '"') quoted = true;
-      else if (char === '{') depth++;
-      else if (char === '}' && --depth === 0) {
-        try {
-          const value = JSON.parse(text.slice(start, end + 1));
-          if (value && typeof value === 'object' && !Array.isArray(value)) blocks.push({ start, end: end + 1, value });
-        } catch { /* Invalid source is retained verbatim, not repaired. */ }
-        break;
-      }
-    }
+// These are source-reference signals, not a semantic acceptance classifier.
+// Rejections/amendments also need the source they refer to. Unmatched old
+// narration remains available through history_search/history_read.
+const referencesReply = /^(?:好(?:的)?|可以|行|没问题|没错|对|是的|ok(?:ay)?|yes|sure)(?=$|[，,。.!！\s])|同意|方案|就这样|就这么|照这个|你(?:刚才)?说|按.{0,12}(?:你|这个|这版|这套|刚才|上面|之前|第二)|用.{0,8}(?:这个|这版|第二|那个)|(?:第一|第二|第三|另一)种|\b(?:agree|agreed|accept|accepted|option|proposal|your plan|as discussed)\b/i;
+const textOf = message => typeof message?.content === 'string' ? message.content
+  : Array.isArray(message?.content) ? message.content.filter(x=>x?.type==='text').map(x=>x.text||'').join('\n') : '';
+
+export function hostAssignmentMetadata(value) {
+  if(value?.origin!=='host-assignment'||typeof value.runId!=='string'||!value.runId
+    ||typeof value.taskId!=='string'||!value.taskId||!Number.isSafeInteger(value.generation)||value.generation<1
+    ||!(/^[a-f0-9]{64}$/).test(value.contractHash||''))return;
+  const {origin,runId,taskId,generation,contractHash}=value;
+  return {origin,runId,taskId,generation,contractHash};
+}
+
+export function appendHostAssignment(messages,prompt,identity) {
+  const source=Array.isArray(messages)?messages:[];
+  const content=String(prompt||'');
+  const metadata=hostAssignmentMetadata({...identity,origin:'host-assignment',
+    contractHash:createHash('sha256').update(content).digest('hex')});
+  if(!metadata)return [...source,{role:'user',content}];
+  const matching=message=>{const a=hostAssignmentMetadata(message?.hostAssignment);
+    return a&&a.runId===metadata.runId&&a.taskId===metadata.taskId&&a.generation===metadata.generation&&a.contractHash===metadata.contractHash;};
+  if(matching(source.at(-1)))return [...source];
+  const latest=source.findLast(message=>{const a=hostAssignmentMetadata(message?.hostAssignment);
+    return a&&a.runId===metadata.runId&&a.taskId===metadata.taskId&&a.generation===metadata.generation;});
+  if(matching(latest))return [...source,{role:'user',content:`【宿主续接】继续任务 ${metadata.taskId}（第 ${metadata.generation} 代）；分工合同未变。复用上文合同、已保存成果及最新用户指导，只推进未完成部分。`}];
+  return [...source,{role:'user',content,hostAssignment:metadata}];
+}
+
+export function projectHostAssignments(messages) {
+  const source = Array.isArray(messages) ? messages : [];
+  const latestAssignments=new Map();
+  for(let i=0;i<source.length;i++){
+    const a=source[i]?.role==='user'&&hostAssignmentMetadata(source[i].hostAssignment);
+    if(a)latestAssignments.set(JSON.stringify([a.runId,a.taskId,a.generation]),i);
   }
-  return blocks;
+  return source.filter((m,i)=>{
+    const a=m.role==='user'&&hostAssignmentMetadata(m.hostAssignment);
+    return !a||latestAssignments.get(JSON.stringify([a.runId,a.taskId,a.generation]))===i;
+  });
 }
 
 export function projectActiveUserHistory(messages) {
-  const source = Array.isArray(messages) ? messages : [];
-  const lastUser = source.findLastIndex(m => m.role === 'user');
-  // Keep the most recent reply for referential requests such as "use option 2".
-  const recentReply = source.findLastIndex((m, i) => i < lastUser && m.role === 'assistant');
-  const replacements = new Map(), records = new Map();
-  for (let i = 0; i < source.length; i++) {
-    const message = source[i];
-    if (message.role !== 'user' || typeof message.content !== 'string') continue;
-    const blocks = configBlocks(message.content);
-    records.set(i, blocks);
-    for (const block of blocks) for (const key of Object.keys(block.value)) replacements.set(key, block);
+  const original=Array.isArray(messages)?messages:[];
+  const source=projectHostAssignments(original);
+  const lastUser=source.findLastIndex(m=>m.role==='user');
+  const keep=new Set();
+  let previousReply = -1;
+  for (let i=0;i<source.length;i++) {
+    const m=source[i];
+    if (m.role==='assistant' && !m.tool_calls?.length && textOf(m).trim()) previousReply=i;
+    if (m.role==='user' && previousReply>=0 && referencesReply.test(textOf(m))) keep.add(previousReply);
   }
-  const projected = source.flatMap((message, i) => {
-    // Tool-call groups are current protocol, not historical narration.
-    if (message.role === 'assistant' && !message.tool_calls?.length && i !== recentReply && i < lastUser) return [];
-    let content = message.content;
-    for (const block of (records.get(i) || []).toReversed()) {
-      const entries = Object.entries(block.value).filter(([key]) => replacements.get(key) === block);
-      if (entries.length !== Object.keys(block.value).length) {
-        content = content.slice(0, block.start) + (entries.length ? JSON.stringify(Object.fromEntries(entries)) : '') + content.slice(block.end);
-      }
-    }
-    return content === message.content ? [message] : [{ ...message, content }];
+  const recentReply=source.findLastIndex((m,i)=>i<lastUser && m.role==='assistant');
+  if(recentReply>=0)keep.add(recentReply);
+  const projected=source.filter((m,i)=>{
+    return m.role!=='assistant'||m.tool_calls?.length||i>=lastUser||keep.has(i);
   });
-  return { messages: projected, stats: { policy: ACTIVE_HISTORY_POLICY, sourceMessages: source.length,
-    projectedMessages: projected.length, sourceBytes: Buffer.byteLength(JSON.stringify(source)),
-    projectedBytes: Buffer.byteLength(JSON.stringify(projected)) } };
+  return {messages:projected,stats:{policy:ACTIVE_HISTORY_POLICY,sourceMessages:original.length,
+    projectedMessages:projected.length,sourceBytes:Buffer.byteLength(JSON.stringify(original)),
+    projectedBytes:Buffer.byteLength(JSON.stringify(projected))}};
 }

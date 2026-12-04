@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
  * The SSH launcher also needs the POSIX project installer, protocols and templates on the
  * destination host; these travel with the plugin so remote deployment is self-contained.
  */
-export const RUNTIME_SOURCES = ["package.json", "package-lock.json", "server.js", "scripts/mcp-server.mjs", "scripts/ocr-image.swift", "scripts/prewarm-chat-attachments.mjs", "scripts/install-linux-project.mjs", "scripts/remote-workspace-bootstrap.mjs", "AGENTS.task-tree.md", "AGENTS.node-writing.md", "start-task-tree.sh", "templates", "skills", "server", "public"];
+export const RUNTIME_SOURCES = ["package.json", "package-lock.json", "server.js", "scripts/mcp-server.mjs", "scripts/ocr-image.swift", "scripts/prewarm-chat-attachments.mjs", "scripts/install-linux-project.mjs", "scripts/remote-workspace-bootstrap.mjs", "scripts/project-service.mjs", "scripts/project-service-macos.mjs", "AGENTS.task-tree.md", "AGENTS.node-writing.md", "start-task-tree.sh", "templates", "skills", "server", "public"];
 
 /** The entry the plugin's mcp.json names, relative to the plugin root. */
 export const RUNTIME_ENTRY = "./runtime/scripts/mcp-server.mjs";
@@ -47,9 +47,9 @@ async function runtimeFiles(sourceRoot) {
 
 // The development checkout keeps portable protocols/templates in its kit directory.
 async function sourceDirectory(sourceRoot, rel) {
-  if (existsSync(path.join(sourceRoot, rel))) return sourceRoot;
   const kit = path.join(sourceRoot, 'llm-task-tree-kit');
   if (existsSync(path.join(kit, rel))) return kit;
+  if (existsSync(path.join(sourceRoot, rel))) return sourceRoot;
   return sourceRoot;
 }
 

@@ -1,7 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { runReadWaves } from './read-wave.js';
+import { runReadWaves, createReadLimiter } from './read-wave.js';
+
+test('nested producers share leaf slots, release failures, and refill without a batch barrier',async()=>{
+ const limit=createReadLimiter(2),events=[];let releaseSlow,active=0,peak=0;
+ const slow=new Promise(resolve=>{releaseSlow=resolve;});
+ const operation=(id,body=async()=>{})=>limit(async()=>{
+  events.push('start-'+id);peak=Math.max(peak,++active);
+  try{await body();return id;}finally{active--;events.push('end-'+id);}
+ });
+ const failure=new Error('read failed');
+ const first=operation('slow',()=>slow),second=operation('failed',()=>Promise.reject(failure));
+ const third=operation('next');
+ await assert.rejects(second,error=>error===failure);
+ assert.equal(await third,'next');assert.equal(peak,2);
+ assert.ok(!events.includes('end-slow'),'queued work refills the free slot while its sibling remains active');
+ releaseSlow();assert.equal(await first,'slow');
+});
+
+test('shared leaf limiter rejects queued work after cancellation without invoking it',async()=>{
+ const controller=new AbortController(),reason=new Error('user closed page');
+ const limit=createReadLimiter(1,{signal:controller.signal});let release,called=false;
+ const active=limit(()=>new Promise(resolve=>{release=resolve;}));
+ const queued=limit(()=>{called=true;});
+ const rejected=assert.rejects(queued,error=>error===reason);
+ await Promise.resolve();controller.abort(reason);release('retained receipt');
+ assert.equal(await active,'retained receipt');await rejected;assert.equal(called,false);
+});
 
 const items = count => Array.from({ length: count }, (_, index) => ({ id: `read-${index}`, index }));
 

@@ -5,11 +5,11 @@
  */
 
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const EXECUTION_SPINE = ["ROOT", "N1", "N2", "N3", "N4", "N5", "N6", "N7"];
-const MAX_VERSIONS = 40;
+const MAX_VERSIONS = 1;
 const VALID_MODES = new Set(["project", "run"]);
 
 function uid(prefix) {
@@ -114,7 +114,8 @@ function isExecutionNode(id) {
   if (id === "ROOT") return true;
   if (isReferenceNode(id) || isParallelNode(id)) return false;
   if (isDetailNode(id)) return true;
-  return /^N\d+$/.test(id);
+  // Node identity is not a type: generated projects use semantic IDs too.
+  return Boolean(id);
 }
 
 function nodeSortKey(id) {
@@ -128,6 +129,9 @@ function compareNodeId(a, b) {
   const ka = nodeSortKey(a);
   const kb = nodeSortKey(b);
   if (ka[0] !== kb[0]) return ka[0] - kb[0];
+  // Unnumbered nodes keep their declaration order (stable sort). Alphabetical
+  // order of IDs does not encode the user's workflow.
+  if (ka[0] === 999) return 0;
   return String(ka[1]).localeCompare(String(kb[1]));
 }
 
@@ -135,8 +139,7 @@ function toExecMilestone(id) {
   if (!id || id === "ROOT") return "ROOT";
   if (isReferenceNode(id) || isParallelNode(id)) return null;
   if (isDetailNode(id)) return parentMilestoneId(id);
-  if (/^N\d+$/.test(id)) return id;
-  return null;
+  return id;
 }
 
 function resolveReferenceAnchorExecId(refId, edges) {
@@ -325,26 +328,28 @@ function mergeCatalog(main, extra) {
   };
 }
 
-export async function buildExecutionCatalog({ projectRoot, treeFile, subtreesDir }) {
+export async function buildExecutionCatalog({ projectRoot, treeFile }) {
   const mainMarkdown = existsSync(treeFile) ? await readFile(treeFile, "utf8") : "";
   let catalog = parseFlowMarkdown(mainMarkdown);
-
-  const subtreeFiles = new Set();
-  for (const node of catalog.nodes) {
-    if (node.subtreeFile) subtreeFiles.add(node.subtreeFile.replace(/\\/g, "/"));
-  }
-  if (existsSync(subtreesDir)) {
-    const names = await readdir(subtreesDir);
-    for (const name of names) {
-      if (name.endsWith(".md")) subtreeFiles.add(`subtrees/${name}`);
-    }
-  }
-
-  for (const rel of subtreeFiles) {
-    const filePath = path.join(projectRoot, rel);
+  // A directory is storage, not ownership. Other registered trees and retained
+  // parallel branches may share subtrees/ without belonging to this workflow.
+  const root = await realpath(projectRoot);
+  const visited = new Set(existsSync(treeFile) ? [await realpath(treeFile)] : []);
+  const subtreeFiles = catalog.nodes.map(node => node.subtreeFile).filter(Boolean);
+  for (const relative of subtreeFiles) {
+    const rel = relative.replace(/\\/g, "/");
+    const candidate = path.resolve(root, rel);
+    if (path.isAbsolute(rel) || !candidate.startsWith(root + path.sep))
+      throw new Error(`子树关联必须在当前项目内：${rel}`);
+    const filePath = candidate;
     if (!existsSync(filePath)) continue;
-    const md = await readFile(filePath, "utf8");
-    catalog = mergeCatalog(catalog, parseFlowMarkdown(md));
+    const actual = await realpath(filePath);
+    if (!actual.startsWith(root + path.sep)) throw new Error(`子树关联不能通过链接离开当前项目：${rel}`);
+    if (visited.has(actual)) continue;
+    visited.add(actual);
+    const parsed = parseFlowMarkdown(await readFile(actual, "utf8"));
+    catalog = mergeCatalog(catalog, parsed);
+    subtreeFiles.push(...parsed.nodes.map(node => node.subtreeFile).filter(Boolean));
   }
 
   return catalog;
@@ -506,16 +511,19 @@ export async function backupFlowScriptBeforeTreeEdit({ scriptsDir, reason }) {
   }
 }
 
+function visitFlowBlocks(blocks, visit) {
+  for (const block of blocks || []) {
+    visit(block);
+    visitFlowBlocks(block.body, visit);
+    visitFlowBlocks(block.elseBody, visit);
+  }
+}
+
 export function collectFlowNodeIds(blocks) {
   const ids = [];
-  const visit = (items) => {
-    for (const block of items || []) {
-      if ((block.type === "task" || block.type === "ref") && block.nodeId) ids.push(block.nodeId);
-      visit(block.body);
-      visit(block.elseBody);
-    }
-  };
-  visit(blocks);
+  visitFlowBlocks(blocks, block => {
+    if ((block.type === "task" || block.type === "ref") && block.nodeId) ids.push(block.nodeId);
+  });
   return ids;
 }
 
@@ -531,7 +539,12 @@ export function resolveRebuiltFlowFocus({ previousFocusId = "", blocks = [], gra
 export function computeFlowDrift(catalog, blocks) {
   const nodes = catalog?.nodes || [];
   const nodesById = Object.fromEntries(nodes.map((n) => [n.id, n]));
-  const execIds = orderedExecutionNodeIds(nodes);
+  // Compare against the actual builder contract: it replaces a numbered parent
+  // with grouped child tasks and places reference/parallel blocks explicitly.
+  // A second ID-based classifier otherwise reports the builder's own output as
+  // broken forever, even immediately after a successful rebuild.
+  const execIds = collectFlowNodeIds(autoBuildFlowScript({ ...catalog, nodes,
+    edges: catalog?.edges || [], graphState: catalog?.graphState || {} }, "project").blocks);
   const flowIds = collectFlowNodeIds(blocks);
   const flowSet = new Set(flowIds);
   const catalogSet = new Set(nodes.map((n) => n.id));
@@ -540,10 +553,10 @@ export function computeFlowDrift(catalog, blocks) {
   const staleInFlow = [...new Set(flowIds.filter((id) => !catalogSet.has(id)))];
 
   const statusMismatch = [];
-  for (const block of blocks || []) {
-    if (block.type !== "task" && block.type !== "ref") continue;
+  visitFlowBlocks(blocks, block => {
+    if (block.type !== "task" && block.type !== "ref") return;
     const node = nodesById[block.nodeId];
-    if (!node) continue;
+    if (!node) return;
     const expected = completionToStatus(node.completion);
     if (block.status !== expected) {
       statusMismatch.push({
@@ -553,7 +566,7 @@ export function computeFlowDrift(catalog, blocks) {
         expectedStatus: expected
       });
     }
-  }
+  });
 
   const execOrder = execIds.filter((id) => flowSet.has(id));
   const flowOrder = flowIds.filter((id) => catalogSet.has(id));
@@ -579,14 +592,22 @@ export function computeFlowDrift(catalog, blocks) {
 export function syncFlowBlockStatuses(catalog, blocks) {
   const nodesById = Object.fromEntries((catalog?.nodes || []).map((n) => [n.id, n]));
   let changed = 0;
-  const next = (blocks || []).map((block) => {
-    if (block.type !== "task" && block.type !== "ref") return block;
-    const node = nodesById[block.nodeId];
-    if (!node) return block;
-    const expected = completionToStatus(node.completion);
-    if (block.status === expected) return block;
-    changed += 1;
-    return { ...block, status: expected };
+  const update = items => (items || []).map(block => {
+    let next = block;
+    for (const key of ["body", "elseBody"]) if (Array.isArray(block[key]))
+      next = { ...next, [key]: update(block[key]) };
+    if (block.type === "task" || block.type === "ref") {
+      const node = nodesById[block.nodeId];
+      if (node) {
+        const expected = completionToStatus(node.completion);
+        if (block.status !== expected) {
+          changed += 1;
+          next = { ...next, status: expected };
+        }
+      }
+    }
+    return next;
   });
+  const next = update(blocks);
   return { blocks: next, changed };
 }

@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+const tree=n=>'# LLM Task Graph\n## ROOT - 历史验证\n- Notes: '+n+'\n# GraphState\n- Current: ROOT\n- Next: ROOT\n# Edges\n';
+test('autosave, external updates and subtrees retain distinct history; preview is read-only and restore remains reversible',{timeout:45000},async t=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'tree-history-'));await writeFile(path.join(root,'task-tree.md'),tree('原始'));
+ await mkdir(path.join(root,'subtrees'));await writeFile(path.join(root,'subtrees/a.md'),tree('子树原始'));
+ const kit=path.resolve(import.meta.dirname,'..');
+ const child=spawn(process.execPath,[path.join(kit,'server.js')],{cwd:kit,env:{...process.env,PORT:'0',TASK_TREE_PROJECT_ROOT:root,TASK_TREE_NO_OPEN:'1',CODEX_HOME:path.join(root,'codex'),TASK_TREE_GLOBAL_ENV_FILE:path.join(root,'absent.env')},stdio:['ignore','pipe','pipe']});
+ let log='';child.stdout.on('data',b=>log+=b);child.stderr.on('data',b=>log+=b);
+ t.after(async()=>{if(child.exitCode===null){child.kill();await new Promise(resolve=>child.once('exit',resolve));}await rm(root,{recursive:true,force:true});});
+ const base=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error(log)),12000);child.stdout.on('data',()=>{const match=log.match(/running at (http:\/\/127\.0\.0\.1:\d+)/);if(match){clearTimeout(timer);resolve(match[1]);}});child.once('error',reject);});
+ async function req(url,body,method='POST'){const r=await fetch(base+url,body?{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{});const data=await r.json();assert.equal(r.status,200,JSON.stringify(data));return data;}
+ const versions=async()=> (await req('/api/versions?tree=method')).versions;
+ await versions();
+ for(const value of ['第一次','第二次','第三次'])await req('/api/tree',{treeId:'method',markdown:tree(value),source:'ui',backup:false,reason:'自动保存'},'PUT');
+ let entries=await versions();assert.ok(entries.filter(v=>!v.isCurrent).length>=3,'every distinct autosaved state must survive');
+ const original=entries.find(v=>!v.isCurrent);
+ const before=await readFile(path.join(root,'task-tree.md'),'utf8');
+ const preview=await req('/api/version?tree=method&name='+encodeURIComponent(original.name));assert.ok(preview.markdown.includes('历史验证'));assert.equal(await readFile(path.join(root,'task-tree.md'),'utf8'),before);
+ const count=entries.length;await req('/api/tree',{treeId:'method',markdown:tree('第三次'),source:'ui',backup:false},'PUT');assert.equal((await versions()).length,count,'unchanged content is not a new version');
+ await writeFile(path.join(root,'task-tree.md'),tree('外部合入'));await versions();
+ await req('/api/restore',{treeId:'method',name:original.name});entries=await versions();
+ const bodies=await Promise.all(entries.map(v=>req('/api/version?tree=method&name='+encodeURIComponent(v.name)).then(r=>r.markdown)));
+ assert.ok(bodies.includes(tree('第三次')));assert.ok(bodies.includes(tree('外部合入')),'restore must preserve the state it replaces');
+ assert.equal(new Set(bodies).size,bodies.length,'identical states are stored once');
+ await req('/api/subtree-file/versions?path=subtrees/a.md');
+ for(const value of ['子树一','子树二','子树三'])await req('/api/subtree-file',{path:'subtrees/a.md',markdown:tree(value),backup:false,source:'ui',treeId:'method'});
+ const sub=(await req('/api/subtree-file/versions?path=subtrees/a.md')).versions;assert.ok(sub.filter(v=>!v.isCurrent).length>=3);
+ const old=sub.find(v=>!v.isCurrent);await req('/api/subtree-file/restore',{path:'subtrees/a.md',name:old.name});
+ assert.ok((await req('/api/subtree-file/versions?path=subtrees/a.md')).versions.length>=4);
+ const bad=await fetch(base+'/api/version?tree=method&name=..%2Ftask-tree.md');assert.equal(bad.status,404);
+});

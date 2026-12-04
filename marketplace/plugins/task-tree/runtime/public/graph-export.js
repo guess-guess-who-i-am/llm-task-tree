@@ -1,7 +1,7 @@
 const EXPORT_FONT_FAMILY = "Segoe UI, Microsoft YaHei, sans-serif";
 const EXPORT_FONT_SIZE = 13;
 const EXPORT_LABEL_FONT_SIZE = 12;
-const LINE_HEIGHT = 16;
+const LINE_HEIGHT = 20;
 const PAD = 12;
 const LABEL_W = 44;
 const HEADER_H = 36;
@@ -18,22 +18,31 @@ function escapeXml(value) {
     .replace(/'/g, "&apos;");
 }
 
-function textAttrs({ label = false, fill } = {}) {
+function textAttrs({ label = false, fill, readable = false } = {}) {
   const parts = [
     `font-family="${EXPORT_FONT_FAMILY}"`,
-    `font-size="${label ? EXPORT_LABEL_FONT_SIZE : EXPORT_FONT_SIZE}"`,
+    `font-size="${readable ? (label ? 16 : 18) : (label ? EXPORT_LABEL_FONT_SIZE : EXPORT_FONT_SIZE)}"`,
     `fill="${fill || (label ? "#176b5b" : "#29312d")}"`
   ];
   if (label) parts.push('font-weight="700"');
   return parts.join(" ");
 }
+let exportTextContext;
+const glyphWidths = new Map();
 function charDisplayWidth(ch) {
   if (!ch) return 0;
+  if (glyphWidths.has(ch)) return glyphWidths.get(ch);
   const code = ch.codePointAt(0);
-  if (code <= 0x007f) return 7;
-  if (code <= 0x00ff) return 8;
-  if (/\s/.test(ch)) return 4;
-  return 13;
+  let width = /\s/.test(ch) ? 4 : code <= 0x007f
+    ? /[MW@%&#]/.test(ch) ? 14 : /[A-Z]/.test(ch) ? 10 : 8
+    : code <= 0x00ff ? 10 : code > 0xffff ? 18 : 14;
+  if (exportTextContext === undefined) {
+    exportTextContext = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+    if (exportTextContext) exportTextContext.font = `${EXPORT_FONT_SIZE}px ${EXPORT_FONT_FAMILY}`;
+  }
+  if (exportTextContext) width = Math.max(width, Math.ceil(exportTextContext.measureText(ch).width));
+  glyphWidths.set(ch, width);
+  return width;
 }
 
 function textDisplayWidth(text) {
@@ -73,8 +82,8 @@ function longestLineWidth(lines) {
   return lines.reduce((max, line) => Math.max(max, textDisplayWidth(line)), 0);
 }
 
-export function getExportNodeRows(node, folded, { includeNextPlan = false } = {}) {
-  if (folded) {
+export function getExportNodeRows(node, folded, { includeNextPlan = false, forScreen = false } = {}) {
+  if (forScreen && folded) {
     return [
       { label: "问题", value: node.problem },
       { label: "思路", value: node.approach },
@@ -84,6 +93,7 @@ export function getExportNodeRows(node, folded, { includeNextPlan = false } = {}
   const rows = [
     { label: "问题", value: node.problem },
     { label: "思路", value: node.approach },
+    ...(!forScreen ? [{ label: "输入", value: node.input }, { label: "输出", value: node.output }] : []),
     { label: "评价", value: node.metrics },
     { label: "批注", value: node.notes },
     { label: "结果", value: node.currentResult },
@@ -91,9 +101,9 @@ export function getExportNodeRows(node, folded, { includeNextPlan = false } = {}
   ];
   if (node.codeLoc) rows.push({ label: "代码", value: node.codeLoc });
   if (node.caseStudy) rows.push({ label: "案例", value: node.caseStudy });
-  if (node.nextIdea) rows.push({ label: "Agent执行", value: node.nextIdea });
-  if (includeNextPlan && node.nextPlan) rows.push({ label: "用户备忘", value: node.nextPlan });
-  if (node.selectedSkills) rows.push({ label: "Skill", value: node.selectedSkills });
+  if (forScreen && node.nextIdea) rows.push({ label: "Agent执行", value: node.nextIdea });
+  if (forScreen && includeNextPlan && node.nextPlan) rows.push({ label: "用户备忘", value: node.nextPlan });
+  if (forScreen && node.selectedSkills) rows.push({ label: "Skill", value: node.selectedSkills });
   return rows;
 }
 
@@ -118,17 +128,190 @@ export function measureExportNode(node, exportWidth, folded, options = {}) {
 
   let height = HEADER_H + PAD;
   for (const row of rows) {
-    height += 6 + row.lines.length * LINE_HEIGHT + 8;
+    height += 6 + row.lines.length * (options.forScreen ? 16 : LINE_HEIGHT) + 8;
   }
   height += PAD;
   return { width: contentWidth, height: Math.max(height, 120), rows };
 }
 
 export function measureNodeContentHeight(node, width, folded, options = {}) {
-  return measureExportNode(node, width, folded, options).height;
+  return measureExportNode(node, width, folded, { ...options, forScreen: true }).height;
 }
 
 export { MIN_EXPORT_WIDTH };
+
+// Only read selected subtree files. Expansion belongs to the export snapshot, never
+// to unfoldSubtree(), which persists the main tree and deletes the subtree file.
+export async function expandExportGraph(graph, expandedFiles, loadSubtree) {
+  const nodes = [], subtrees = [], seenIds = new Set();
+  const edges = structuredClone(graph.edges || []);
+  async function visit(source, ancestors = []) {
+    const node = structuredClone(source);
+    if (seenIds.has(node.id)) throw new Error(`导出节点 ID 重复：${node.id}`);
+    const file = String(node.subtreeFile || '').trim();
+    if (file) subtrees.push({ file, nodeId: node.id, title: node.title || node.id, depth: ancestors.length, expanded: expandedFiles.has(file) });
+    if (!file || !expandedFiles.has(file)) {
+      seenIds.add(node.id);
+      nodes.push(node);
+      return;
+    }
+    if (ancestors.includes(file)) throw new Error(`子树引用循环：${file}`);
+    const subtree = await loadSubtree(node);
+    const root = subtree.nodes?.find(item => item.id === node.id);
+    if (!root) throw new Error(`子树 ${file} 缺少根节点 ${node.id}`);
+    const expandedRoot = { ...node, ...structuredClone(root), folded: false, subtreeFile: '', subtreeCount: 0 };
+    seenIds.add(node.id);
+    nodes.push(expandedRoot);
+    edges.push(...structuredClone(subtree.edges || []));
+    for (const child of subtree.nodes) {
+      if (child !== root) await visit(child, [...ancestors, file]);
+    }
+  }
+  for (const node of graph.nodes || []) await visit(node);
+  const uniqueEdges = new Map();
+  for (const edge of edges) {
+    if ((edge.endpoints || []).some(id => !seenIds.has(id))) throw new Error('导出连线引用了不存在的节点');
+    const key = JSON.stringify([edge.endpoints, edge.label || '', edge.notes || '']);
+    if (!uniqueEdges.has(key)) uniqueEdges.set(key, edge);
+  }
+  return { nodes, edges: [...uniqueEdges.values()], subtrees };
+}
+
+// Render data, not the interactive DOM: no hidden <details>, clipped card heights,
+// editor widgets, CSS dependencies or foreignObject incompatibilities in the file.
+export function buildTreeGraphSvg({ nodes = [], edges = [] }, { padding = 48 } = {}) {
+  if (!nodes.length) return null;
+  const layouts = new Map(nodes.map(node => {
+    const layout = measureExportNode(node, MIN_EXPORT_WIDTH, false);
+    // Export uses readable 18 px body text independently of compact canvas metrics.
+    const scale=18/EXPORT_FONT_SIZE;
+    const wrapReadable=(value,width)=>wrapLines(value,(width-PAD*2-LABEL_W)/scale+PAD*2+LABEL_W);
+    layout.rows.forEach(row=>{row.lines=wrapReadable(row.value,layout.width);});
+    layout.titleLines = wrapReadable(`${node.id} · ${node.title || node.id}`,layout.width+LABEL_W);
+    layout.headerHeight = Math.max(HEADER_H, 16 + layout.titleLines.length * 28);
+    layout.height=layout.headerHeight+PAD*2+layout.rows.reduce((total,row)=>total+14+row.lines.length*28,0);
+    if (node.completion || node.subtreeFile) layout.height += 22;
+    return [node.id, layout];
+  }));
+  const rootId = nodes.find(node => node.id === 'ROOT')?.id || nodes[0].id;
+  const adjacency = globalThis.TaskTreeLayout.buildSpanningTreeAdjacency({ nodeIds: nodes.map(n => n.id), nodes, edges, rootId });
+  const positions = globalThis.TaskTreeLayout.layoutContourTree({
+    rootId, adjacency, widthOf: id => layouts.get(id).width, heightOf: id => layouts.get(id).height, left: padding, top: padding
+  });
+  const width = Math.max(...nodes.map(n => positions.get(n.id).x + layouts.get(n.id).width)) + padding;
+  const height = Math.max(...nodes.map(n => positions.get(n.id).y + layouts.get(n.id).height)) + padding;
+  const parts = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
+    '<rect width="100%" height="100%" fill="#fbfbf8"/>'
+  ];
+  for (const edge of edges) {
+    const endpoints = (edge.endpoints || []).filter(id => positions.has(id));
+    if (endpoints.length < 2) continue;
+    const points = endpoints.map(id => {
+      const p = positions.get(id), l = layouts.get(id);
+      return { x: p.x + l.width / 2, top: p.y, bottom: p.y + l.height };
+    });
+    const first = points[0];
+    for (const end of points.slice(1)) {
+      const downward = end.top >= first.top;
+      const y1 = downward ? first.bottom : first.top, y2 = downward ? end.top : end.bottom;
+      const mid = (y1 + y2) / 2;
+      parts.push(`<path d="M ${first.x} ${y1} C ${first.x} ${mid}, ${end.x} ${mid}, ${end.x} ${y2}" fill="none" stroke="#a3b6ab" stroke-width="1.5"/>`);
+      if (edge.label) parts.push(`<text x="${(first.x + end.x) / 2}" y="${mid - 6}" text-anchor="middle" ${textAttrs({readable:true, label: true })}>${escapeXml(edge.label)}</text>`);
+    }
+  }
+  for (const node of nodes) {
+    const layout = layouts.get(node.id), point = positions.get(node.id);
+    const folded = Boolean(node.subtreeFile);
+    parts.push(`<g data-node-id="${escapeXml(node.id)}" transform="translate(${point.x} ${point.y})">`,
+      `<rect width="${layout.width}" height="${layout.height}" rx="12" fill="white" stroke="#b4cbbf"/>`,
+      `<rect x="1" y="1" width="${layout.width - 2}" height="${layout.headerHeight}" rx="11" fill="#eaf3ed"/>`);
+    layout.titleLines.forEach((line, index) => parts.push(`<text x="${PAD}" y="${22 + index * 28}" ${textAttrs({readable:true, label: true })}>${escapeXml(line)}</text>`));
+    let y = layout.headerHeight + PAD;
+    for (const row of layout.rows) {
+      y += 6;
+      parts.push(`<text x="${PAD}" y="${y + 18}" ${textAttrs({readable:true, label: true })}>${escapeXml(row.label)}</text>`);
+      for (const line of row.lines) {
+        parts.push(`<text x="${PAD + LABEL_W}" y="${y + 18}" xml:space="preserve" ${textAttrs({readable:true})}>${escapeXml(line)}</text>`);
+        y += 28;
+      }
+      y += 8;
+    }
+    if (node.completion || folded) parts.push(`<text x="${PAD}" y="${layout.height - 5}" ${textAttrs({readable:true, fill: '#63776a' })}>${escapeXml([node.completion, folded ? '子树未展开' : ''].filter(Boolean).join(' · '))}</text>`);
+    parts.push('</g>');
+  }
+  parts.push('</svg>');
+  return parts.join('\n');
+}
+
+export async function chooseTreeSvgExport(graph, loadSubtree) {
+  const snapshot = structuredClone(graph), expandedFiles = new Set(), cache = new Map();
+  const load = async node => {
+    if (!cache.has(node.subtreeFile)) {
+      const promise = Promise.resolve().then(() => loadSubtree(node));
+      cache.set(node.subtreeFile, promise);
+      promise.catch(() => cache.delete(node.subtreeFile));
+    }
+    return cache.get(node.subtreeFile);
+  };
+  let prepared = await expandExportGraph(snapshot, expandedFiles, load);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'treeSvgExportDialog';
+  dialog.setAttribute('aria-labelledby', 'treeSvgExportTitle');
+  dialog.innerHTML = `<h2 id="treeSvgExportTitle">导出 SVG</h2>
+    <p>18px 大字，完整显示节点内容，自动换行、不截断。节点很多时建议使用旁边的 HTML 导出，可折叠、进入子树并鱼眼聚焦。</p>
+    <fieldset><legend>选择要展开的子树</legend><div class="treeSvgExportChoices"></div></fieldset>
+    <p class="treeSvgExportStatus" role="status" aria-live="polite"></p>
+    <div class="treeSvgExportActions"><button type="button" data-export-cancel>取消</button><button type="button" data-export-confirm>导出 SVG</button></div>`;
+  document.body.append(dialog);
+  const choices = dialog.querySelector('.treeSvgExportChoices'), status = dialog.querySelector('.treeSvgExportStatus');
+  const confirm = dialog.querySelector('[data-export-confirm]');
+  const render = () => {
+    choices.replaceChildren();
+    if (!prepared.subtrees.length) choices.textContent = '当前没有折叠子树，将导出当前树的所有节点。';
+    for (const item of prepared.subtrees) {
+      const label = document.createElement('label');
+      label.style.paddingLeft = `${item.depth * 20}px`;
+      const input = document.createElement('input');
+      input.type = 'checkbox'; input.checked = item.expanded; input.dataset.subtreeFile = item.file;
+      label.append(input, document.createTextNode(`${item.title}（${item.nodeId}）`));
+      choices.append(label);
+    }
+    status.textContent = `将导出 ${prepared.nodes.length} 个节点。未勾选的子树保留折叠摘要；不会修改原树。`;
+  };
+  render();
+  return new Promise(resolve => {
+    let cancelled = false;
+    dialog.addEventListener('close', () => { cancelled = true; dialog.remove(); resolve(null); }, { once: true });
+    dialog.querySelector('[data-export-cancel]').onclick = () => dialog.close();
+    choices.addEventListener('change', async event => {
+      const input = event.target;
+      if (!input.matches('input[type="checkbox"]')) return;
+      const file = input.dataset.subtreeFile;
+      const wasExpanded = expandedFiles.has(file);
+      if (input.checked) expandedFiles.add(file); else expandedFiles.delete(file);
+      confirm.disabled = true;
+      choices.querySelectorAll('input').forEach(el => { el.disabled = true; });
+      status.textContent = '正在读取所选子树…';
+      try {
+        const result = await expandExportGraph(snapshot, expandedFiles, load);
+        if (cancelled) return;
+        prepared = result;
+        render();
+      } catch (error) {
+        if (wasExpanded) expandedFiles.add(file); else expandedFiles.delete(file);
+        if (cancelled) return;
+        render();
+        status.textContent = `读取子树失败：${error.message}；已恢复上一次选择，可重试或取消。`;
+      } finally {
+        confirm.disabled = false;
+      }
+    });
+    confirm.onclick = () => { resolve(prepared); dialog.close(); };
+    dialog.showModal();
+  });
+}
 
 let cachedExportCss = null;
 

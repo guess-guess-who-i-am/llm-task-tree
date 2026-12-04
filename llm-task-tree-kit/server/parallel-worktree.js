@@ -1545,6 +1545,24 @@ export function createGitWorkspaceManager({ projectRoot, tempRoot } = {}) {
     }
   }
 
+  async function activatePersistentWorker(cwd, shared, operation, {signal}={}) {
+    const retry=Symbol('replacement-lease-raced');
+    for(;;){
+      signal?.throwIfAborted();
+      if(shared)await measurePhase('integration-lease-wait',cwd,()=>waitForIntegrationOwner(cwd,{signal}));
+      const result=await activateWorkspace(cwd,()=>queueWorktreeAdmin(async()=>{
+        signal?.throwIfAborted();
+        // Checkout may take minutes. A lease can arrive after the initial
+        // check, including from another service sharing this repository.
+        if(shared&&await workspaceLock(cwd))return retry;
+        return operation(retry);
+      },cwd));
+      // Never wait for the owner while holding the directory or Git admin
+      // queue: releasing the owner's lock needs those same resources.
+      if(result!==retry)return result;
+    }
+  }
+
   async function recoverIntegrationRefresh(cwd,{signal}={}) {
     const file=await integrationRefreshFile(cwd);
     const raw=await readFile(file,'utf8').catch(error=>{if(error.code==='ENOENT')return null;throw error;});
@@ -1658,7 +1676,7 @@ export function createGitWorkspaceManager({ projectRoot, tempRoot } = {}) {
       }
       const initialTrees=hasRepository
         ?String(await git(workerPath,['rev-parse','HEAD^{tree}',`${fromCommit}^{tree}`],{signal})).trim().split('\n'):[];
-      const reused=initialTrees.length===2&&initialTrees[0]===initialTrees[1]&&await queueWorktreeAdmin(()=>activateWorkspace(workerPath,async()=>{
+      const reused=initialTrees.length===2&&initialTrees[0]===initialTrees[1]&&await activatePersistentWorker(workerPath,shared,async()=>{
         signal?.throwIfAborted();
         const info=await lstat(workerPath);
         if(!info.isDirectory()||info.isSymbolicLink()||!existsSync(path.join(workerPath,'.git'))
@@ -1669,7 +1687,7 @@ export function createGitWorkspaceManager({ projectRoot, tempRoot } = {}) {
         await command(['update-ref','--no-deref','HEAD',fromCommit]);
         await pinCheckpoint(workerPath,fromCommit,{signal});
         return true;
-      }));
+      },{signal});
       if(reused)return;
       signal?.throwIfAborted();
       // Complete checkout before moving the original. Failed checkout (notably
@@ -1690,7 +1708,7 @@ export function createGitWorkspaceManager({ projectRoot, tempRoot } = {}) {
         // Build outside the transition: readers keep using the original while
         // checkout runs. Only activation/rollback requires exclusive access.
         await git(projectRoot, ['worktree', 'add', '--detach', replacement, fromCommit],{signal});
-        await queueWorktreeAdmin(()=>activateWorkspace(workerPath,async()=>{
+        await activatePersistentWorker(workerPath,shared,async retry=>{
           // One admin slot for both moves, including rollback. Individual
           // queued moves allowed unrelated checkouts to stretch this gap.
           const move=args=>gitCommand(projectRoot,['worktree','move',...args],{onTiming:gitTimingObserver});
@@ -1698,7 +1716,16 @@ export function createGitWorkspaceManager({ projectRoot, tempRoot } = {}) {
             signal?.throwIfAborted();
             const info = await lstat(workerPath);
             if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(`拒绝替换非普通工作区：${workerPath}`);
-            if (wasWorktree) await move(['--force',workerPath,previous]);
+            if (wasWorktree) {
+              try {await move(['--force',workerPath,previous]);}
+              catch(error){
+                // Cross-process leases can also land after our last read.
+                // Git's own refusal is the final guard; retry only before
+                // either directory has moved, without overriding the lock.
+                if(/cannot move a locked working tree/i.test(String(error.cause?.stderr||'')))return retry;
+                throw error;
+              }
+            }
             else await rename(workerPath, previous);
             movedOriginal = true;
             await move([replacement,workerPath]);
@@ -1711,7 +1738,7 @@ export function createGitWorkspaceManager({ projectRoot, tempRoot } = {}) {
             }
             throw error;
           }
-        }));
+        },{signal});
       } catch (error) {throw retain(error);}
       // The replacement is now installed. The old checkout was only a rollback
       // location for this transaction, not a permanent full-project backup.
@@ -1951,24 +1978,29 @@ export function createGitWorkspaceManager({ projectRoot, tempRoot } = {}) {
       await git(projectRoot,['worktree','lock','--reason',reason,cwd]);
       return workspaceProtection(cwd,reason);
     },
-    async seedWorkerBaseline(cwd, sourceCommit, files) {
+    async seedWorkerBaseline(cwd, sourceCommit, files, {owner,signal}={}) {
       // Host-created execution reports are inputs, not worker output. Establish
       // only these exact files as the common ancestor; a resumed worker can
       // contain unrelated dirty products and a user-owned index.
       const paths=[...new Set(files)];
-      if(!paths.length)return sourceCommit;
+      if(!paths.length||!owner)throw new Error('执行输入基线需要输入文件和所属分支');
       for(const file of paths)if(!file||path.isAbsolute(file)||file.split(/[\\/]/).includes('..'))
         throw new Error('执行输入基线路径必须属于工作区');
       const indexPath=path.join(baseDir,`seed-${randomUUID()}.index`);
       await mkdir(path.dirname(indexPath),{recursive:true});
       const env={...identity,GIT_INDEX_FILE:indexPath};
       try {
-        await git(cwd,['read-tree',sourceCommit],{env});
-        await addProjectChanges(git,cwd,paths,env);
-        const tree=String(await git(cwd,['write-tree'],{env})).trim();
-        const commit=String(await git(cwd,['commit-tree',tree,'-p',sourceCommit,'-m','Seed execution inputs'],{env})).trim();
-        await pinCheckpoint(cwd,commit);
-        return commit;
+        const command=(root,args,options={})=>git(root,args,{...options,signal});
+        await command(cwd,['read-tree',sourceCommit],{env});
+        await addProjectChanges(command,cwd,paths,env);
+        const tree=String(await command(cwd,['write-tree'],{env})).trim();
+        const commit=String(await command(cwd,['commit-tree',tree,'-p',sourceCommit,'-m','Seed execution inputs'],{env})).trim();
+        // Product checkpoints move independently and can have HEAD, rather
+        // than this synthetic input commit, as their parent.
+        const ownerRef=`refs/task-tree/runs/${createHash('sha256').update(owner).digest('hex')}`;
+        await importCommit(projectRoot,cwd,commit,{signal,preserveSource:true});
+        await command(projectRoot,['update-ref',ownerRef,commit]);
+        return {commit,ownerRef};
       } finally {await rm(indexPath,{force:true});}
     },
 
@@ -2338,7 +2370,7 @@ export function createGitWorkspaceManager({ projectRoot, tempRoot } = {}) {
         await measurePhase('integration-lease-wait',integrationPath,()=>waitForIntegrationOwner(integrationPath,{signal}));
       if(await refreshCleanIntegration(integrationPath,snapshotCommit,{signal}))return {conflicts:[]};
       signal?.throwIfAborted();
-      await preparePersistentWorker(integrationPath, snapshotCommit);
+      await preparePersistentWorker(integrationPath, snapshotCommit,{signal});
       return { conflicts: [] };
     },
 
@@ -2488,6 +2520,10 @@ export function createGitWorkspaceManager({ projectRoot, tempRoot } = {}) {
       // diff; never substitute the candidate's HEAD or a newer project HEAD.
       if(!await hasCommit(workerPath,baseCommit,{signal})){
         if(!await sharesRepository(workerPath))await assertRelatedClone(workerPath);
+        if(!await hasCommit(projectRoot,baseCommit,{signal}))
+          throw Object.assign(new Error(`成果仍保留，但原分支比较基线 ${baseCommit} 已不可读取；不能用当前 HEAD 代替：${workerPath}`),{
+            code:'WORKER_BASELINE_MISSING',stage:'worker-delivery',workspacePath:workerPath,commit:baseCommit
+          });
         await importCommit(workerPath,projectRoot,baseCommit,{signal});
       }
       // These three inventories are independent reads of the same checkout;

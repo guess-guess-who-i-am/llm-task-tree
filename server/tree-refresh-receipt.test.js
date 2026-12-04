@@ -11,8 +11,9 @@ async function polling() {
   const response = new Promise(resolve => { release = resolve; });
   const applied = [];
   const context = vm.createContext({
+    document: { addEventListener() {} },
     dirty: false, saveInFlight: false, saveTimer: null, modelPanelLoading: false,
-    workspaceMode: 'main', activeSubtreePath: '', viewTreeId: 'method', treeLoadSequence: 1,
+    workspaceSwitchInFlight: false, workspaceMode: 'main', activeSubtreePath: '', viewTreeId: 'method', treeLoadSequence: 1,
     lastLoadedMarkdown: 'old', lastSavedMarkdown: 'old', treeMarkdownCache: new Map(),
     fetch: async () => response, treeApiUrl: url => url,
     loadFromMarkdown: value => applied.push(value), setSaveState: () => {},

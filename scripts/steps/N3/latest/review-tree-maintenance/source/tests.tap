@@ -1,0 +1,1077 @@
+TAP version 13
+# Subtest: Stop maintenance classification requires every blocker to emit known structured issue codes
+ok 1 - Stop maintenance classification requires every blocker to emit known structured issue codes
+  ---
+  duration_ms: 225.160833
+  type: 'test'
+  ...
+# Subtest: shell tools and configured Hooks may run beyond old local command timeouts
+ok 2 - shell tools and configured Hooks may run beyond old local command timeouts
+  ---
+  duration_ms: 1251.128375
+  type: 'test'
+  ...
+# Subtest: local JPEG reads preserve original image bytes instead of decoding them into UTF-8 garbage
+ok 3 - local JPEG reads preserve original image bytes instead of decoding them into UTF-8 garbage
+  ---
+  duration_ms: 123.77075
+  type: 'test'
+  ...
+# Subtest: unknown tool hooks sharing a command stay ordered across lifecycle events and runtime sessions
+ok 4 - unknown tool hooks sharing a command stay ordered across lifecycle events and runtime sessions
+  ---
+  duration_ms: 427.771917
+  type: 'test'
+  ...
+# Subtest: explicitly parallel-safe tool hooks can overlap across calls
+ok 5 - explicitly parallel-safe tool hooks can overlap across calls
+  ---
+  duration_ms: 143.162291
+  type: 'test'
+  ...
+# Subtest: explicitly independent hooks overlap; unknown hooks remain barriers and context order is stable
+ok 6 - explicitly independent hooks overlap; unknown hooks remain barriers and context order is stable
+  ---
+  duration_ms: 532.359791
+  type: 'test'
+  ...
+# Subtest: reuses global/project rules, full skills and actual lifecycle hooks without copying configuration
+ok 7 - reuses global/project rules, full skills and actual lifecycle hooks without copying configuration
+  ---
+  duration_ms: 133.84775
+  type: 'test'
+  ...
+# Subtest: large shared catalog stays searchable without being injected; refresh and duplicate names are explicit
+ok 8 - large shared catalog stays searchable without being injected; refresh and duplicate names are explicit
+  ---
+  duration_ms: 139.080417
+  type: 'test'
+  ...
+# Subtest: a genuinely indivisible node can plan one ready task
+ok 9 - a genuinely indivisible node can plan one ready task
+  ---
+  duration_ms: 1.337125
+  type: 'test'
+  ...
+# Subtest: shared interface and work estimates survive planning normalization and reach all concurrent workers
+ok 10 - shared interface and work estimates survive planning normalization and reach all concurrent workers
+  ---
+  duration_ms: 107.408958
+  type: 'test'
+  ...
+# Subtest: planner receives branch materials; concurrent workers receive shared-stage and own-node materials from the source project
+ok 11 - planner receives branch materials; concurrent workers receive shared-stage and own-node materials from the source project
+  ---
+  duration_ms: 352.143
+  type: 'test'
+  ...
+# Subtest: planner validation allows the requested parallel freedom but keeps a runnable DAG
+ok 12 - planner validation allows the requested parallel freedom but keeps a runnable DAG
+  ---
+  duration_ms: 0.677209
+  type: 'test'
+  ...
+# Subtest: planner and workers receive tree maps and can choose full reads without raw histories
+ok 13 - planner and workers receive tree maps and can choose full reads without raw histories
+  ---
+  duration_ms: 1.397375
+  type: 'test'
+  ...
+# Subtest: branch worker reports to its execution node without refolding an existing subtree
+ok 14 - branch worker reports to its execution node without refolding an existing subtree
+  ---
+  duration_ms: 0.091709
+  type: 'test'
+  ...
+# Subtest: automatic planning rejects a one-worker plan and retries until it has parallel workers
+ok 15 - automatic planning rejects a one-worker plan and retries until it has parallel workers
+  ---
+  duration_ms: 48.539292
+  type: 'test'
+  ...
+# Subtest: invalid planning retries with structured failure context, then eight workers run concurrently and auto-apply
+ok 16 - invalid planning retries with structured failure context, then eight workers run concurrently and auto-apply
+  ---
+  duration_ms: 62.814875
+  type: 'test'
+  ...
+# Subtest: automatic planning preserves twelve and twenty useful workers and starts each ready frontier without a hidden cap
+ok 17 - automatic planning preserves twelve and twenty useful workers and starts each ready frontier without a hidden cap
+  ---
+  duration_ms: 233.31025
+  type: 'test'
+  ...
+# Subtest: real Git-backed parallel run records workspace-function and Git-command timings
+ok 18 - real Git-backed parallel run records workspace-function and Git-command timings
+  ---
+  duration_ms: 840.380459
+  type: 'test'
+  ...
+# Subtest: adaptive plan applies an early worker and releases its dependent while a sibling is still running
+ok 19 - adaptive plan applies an early worker and releases its dependent while a sibling is still running
+  ---
+  duration_ms: 2513.591292
+  type: 'test'
+  ...
+# Subtest: real coordinator resolves shared-file and task-tree conflicts, appends immediately and auto-applies
+ok 20 - real coordinator resolves shared-file and task-tree conflicts, appends immediately and auto-applies
+  ---
+  duration_ms: 1097.44275
+  type: 'test'
+  ...
+# Subtest: eight workers share one conflict resolver packet without peer-round fanout
+ok 21 - eight workers share one conflict resolver packet without peer-round fanout
+  ---
+  duration_ms: 48.429
+  type: 'test'
+  ...
+# Subtest: unsolicited compaction narrative is not task completion and never becomes the final dialogue
+ok 22 - unsolicited compaction narrative is not task completion and never becomes the final dialogue
+  ---
+  duration_ms: 28.392166
+  type: 'test'
+  ...
+# Subtest: ordinary requested summaries and literal XML documentation are not mistaken for compaction
+ok 23 - ordinary requested summaries and literal XML documentation are not mistaken for compaction
+  ---
+  duration_ms: 2.736125
+  type: 'test'
+  ...
+# Subtest: hook timing retains per-source measurements without copying hook context or stderr
+ok 24 - hook timing retains per-source measurements without copying hook context or stderr
+  ---
+  duration_ms: 0.916792
+  type: 'test'
+  ...
+# Subtest: review submits a terminal verdict with narration, without a formatting or acknowledgement round
+ok 25 - review submits a terminal verdict with narration, without a formatting or acknowledgement round
+  ---
+  duration_ms: 1.032084
+  type: 'test'
+  ...
+# Subtest: terminal review cannot bypass unfinished tools and can resubmit after their receipts
+ok 26 - terminal review cannot bypass unfinished tools and can resubmit after their receipts
+  ---
+  duration_ms: 2.881167
+  type: 'test'
+  ...
+# Subtest: invalid review prose and tool arguments recover without replaying successful tools
+ok 27 - invalid review prose and tool arguments recover without replaying successful tools
+  ---
+  duration_ms: 4.040167
+  type: 'test'
+  ...
+# Subtest: planner malformed final output is corrected by the same model
+ok 28 - planner malformed final output is corrected by the same model
+  ---
+  duration_ms: 0.876208
+  type: 'test'
+  ...
+# Subtest: invalid checker output cannot launch tools in a formatting recovery
+ok 29 - invalid checker output cannot launch tools in a formatting recovery
+  ---
+  duration_ms: 1.3615
+  type: 'test'
+  ...
+# Subtest: host delegation result ends the parent with no acknowledgement or parent Stop loop
+ok 30 - host delegation result ends the parent with no acknowledgement or parent Stop loop
+  ---
+  duration_ms: 0.896333
+  type: 'test'
+  ...
+# Subtest: tools following final delegation in the same batch cannot mutate accepted output
+ok 31 - tools following final delegation in the same batch cannot mutate accepted output
+  ---
+  duration_ms: 0.802792
+  type: 'test'
+  ...
+# Subtest: whole fenced review JSON is normalized locally in one request
+ok 32 - whole fenced review JSON is normalized locally in one request
+  ---
+  duration_ms: 0.586709
+  type: 'test'
+  ...
+# Subtest: final Stop receives the actual verdict and host node without another model round
+ok 33 - final Stop receives the actual verdict and host node without another model round
+  ---
+  duration_ms: 0.583458
+  type: 'test'
+  ...
+# Subtest: final reviewer retains Stop Hook but does not start a hook-driven repair loop
+ok 34 - final reviewer retains Stop Hook but does not start a hook-driven repair loop
+  ---
+  duration_ms: 0.519959
+  type: 'test'
+  ...
+# Subtest: reviewer resumes only structured maintenance in the same session and reopens tools after format recovery
+ok 35 - reviewer resumes only structured maintenance in the same session and reopens tools after format recovery
+  ---
+  duration_ms: 2.229917
+  type: 'test'
+  ...
+# Subtest: maintenance continuation cannot turn an already failed review into pass
+ok 36 - maintenance continuation cannot turn an already failed review into pass
+  ---
+  duration_ms: 0.8945
+  type: 'test'
+  ...
+# Subtest: final-review failure stops the parent model without another implementation round
+ok 37 - final-review failure stops the parent model without another implementation round
+  ---
+  duration_ms: 0.577416
+  type: 'test'
+  ...
+# Subtest: production history tools survive planner tool filtering and restore only requested old narration
+ok 38 - production history tools survive planner tool filtering and restore only requested old narration
+  ---
+  duration_ms: 8.803083
+  type: 'test'
+  ...
+# Subtest: ordinary turn has no retrieval, and parallel history reads use the existing read wave
+ok 39 - ordinary turn has no retrieval, and parallel history reads use the existing read wave
+  ---
+  duration_ms: 2.651333
+  type: 'test'
+  ...
+# Subtest: repeat search does not resend already restored sources while explicit read can restore them
+ok 40 - repeat search does not resend already restored sources while explicit read can restore them
+  ---
+  duration_ms: 1.943417
+  type: 'test'
+  ...
+# Subtest: default production policy projects scoped users plus tree once, keeps tools and raw archive
+ok 41 - default production policy projects scoped users plus tree once, keeps tools and raw archive
+  ---
+  duration_ms: 4.106875
+  type: 'test'
+  ...
+# (node:68117) ExperimentalWarning: The MockTimers API is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: post-200 socket failure records the stream stage without replaying accepted output
+ok 42 - post-200 socket failure records the stream stage without replaying accepted output
+  ---
+  duration_ms: 304.535542
+  type: 'test'
+  ...
+# Subtest: healthy long tools and more than two Stop repairs have no cumulative turn deadline
+ok 43 - healthy long tools and more than two Stop repairs have no cumulative turn deadline
+  ---
+  duration_ms: 2.136375
+  type: 'test'
+  ...
+# Subtest: API stream stall fails locally while preserving partial output
+ok 44 - API stream stall fails locally while preserving partial output
+  ---
+  duration_ms: 1.634
+  type: 'test'
+  ...
+# Subtest: healthy API streaming resets idle timeout and can exceed ten minutes
+ok 45 - healthy API streaming resets idle timeout and can exceed ten minutes
+  ---
+  duration_ms: 4.06675
+  type: 'test'
+  ...
+# Subtest: manual Stop interrupts a pending API body read even when the body ignores fetch cancellation
+ok 46 - manual Stop interrupts a pending API body read even when the body ignores fetch cancellation
+  ---
+  duration_ms: 0.849042
+  type: 'test'
+  ...
+# Subtest: GLM failures switch model and gateway in the same turn without replaying saved tools or Hooks
+ok 47 - GLM failures switch model and gateway in the same turn without replaying saved tools or Hooks
+  ---
+  duration_ms: 388.90375
+  type: 'test'
+  ...
+# Subtest: silent response headers switch to DeepSeek within the configured header budget rather than 300 seconds
+ok 48 - silent response headers switch to DeepSeek within the configured header budget rather than 300 seconds
+  ---
+  duration_ms: 1.086875
+  type: 'test'
+  ...
+# Subtest: a missing GLM alias can fall back, but authentication errors cannot
+ok 49 - a missing GLM alias can fall back, but authentication errors cannot
+  ---
+  duration_ms: 370.036042
+  type: 'test'
+  ...
+# Subtest: a partial streamed reply continues without switching models or replaying the turn
+ok 50 - a partial streamed reply continues without switching models or replaying the turn
+  ---
+  duration_ms: 303.706291
+  type: 'test'
+  ...
+# Subtest: GLM is the unconfigured model default and planner can select its own fallback
+ok 51 - GLM is the unconfigured model default and planner can select its own fallback
+  ---
+  duration_ms: 0.618792
+  type: 'test'
+  ...
+# Subtest: GLM and DeepSeek share three attempts before a new recovery request
+ok 52 - GLM and DeepSeek share three attempts before a new recovery request
+  ---
+  duration_ms: 1294.234041
+  type: 'test'
+  ...
+# Subtest: cancellation while awaiting GLM headers never launches DeepSeek
+ok 53 - cancellation while awaiting GLM headers never launches DeepSeek
+  ---
+  duration_ms: 1.115167
+  type: 'test'
+  ...
+# Subtest: main generation does not impose a fixed 4000 token ceiling on reasoning plus tool arguments
+ok 54 - main generation does not impose a fixed 4000 token ceiling on reasoning plus tool arguments
+  ---
+  duration_ms: 0.6145
+  type: 'test'
+  ...
+# Subtest: user cancellation interrupts a live stream, retains partial dialogue and publishes only after cleanup
+ok 55 - user cancellation interrupts a live stream, retains partial dialogue and publishes only after cleanup
+  ---
+  duration_ms: 0.903458
+  type: 'test'
+  ...
+# Subtest: user cancellation during retry backoff prevents all subsequent requests
+ok 56 - user cancellation during retry backoff prevents all subsequent requests
+  ---
+  duration_ms: 32.159416
+  type: 'test'
+  ...
+# Subtest: cancelling a tool stops its signal and prevents the next write and model round
+ok 57 - cancelling a tool stops its signal and prevents the next write and model round
+  ---
+  duration_ms: 1.120959
+  type: 'test'
+  ...
+# Subtest: already cancelled turns do not load a runtime or send a request
+ok 58 - already cancelled turns do not load a runtime or send a request
+  ---
+  duration_ms: 0.373542
+  type: 'test'
+  ...
+# Subtest: local image tool outputs become native user image blocks after all tool receipts, never Base64 tool text
+ok 59 - local image tool outputs become native user image blocks after all tool receipts, never Base64 tool text
+  ---
+  duration_ms: 1.155041
+  type: 'test'
+  ...
+# Subtest: image receipts stay ahead of images across parallel reads and a mutation barrier, without leaking into hooks or dialogue
+ok 60 - image receipts stay ahead of images across parallel reads and a mutation barrier, without leaking into hooks or dialogue
+  ---
+  duration_ms: 1.17725
+  type: 'test'
+  ...
+# Subtest: a blocked image tool result cannot be sent to the model
+ok 61 - a blocked image tool result cannot be sent to the model
+  ---
+  duration_ms: 0.768125
+  type: 'test'
+  ...
+# Subtest: failed primary switches to an explicitly configured backup without changing the model or body
+ok 62 - failed primary switches to an explicitly configured backup without changing the model or body
+  ---
+  duration_ms: 441.61625
+  type: 'test'
+  ...
+# Subtest: all three configured endpoints are attempted once, not primary three times
+ok 63 - all three configured endpoints are attempted once, not primary three times
+  ---
+  duration_ms: 1106.469666
+  type: 'test'
+  ...
+# Subtest: a successful backup is reused by later rounds and prior writes execute only once
+ok 64 - a successful backup is reused by later rounds and prior writes execute only once
+  ---
+  duration_ms: 327.012208
+  type: 'test'
+  ...
+# Subtest: authenticated requests never automatically follow a redirect to an unconfigured origin
+ok 65 - authenticated requests never automatically follow a redirect to an unconfigured origin
+  ---
+  duration_ms: 1.30475
+  type: 'test'
+  ...
+# Subtest: backup header timeout advances to next endpoint, never replaying a tool write
+ok 66 - backup header timeout advances to next endpoint, never replaying a tool write
+  ---
+  duration_ms: 0.695709
+  type: 'test'
+  ...
+# Subtest: backup URLs must be HTTPS and never contain credentials, query or fragments
+ok 67 - backup URLs must be HTTPS and never contain credentials, query or fragments
+  ---
+  duration_ms: 0.760583
+  type: 'test'
+  ...
+# Subtest: SSE UTF8 and fragmented tools become real execution and tool results in next request
+ok 68 - SSE UTF8 and fragmented tools become real execution and tool results in next request
+  ---
+  duration_ms: 3.034458
+  type: 'test'
+  ...
+# Subtest: SSE final data record without newline is not silently dropped
+ok 69 - SSE final data record without newline is not silently dropped
+  ---
+  duration_ms: 0.871583
+  type: 'test'
+  ...
+# Subtest: transient gateway failure retries the identical model request within one logical round
+ok 70 - transient gateway failure retries the identical model request within one logical round
+  ---
+  duration_ms: 434.562292
+  type: 'test'
+  ...
+# Subtest: gateway retry after a saved write never replays tools or startup Hooks
+ok 71 - gateway retry after a saved write never replays tools or startup Hooks
+  ---
+  duration_ms: 315.295291
+  type: 'test'
+  ...
+# Subtest: gateway exhaustion renews at the session boundary with three attempts per request
+ok 72 - gateway exhaustion renews at the session boundary with three attempts per request
+  ---
+  duration_ms: 1262.9775
+  type: 'test'
+  ...
+# Subtest: a slow healthy inference may win after a backup starts; hedging must not abort it
+ok 73 - a slow healthy inference may win after a backup starts; hedging must not abort it
+  ---
+  duration_ms: 0.914541
+  type: 'test'
+  ...
+# Subtest: a healthy backup wins while a slow primary is cancelled only after success
+ok 74 - a healthy backup wins while a slow primary is cancelled only after success
+  ---
+  duration_ms: 0.653291
+  type: 'test'
+  ...
+# Subtest: a rejected backup cannot cancel a still-healthy primary
+ok 75 - a rejected backup cannot cancel a still-healthy primary
+  ---
+  duration_ms: 0.78675
+  type: 'test'
+  ...
+# Subtest: three silent gateways fail from request-local header timeouts, not task age
+ok 76 - three silent gateways fail from request-local header timeouts, not task age
+  ---
+  duration_ms: 1.242584
+  type: 'test'
+  ...
+# Subtest: authentication and invalid request errors are not automatically retried
+ok 77 - authentication and invalid request errors are not automatically retried
+  ---
+  duration_ms: 2.267834
+  type: 'test'
+  ...
+# Subtest: partial output is never automatically replayed
+ok 78 - partial output is never automatically replayed
+  ---
+  duration_ms: 303.023708
+  type: 'test'
+  ...
+# Subtest: Retry-After may outlive an obsolete completion timeout and still recover
+ok 79 - Retry-After may outlive an obsolete completion timeout and still recover
+  ---
+  duration_ms: 0.820792
+  type: 'test'
+  ...
+# Subtest: rate limits and temporary gateway timeouts retry without replaying tools
+ok 80 - rate limits and temporary gateway timeouts retry without replaying tools
+  ---
+  duration_ms: 2051.161458
+  type: 'test'
+  ...
+# Subtest: transient connection reset retries but certificate and generic errors do not
+ok 81 - transient connection reset retries but certificate and generic errors do not
+  ---
+  duration_ms: 399.777625
+  type: 'test'
+  ...
+# Subtest: 524 respects 120-second Retry-After without a task deadline
+ok 82 - 524 respects 120-second Retry-After without a task deadline
+  ---
+  duration_ms: 0.756208
+  type: 'test'
+  ...
+# Subtest: manual cancellation aborts an active backoff and never sends the next request
+ok 83 - manual cancellation aborts an active backoff and never sends the next request
+  ---
+  duration_ms: 0.667167
+  type: 'test'
+  ...
+# Subtest: Stop block is sent back for repair without a repair-count cap
+ok 84 - Stop block is sent back for repair without a repair-count cap
+  ---
+  duration_ms: 0.524459
+  type: 'test'
+  ...
+# Subtest: tool errors become structured tool results for correction
+ok 85 - tool errors become structured tool results for correction
+  ---
+  duration_ms: 1.165166
+  type: 'test'
+  ...
+# Subtest: tool execution continues past 40 rounds until the model completes, with no repeated writes
+ok 86 - tool execution continues past 40 rounds until the model completes, with no repeated writes
+  ---
+  duration_ms: 26.099834
+  type: 'test'
+  ...
+# Subtest: manual stop remains effective after the previous tool round limit without starting another write
+ok 87 - manual stop remains effective after the previous tool round limit without starting another write
+  ---
+  duration_ms: 13.379125
+  type: 'test'
+  ...
+# Subtest: long history is summarized before execution without deleting archive text; cached summary resumes without another summary request
+ok 88 - long history is summarized before execution without deleting archive text; cached summary resumes without another summary request
+  ---
+  duration_ms: 42.212208
+  type: 'test'
+  ...
+# Subtest: history below capacity goes directly to execution without optional summary requests
+ok 89 - history below capacity goes directly to execution without optional summary requests
+  ---
+  duration_ms: 1.652167
+  type: 'test'
+  ...
+# Subtest: mandatory summary failure exposes its stage and failed timing rather than blaming the main model
+ok 90 - mandatory summary failure exposes its stage and failed timing rather than blaming the main model
+  ---
+  duration_ms: 2161.163709
+  type: 'test'
+  ...
+# Subtest: summary fallback model stays auxiliary and streaming deltas never appear in the chat
+ok 91 - summary fallback model stays auxiliary and streaming deltas never appear in the chat
+  ---
+  duration_ms: 435.509917
+  type: 'test'
+  ...
+# Subtest: function-level timing includes summary usage and every execution round before notification
+ok 92 - function-level timing includes summary usage and every execution round before notification
+  ---
+  duration_ms: 3.37
+  type: 'test'
+  ...
+# Subtest: cancelling a summary prevents execution and preserves the complete original chat
+ok 93 - cancelling a summary prevents execution and preserves the complete original chat
+  ---
+  duration_ms: 3.718375
+  type: 'test'
+  ...
+# Subtest: a gateway context-size rejection condenses history and retries without replaying saved writes
+ok 94 - a gateway context-size rejection condenses history and retries without replaying saved writes
+  ---
+  duration_ms: 2.088958
+  type: 'test'
+  ...
+# Subtest: a large latest saved-file result automatically hands off and finishes without repeating the write or changing dialogue
+ok 95 - a large latest saved-file result automatically hands off and finishes without repeating the write or changing dialogue
+  ---
+  duration_ms: 11.152583
+  type: 'test'
+  ...
+# Subtest: an estimated oversized current request reaches the provider when no content can be condensed
+ok 96 - an estimated oversized current request reaches the provider when no content can be condensed
+  ---
+  duration_ms: 1.889667
+  type: 'test'
+  ...
+# Subtest: a provider context rejection cannot resend an unchanged irreducible request indefinitely
+ok 97 - a provider context rejection cannot resend an unchanged irreducible request indefinitely
+  ---
+  duration_ms: 2.233083
+  type: 'test'
+  ...
+# Subtest: a clean SSE context rejection hands off history and resumes without replaying a saved write
+ok 98 - a clean SSE context rejection hands off history and resumes without replaying a saved write
+  ---
+  duration_ms: 3.827
+  type: 'test'
+  ...
+# Subtest: unchanged or expanding recovery summaries cannot create an unbounded provider rejection loop
+ok 99 - unchanged or expanding recovery summaries cannot create an unbounded provider rejection loop
+  ---
+  duration_ms: 8.539542
+  type: 'test'
+  ...
+# Subtest: ongoing tool history compacts between complete groups, while all writes execute once past forty rounds
+ok 100 - ongoing tool history compacts between complete groups, while all writes execute once past forty rounds
+  ---
+  duration_ms: 24.202791
+  type: 'test'
+  ...
+# Subtest: web research reads overlap but file downloads remain mutation barriers
+ok 101 - web research reads overlap but file downloads remain mutation barriers
+  ---
+  duration_ms: 41.184666
+  type: 'test'
+  ...
+# Subtest: distinct non-overwriting downloads overlap and following reads wait for persistence
+ok 102 - distinct non-overwriting downloads overlap and following reads wait for persistence
+  ---
+  duration_ms: 24.346125
+  type: 'test'
+  ...
+# Subtest: tool pool concurrency can be configured above 100 without changing model requests
+ok 103 - tool pool concurrency can be configured above 100 without changing model requests
+  ---
+  duration_ms: 14.790834
+  type: 'test'
+  ...
+# Subtest: same-path aliases and explicit overwrites remain download ordering barriers
+ok 104 - same-path aliases and explicit overwrites remain download ordering barriers
+  ---
+  duration_ms: 18.838291
+  type: 'test'
+  ...
+# Subtest: symlinked download directories and ancestor destinations do not overlap
+ok 105 - symlinked download directories and ancestor destinations do not overlap
+  ---
+  duration_ms: 21.507625
+  type: 'test'
+  ...
+# Subtest: safe reads overlap, mutations form ordering barriers, and per-call timing is recorded
+ok 106 - safe reads overlap, mutations form ordering barriers, and per-call timing is recorded
+  ---
+  duration_ms: 56.93925
+  type: 'test'
+  ...
+# Subtest: host prepares focus and full tree before the first model request, without another model round
+ok 107 - host prepares focus and full tree before the first model request, without another model round
+  ---
+  duration_ms: 12.582792
+  type: 'test'
+  ...
+# Subtest: host preparation cannot execute writes or bypass tool rejection
+ok 108 - host preparation cannot execute writes or bypass tool rejection
+  ---
+  duration_ms: 1.257834
+  type: 'test'
+  ...
+# Subtest: invalid required argument is rejected before PreToolUse or execution
+ok 109 - invalid required argument is rejected before PreToolUse or execution
+  ---
+  duration_ms: 0.719416
+  type: 'test'
+  ...
+# Subtest: versions and subtree reads overlap but their modifying actions stay exclusive
+ok 110 - versions and subtree reads overlap but their modifying actions stay exclusive
+  ---
+  duration_ms: 25.984417
+  type: 'test'
+  ...
+# Subtest: PreToolUse rejection never reaches execution, but model receives correction context
+ok 111 - PreToolUse rejection never reaches execution, but model receives correction context
+  ---
+  duration_ms: 0.815709
+  type: 'test'
+  ...
+# Subtest: length exhaustion and truncated SSE continue without claiming premature success
+ok 112 - length exhaustion and truncated SSE continue without claiming premature success
+  ---
+  duration_ms: 304.089458
+  type: 'test'
+  ...
+# Subtest: continuation keeps every received paragraph in the durable answer and respects user stop
+ok 113 - continuation keeps every received paragraph in the durable answer and respects user stop
+  ---
+  duration_ms: 1.846583
+  type: 'test'
+  ...
+# Subtest: incomplete tool arguments are not executed and completed writes are not replayed
+ok 114 - incomplete tool arguments are not executed and completed writes are not replayed
+  ---
+  duration_ms: 304.375542
+  type: 'test'
+  ...
+# Subtest: successful dialogue save clears an earlier background error
+ok 115 - successful dialogue save clears an earlier background error
+  ---
+  duration_ms: 653.857083
+  type: 'test'
+  ...
+# Subtest: explicit tool handlers override the shared runtime implementation with the same name
+ok 116 - explicit tool handlers override the shared runtime implementation with the same name
+  ---
+  duration_ms: 0.942125
+  type: 'test'
+  ...
+# Subtest: timing measures real request, stream and hooks, including failed model requests
+ok 117 - timing measures real request, stream and hooks, including failed model requests
+  ---
+  duration_ms: 85.609833
+  type: 'test'
+  ...
+# Subtest: resumed conversations retain all prior user messages and run UserPromptSubmit without SessionStart
+ok 118 - resumed conversations retain all prior user messages and run UserPromptSubmit without SessionStart
+  ---
+  duration_ms: 1.32125
+  type: 'test'
+  ...
+# Subtest: planner JSON mode narrows tools but preserves global rules and the prompt Hook
+ok 119 - planner JSON mode narrows tools but preserves global rules and the prompt Hook
+  ---
+  duration_ms: 0.677583
+  type: 'test'
+  ...
+# Subtest: blocked startup cannot overwrite an existing durable conversation with empty history
+ok 120 - blocked startup cannot overwrite an existing durable conversation with empty history
+  ---
+  duration_ms: 0.293792
+  type: 'test'
+  ...
+# Subtest: completion is published only after durable writes and runtime close on success and failure
+ok 121 - completion is published only after durable writes and runtime close on success and failure
+  ---
+  duration_ms: 0.836
+  type: 'test'
+  ...
+# Subtest: text-only worker cannot bypass final goal checking when it changed no files
+ok 122 - text-only worker cannot bypass final goal checking when it changed no files
+  ---
+  duration_ms: 420.834792
+  type: 'test'
+  ...
+# Subtest: no-diff worker final checker repairs are applied once and reported to the user
+ok 123 - no-diff worker final checker repairs are applied once and reported to the user
+  ---
+  duration_ms: 985.738
+  type: 'test'
+  ...
+# Subtest: legitimate read-only response passes one final check without inventing a file change
+ok 124 - legitimate read-only response passes one final check without inventing a file change
+  ---
+  duration_ms: 564.527542
+  type: 'test'
+  ...
+# Subtest: single final reviewer forwards live progress without mixing worker output or starting another checker
+ok 125 - single final reviewer forwards live progress without mixing worker output or starting another checker
+  ---
+  duration_ms: 686.592875
+  type: 'test'
+  ...
+# Subtest: final repairs rebase after accept input changes instead of failing or accepting stale review
+ok 126 - final repairs rebase after accept input changes instead of failing or accepting stale review
+  ---
+  duration_ms: 2.081084
+  type: 'test'
+  ...
+# Subtest: final checker retains native material input independently of the durable history archive
+ok 127 - final checker retains native material input independently of the durable history archive
+  ---
+  duration_ms: 735.748958
+  type: 'test'
+  ...
+# Subtest: parent returns the final delegation receipt without another review or continuation
+ok 128 - parent returns the final delegation receipt without another review or continuation
+  ---
+  duration_ms: 283.918834
+  type: 'test'
+  ...
+# Subtest: two direct nodes use isolated Git worktrees, keep both tree reports and both code changes
+ok 129 - two direct nodes use isolated Git worktrees, keep both tree reports and both code changes
+  ---
+  duration_ms: 960.816875
+  type: 'test'
+  ...
+# Subtest: malformed final review fails once instead of repeating the whole review
+ok 130 - malformed final review fails once instead of repeating the whole review
+  ---
+  duration_ms: 599.384959
+  type: 'test'
+  ...
+# Subtest: the final reviewer can repair and verify code in one turn before applying it
+ok 131 - the final reviewer can repair and verify code in one turn before applying it
+  ---
+  duration_ms: 834.891708
+  type: 'test'
+  ...
+# Subtest: review runtime failure is final, preserves candidate and cannot fall back to parent repair
+ok 132 - review runtime failure is final, preserves candidate and cannot fall back to parent repair
+  ---
+  duration_ms: 531.976791
+  type: 'test'
+  ...
+# Subtest: final reviewer can repair a malformed tree before the post-repair render check
+ok 133 - final reviewer can repair a malformed tree before the post-repair render check
+  ---
+  duration_ms: 779.33475
+  type: 'test'
+  ...
+# Subtest: failed reviewer reports its case study and stops without another repair or applying changes
+ok 134 - failed reviewer reports its case study and stops without another repair or applying changes
+  ---
+  duration_ms: 540.501833
+  type: 'test'
+  ...
+# Subtest: a failed direct turn keeps unmerged work recoverable
+ok 135 - a failed direct turn keeps unmerged work recoverable
+  ---
+  duration_ms: 248.931625
+  type: 'test'
+  ...
+# Subtest: overlapping edits to the same tree field require one resolver and a review of the rebased result
+ok 136 - overlapping edits to the same tree field require one resolver and a review of the rebased result
+  ---
+  duration_ms: 1378.218917
+  type: 'test'
+  ...
+# Subtest: six candidate reviews overlap and an early result applies before a slow review completes
+ok 137 - six candidate reviews overlap and an early result applies before a slow review completes
+  ---
+  duration_ms: 1752.752667
+  type: 'test'
+  ...
+# Subtest: six independent modules with identical registry creation need exactly one review per branch
+ok 138 - six independent modules with identical registry creation need exactly one review per branch
+  ---
+  duration_ms: 1603.451292
+  type: 'test'
+  ...
+# Subtest: reviewer-created runtime files cannot invalidate review or leak into applied repairs
+ok 139 - reviewer-created runtime files cannot invalidate review or leak into applied repairs
+  ---
+  duration_ms: 835.747625
+  type: 'test'
+  ...
+# Subtest: semantically identical registry serializations retain one check and live bytes
+ok 140 - semantically identical registry serializations retain one check and live bytes
+  ---
+  duration_ms: 881.645292
+  type: 'test'
+  ...
+# Subtest: identical deletion, executable and symlink merge with independent tree fields without re-review
+ok 141 - identical deletion, executable and symlink merge with independent tree fields without re-review
+  ---
+  duration_ms: 1064.805417
+  type: 'test'
+  ...
+# Subtest: a rejected integrated candidate never reaches the live project and remains recoverable
+ok 142 - a rejected integrated candidate never reaches the live project and remains recoverable
+  ---
+  duration_ms: 552.047917
+  type: 'test'
+  ...
+# Subtest: a direct candidate receives final checker repairs without another review turn
+ok 143 - a direct candidate receives final checker repairs without another review turn
+  ---
+  duration_ms: 764.548125
+  type: 'test'
+  ...
+# Subtest: an actual node tree-tool write stays isolated until the direct run is accepted
+ok 144 - an actual node tree-tool write stays isolated until the direct run is accepted
+  ---
+  duration_ms: 1309.808625
+  type: 'test'
+  ...
+# Subtest: final review records evidence for its explicit folded node without flow or a main-tree diff
+ok 145 - final review records evidence for its explicit folded node without flow or a main-tree diff
+  ---
+  duration_ms: 16.362084
+  type: 'test'
+  ...
+# Subtest: known review node resolves ambiguous main-tree changes and preserves a failed verdict
+ok 146 - known review node resolves ambiguous main-tree changes and preserves a failed verdict
+  ---
+  duration_ms: 2.38475
+  type: 'test'
+  ...
+# Subtest: host review receipt includes all files and refreshes even when another node has evidence
+ok 147 - host review receipt includes all files and refreshes even when another node has evidence
+  ---
+  duration_ms: 4.506333
+  type: 'test'
+  ...
+# Subtest: invalid review node cannot create an evidence pack or silently use global focus
+ok 148 - invalid review node cannot create an evidence pack or silently use global focus
+  ---
+  duration_ms: 2.607916
+  type: 'test'
+  ...
+# Subtest: a persisted final tree-consistency receipt closes a factual correction without a no-op tree write
+ok 149 - a persisted final tree-consistency receipt closes a factual correction without a no-op tree write
+  ---
+  duration_ms: 5.352833
+  type: 'test'
+  ...
+# Subtest: review evidence backups are not implementation files on the next postflight attempt
+ok 150 - review evidence backups are not implementation files on the next postflight attempt
+  ---
+  duration_ms: 1.222083
+  type: 'test'
+  ...
+# Subtest: a tree consistency receipt is invalid for another tree, node, file set or turn
+ok 151 - a tree consistency receipt is invalid for another tree, node, file set or turn
+  ---
+  duration_ms: 10.657333
+  type: 'test'
+  ...
+# Subtest: folded-node receipt detects a changed nested subtree while the main index stays unchanged
+ok 152 - folded-node receipt detects a changed nested subtree while the main index stays unchanged
+  ---
+  duration_ms: 5.978416
+  type: 'test'
+  ...
+# Subtest: tree-only expansion and runtime bookkeeping do not demand unrelated engineering step evidence
+ok 153 - tree-only expansion and runtime bookkeeping do not demand unrelated engineering step evidence
+  ---
+  duration_ms: 2.128416
+  type: 'test'
+  ...
+# Subtest: IDE advisory mode records oversized tree warnings without blocking completed work
+ok 154 - IDE advisory mode records oversized tree warnings without blocking completed work
+  ---
+  duration_ms: 24.417792
+  type: 'test'
+  ...
+# Subtest: a known postflight block reports its actual boundary instead of an unknown API cause
+ok 155 - a known postflight block reports its actual boundary instead of an unknown API cause
+  ---
+  duration_ms: 0.5785
+  type: 'test'
+  ...
+# Subtest: a single complete JSON fence is transport formatting, not another model review
+ok 156 - a single complete JSON fence is transport formatting, not another model review
+  ---
+  duration_ms: 0.71225
+  type: 'test'
+  ...
+# Subtest: contradictory narration, multiple verdicts and malformed fences remain rejected
+ok 157 - contradictory narration, multiple verdicts and malformed fences remain rejected
+  ---
+  duration_ms: 0.802459
+  type: 'test'
+  ...
+# Subtest: invalid output is preserved exactly for diagnosis, not silently accepted
+ok 158 - invalid output is preserved exactly for diagnosis, not silently accepted
+  ---
+  duration_ms: 0.116
+  type: 'test'
+  ...
+# Subtest: real Stop records pass after review repair with one model request
+ok 159 - real Stop records pass after review repair with one model request
+  ---
+  duration_ms: 138.285916
+  type: 'test'
+  ...
+# Subtest: real Stop records failed after review repair with one model request
+ok 160 - real Stop records failed after review repair with one model request
+  ---
+  duration_ms: 111.967
+  type: 'test'
+  ...
+# Subtest: real Stop accepts document-only correction with tree consistency and preserves pass in one request
+ok 161 - real Stop accepts document-only correction with tree consistency and preserves pass in one request
+  ---
+  duration_ms: 113.980291
+  type: 'test'
+  ...
+# Subtest: real Stop accepts document-only correction with tree consistency and preserves failed in one request
+ok 162 - real Stop accepts document-only correction with tree consistency and preserves failed in one request
+  ---
+  duration_ms: 118.071
+  type: 'test'
+  ...
+# Subtest: real reviewer Stop remains blocked on repeated unresolved maintenance instead of silently passing
+ok 163 - real reviewer Stop remains blocked on repeated unresolved maintenance instead of silently passing
+  ---
+  duration_ms: 163.560541
+  type: 'test'
+  ...
+# Subtest: legacy final verdict receives real maintenance feedback and continues without rerunning verification
+ok 164 - legacy final verdict receives real maintenance feedback and continues without rerunning verification
+  ---
+  duration_ms: 169.05625
+  type: 'test'
+  ...
+# Subtest: real Stop retains ordinary engineering obligations without a host review verdict
+ok 165 - real Stop retains ordinary engineering obligations without a host review verdict
+  ---
+  duration_ms: 106.570083
+  type: 'test'
+  ...
+# Subtest: reviewing another registered tree uses its node, not the global active tree or focus
+ok 166 - reviewing another registered tree uses its node, not the global active tree or focus
+  ---
+  duration_ms: 107.285125
+  type: 'test'
+  ...
+# Subtest: real checker repair and evidence reach live Git together (tree changed=true)
+ok 167 - real checker repair and evidence reach live Git together (tree changed=true)
+  ---
+  duration_ms: 1049.545792
+  type: 'test'
+  ...
+# Subtest: real checker repair and evidence reach live Git together (tree changed=false)
+ok 168 - real checker repair and evidence reach live Git together (tree changed=false)
+  ---
+  duration_ms: 1018.849334
+  type: 'test'
+  ...
+# Subtest: six isolated final reviewers save their own receipts concurrently without cross-node pollution
+ok 169 - six isolated final reviewers save their own receipts concurrently without cross-node pollution
+  ---
+  duration_ms: 172.417792
+  type: 'test'
+  ...
+# Subtest: 100 independent reads overlap by default with stable output
+ok 170 - 100 independent reads overlap by default with stable output
+  ---
+  duration_ms: 14.075333
+  type: 'test'
+  ...
+# Subtest: a freed slot starts queued work before an unrelated slow sibling finishes
+ok 171 - a freed slot starts queued work before an unrelated slow sibling finishes
+  ---
+  duration_ms: 23.621458
+  type: 'test'
+  ...
+# Subtest: configured concurrency above 100 has no hard ceiling
+ok 172 - configured concurrency above 100 has no hard ceiling
+  ---
+  duration_ms: 6.343792
+  type: 'test'
+  ...
+# Subtest: invalid widths fail at the contract boundary
+ok 173 - invalid widths fail at the contract boundary
+  ---
+  duration_ms: 0.486292
+  type: 'test'
+  ...
+# Subtest: shared history RPC isolates concurrent nodes, reuses indexes and rebuilds from durable dialogue after restart
+ok 174 - shared history RPC isolates concurrent nodes, reuses indexes and rebuilds from durable dialogue after restart
+  ---
+  duration_ms: 263.865875
+  type: 'test'
+  ...
+# (node:70135) ExperimentalWarning: The MockTimers API is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: shared worker RPC keeps an hour-long tool alive; manual stop still closes only that caller
+ok 175 - shared worker RPC keeps an hour-long tool alive; manual stop still closes only that caller
+  ---
+  duration_ms: 3.313083
+  type: 'test'
+  ...
+# {"coldEightMs":199.29787499999998,"warmMs":2.946124999999995,"pid":70260,"bridgeStarts":2}
+# Subtest: eight callers in two projects share a worker and warm MCP; cancellation and projects stay isolated
+ok 176 - eight callers in two projects share a worker and warm MCP; cancellation and projects stay isolated
+  ---
+  duration_ms: 423.910583
+  type: 'test'
+  ...
+# Subtest: warm MCP transports are isolated by quality mode for both arrival orders
+ok 177 - warm MCP transports are isolated by quality mode for both arrival orders
+  ---
+  duration_ms: 2127.079625
+  type: 'test'
+  ...
+1..177
+# tests 177
+# suites 0
+# pass 177
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 20121.005792

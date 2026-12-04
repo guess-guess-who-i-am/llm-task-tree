@@ -9,10 +9,14 @@ import {createTaskTreeAgentTools} from './task-tree-agent-tools.js';
 const root=path.resolve(import.meta.dirname,'..');
 const main='# LLM Task Graph\n\n## ROOT - 根\n- Problem: 保留目标\n\n## N9 - 子节点\n- Notes: 保留事实\n\n# GraphState\n- Current: ROOT\n- Next: N9\n- NextPlan: 用户备忘\n\n# Edges\n## E1 - 分支\n- Endpoints: ROOT, N9\n';
 const fullText='中文事实不截断'.repeat(2200);
-async function fixture(t,mode='strict',{mcpMode=mode}={}) {
+async function fixture(t,mode='strict',{mcpMode=mode,treePath='task-tree.md'}={}) {
   const cwd=await mkdtemp(path.join(os.tmpdir(),'mcp-quality-'));
   const codexHome=await mkdtemp(path.join(os.tmpdir(),'mcp-quality-home-'));
   await writeFile(path.join(cwd,'task-tree.md'),main);
+  if(treePath!=='task-tree.md'){
+    await writeFile(path.join(cwd,treePath),main.replaceAll('N9','HS_ROOT'));
+    await writeFile(path.join(cwd,'task-trees.json'),JSON.stringify({activeMethod:'method',trees:[{id:'method',role:'method',path:'task-tree.md'},{id:'hospital',role:'reference',path:treePath}]}));
+  }
   const environment={CODEX_HOME:codexHome,TASK_TREE_QUALITY_MODE:mode};
   const child=spawn(process.execPath,[path.join(root,'server.js')],{cwd:root,env:{...process.env,...environment,PORT:'0',TASK_TREE_PROJECT_ROOT:cwd,TASK_TREE_NO_OPEN:'1'},stdio:['ignore','pipe','pipe']});
   t.after(()=>child.kill());
@@ -25,7 +29,7 @@ async function fixture(t,mode='strict',{mcpMode=mode}={}) {
   // PORT=0 fixtures must publish their actual listening port; otherwise MCP
   // starts a second server in its own mode and conceals mixed-mode reuse bugs.
   await writeFile(path.join(cwd,'.task-tree-port'),new URL(url).port+'\n');
-  const tools=await createTaskTreeAgentTools({cwd,environment:{...environment,TASK_TREE_QUALITY_MODE:mcpMode}});t.after(()=>tools.close());
+  const tools=await createTaskTreeAgentTools({cwd,environment:{...environment,TASK_TREE_QUALITY_MODE:mcpMode,...(treePath!=='task-tree.md'?{TASK_TREE_CONTEXT_TREE_FILE:treePath}:{})}});t.after(()=>tools.close());
   const post=async(endpoint,body)=>{const response=await fetch(url+endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});return {status:response.status,...await response.json()};};
   return {cwd,tools,post};
 }
@@ -82,4 +86,25 @@ test('advisory MCP can reuse a strict IDE without inheriting its blocking qualit
   await assert.rejects(strict.call('task_tree_write',{nodeId:'N9',fields:{Notes:fullText},reason:'严格Worker仍拒绝'}),/门禁/);
   assert.equal(await readFile(path.join(cwd,'task-tree.md'),'utf8'),before);
   await assert.rejects(tools.call('task_tree_write',{nodeId:'N9',fields:{Next:'ROOT'},reason:'提示模式不能改焦点'}),/GraphState/);
+});
+
+// Regression: registered independent trees may live at the project root.
+test('root-level selected tree works through MCP, HTTP lookup, compact and parallel node catalog',async t=>{
+  const treePath='hospital-systems-requirements-tree.md';
+  const {cwd,tools,post}=await fixture(t,'advisory',{treePath});
+  const node=await tools.call('task_tree_node',{nodeId:'HS_ROOT'});
+  assert.equal(node.file,treePath);
+  const focus=await tools.call('task_tree_focus',{});assert.equal(focus.activeTree.file,treePath);
+  const check=await tools.call('task_tree_check_compact',{treeId:'hospital'});
+  assert.equal(check.ok,true);assert.deepEqual(check.checked.map(x=>x.file),[treePath]);
+  const saved=await tools.call('task_tree_write',{nodeId:'HS_ROOT',fields:{CurrentResult:'分类已保存'},reason:'根目录树回归'});
+  assert.equal(saved.ok,true);
+  const patched=await post('/api/tree/node-patch',{treeId:'hospital',nodeId:'HS_ROOT',fields:{Notes:'当前树事实'},reason:'根目录节点定位'});
+  assert.equal(patched.status,200,JSON.stringify(patched));
+  const {readParallelSource}=await import('./parallel-branch-tree.js');
+  const {readLinkedTreeFiles}=await import('./tree-node-location.js');
+  const source=await readParallelSource(cwd,{treeId:'hospital'});
+  const catalog=await readLinkedTreeFiles({projectRoot:cwd,treeFile:source.tree.path,markdown:source.markdown});
+  assert.ok(catalog.flatMap(x=>x.nodes).some(n=>n.id==='HS_ROOT'));
+  assert.equal(await readFile(path.join(cwd,'task-tree.md'),'utf8'),main);
 });

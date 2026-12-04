@@ -36,7 +36,7 @@ for(const mode of ['pass','failed','peer','expand','late']) test(`real IDE endpo
   });
   const codexHome=path.join(root,'codex');await mkdir(codexHome);
   await writeFile(path.join(root,'task-tree.md'),'# LLM Task Graph\n## ROOT - 完整目标\n- Problem: 并行交付A与B\n# GraphState\n- Current: ROOT\n- Next: ROOT\n# Edges\n');
-  const calls=[],counts={parent:0,worker:0,review:0,strategy:0};
+  const calls=[],counts={parent:0,worker:0,review:0,strategy:0,repair:0};
   let receivedQuestion=false,receivedAnswer=false;
   const questionStored=new Promise(resolve=>releaseQuestion=resolve),answerStored=new Promise(resolve=>releaseAnswer=resolve);
   const replyTool=(name,args)=>({content:null,tool_calls:[{id:`c-${calls.length}`,type:'function',function:{name,arguments:JSON.stringify(args)}}]});
@@ -46,19 +46,19 @@ for(const mode of ['pass','failed','peer','expand','late']) test(`real IDE endpo
       const body=JSON.parse(raw);calls.push(body);
       const names=body.tools?.map(t=>t.function.name)||[];
       let message;
-      if(names.includes('task_tree_plan_execute')&&body.tool_choice==='required'&&['expand','late'].includes(mode)){
+      if(names.includes('task_tree_inspect_first')&&body.tool_choice==='required'&&['expand','late'].includes(mode)){
         counts.strategy++;
-        message=replyTool('task_tree_continue_single',{reason:'先核对并准备当前已有接口，再委派剩余工作',nextCheckpoint:'准备共享接口后立即发布分工'});
+        message=replyTool('task_tree_inspect_first',{reason:'先核对当前已有接口，再委派剩余工作',nextCheckpoint:'一批接口回执后立即发布分工'});
       }else if(names.includes('task_tree_plan_execute')){
         counts.parent++;
-        assert.ok(counts.parent<=(mode==='late'?3:mode==='expand'?2:1),'parent must not resume after delegation');
-        if(mode==='late'&&counts.parent<=2){
+        assert.ok(counts.parent<=(['late','expand'].includes(mode)?2:1),'parent must not resume after delegation');
+        if(mode==='late'&&counts.parent===1){
           assert.equal(body.tool_choice,'auto');
           message=replyTool('read_file',{path:'task-tree.md'});
         }else {
         if(mode==='late'){
           assert.equal(body.tool_choice,'auto');
-          assert.ok(names.includes('task_tree_plan_execute')&&names.includes('exec_command'));
+          assert.ok(names.includes('task_tree_plan_execute')&&names.includes('exec_command'),'business tools must remain available after a rule read');
         }
         message=mode==='expand'&&counts.parent===1
           ?replyTool('exec_command',{command:`${JSON.stringify(process.execPath)} --input-type=module -e "import {writeFile} from 'node:fs/promises';await writeFile('interface.txt','parent-ready');"`})
@@ -66,7 +66,7 @@ for(const mode of ['pass','failed','peer','expand','late']) test(`real IDE endpo
         }
       }else if(names.includes('task_tree_continue_single')&&!names.includes('exec_command')){
         counts.strategy++;
-        message=replyTool('task_tree_continue_single',{reason:'本分支只交付一个短文件，等待同轮接口答复，不再拆微任务',nextCheckpoint:'文件保存且收到批量接口答复后'});
+        message=replyTool('task_tree_continue_single',{category:'tiny_mechanical',scope:'写入本分支的一行固定文本',evidence:['分支合同只要求一个标识符固定文本文件'],reason:'本分支只交付一个短文件，不再拆微任务',nextCheckpoint:'文件保存且收到批量接口答复后'});
       }else if(names.includes('completion_review_submit')){
         if(!body.messages.some(m=>m.role==='tool'&&m.name==='read_file'&&m.content.includes('task-tree-coordination/v1'))){
           message=replyTool('read_file',{path:'.task-tree-runs/coordination-evidence.json'});
@@ -83,6 +83,10 @@ for(const mode of ['pass','failed','peer','expand','late']) test(`real IDE endpo
           ?{verdict:'pass',reason:'A与B均实际交付，接口一致',evidence:['实际文件A.txt内容A','实际文件B.txt内容B'],dependencyScope:{complete:false,files:[]}}
           :{verdict:'failed',reason:'任务还缺少联合入口',evidence:['A和B存在但目标联合入口未交付'],dependencyScope:{complete:false,files:[]},rootCause:'Planner分工遗漏联合入口',caseStudy:'从原目标到分工再到整合文件，首次遗漏在分工阶段',solution:'补齐联合入口的独立任务再执行'});
         }
+      }else if(mode==='failed'&&JSON.stringify(body.messages).includes('【执行阶段修复回交】')){
+        counts.repair++;
+        assert.ok(!names.includes('completion_review_submit'),'original execution owns the repair');
+        message={content:'夹具保留A与B，但没有补齐联合入口，交回未解决问题。'};
       }else{
         counts.worker++;
         assert.ok(names.includes('task_tree_peer_exchange'));
@@ -93,7 +97,9 @@ for(const mode of ['pass','failed','peer','expand','late']) test(`real IDE endpo
         const peerMessage=body.messages.findLast(m=>m.role==='user'&&typeof m.content==='string'&&m.content.includes('【同轮分支消息'));
         if(mode==='expand'&&taskId==='A'){
           assert.ok(names.includes('task_tree_split_work'));
-          message=replyTool('task_tree_split_work',{reason:'发现两项独立剩余交付',jobs:['one','two'].map(taskId=>({taskId,title:taskId,instruction:`保存A.${taskId}.txt，内容为A.${taskId}`}))});
+          message=body.messages.some(m=>m.role==='tool'&&m.name==='read_file'&&m.content.includes('parent-ready'))
+            ?replyTool('task_tree_split_work',{reason:'已核对接口，两项剩余交付独立',jobs:['one','two'].map(taskId=>({taskId,title:taskId,instruction:`保存A.${taskId}.txt，内容为A.${taskId}`}))})
+            :replyTool('read_file',{path:'interface.txt'});
         }else if(mode==='peer'&&taskId==='A'&&!peerReceipt){
           message=replyTool('task_tree_peer_exchange',{resume:'A负责A文件，下一步保存A；不接管B',questions:[{toTaskId:'B',key:'text',question:'UTF-8接口的内容是什么？错误依据是什么？'}]});
         }else if(mode==='peer'&&taskId==='B'&&peerMessage&&!peerReceipt){
@@ -143,10 +149,13 @@ for(const mode of ['pass','failed','peer','expand','late']) test(`real IDE endpo
     await new Promise(resolve=>setTimeout(resolve,20));
   }
   assert.equal(result?.status,verdict==='pass'?'completed':'failed',JSON.stringify(result));
-  assert.equal(counts.parent,mode==='late'?3:mode==='expand'?2:1);assert.equal(counts.review,1);
+  assert.equal(counts.parent,['late','expand'].includes(mode)?2:1);
+  // The rejected fixture changes its answer once, so the fresh read-only
+  // review runs again; the next identical repair is stopped as no progress.
+  assert.equal(counts.review,mode==='failed'?2:1);
   if(mode==='peer'){assert.ok(receivedQuestion&&receivedAnswer);assert.ok(counts.worker>=6&&counts.worker<=7);}
-  else if(mode==='expand'){assert.equal(counts.worker,7);assert.equal(calls.length-counts.strategy,11);}
-  else {assert.equal(counts.worker,4);assert.equal(calls.length-counts.strategy,mode==='late'?9:7);}
+  else if(mode==='expand'){assert.equal(counts.worker,8);assert.equal(calls.length-counts.strategy,12);}
+  else {assert.equal(counts.worker,4);assert.equal(counts.repair,mode==='failed'?2:0);assert.equal(calls.length-counts.strategy,mode==='failed'?11:mode==='late'?8:7);}
   assert.equal(result.review.verdict,verdict);
   if(mode==='expand'){
     for(const id of ['A.one','A.two'])assert.equal(await readFile(path.join(root,`${id}.txt`),'utf8'),id);

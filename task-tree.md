@@ -6,7 +6,7 @@
 - Size: 400,420
 - Completion: 进行中
 - Problem: 如何让人类快速看懂、纠正并持续维护大模型的当前工作状态？
-- Approach: 把任务图作为人和模型共同使用的外部认知工作台：稳定显示目的、方向、未决问题和下一动作；细节按线索展开；用户可直接纠正、比较和撤销，模型负责维护。
+- Approach: 把任务树作为人和模型共同使用的认知工作台。因为人需要判断方案是否合理，所以主干说明必要背景、核心问题、解决思路及理由、评价标准和当前结论；底层子树展开必要细节。重要内容在节点内用大白话说清，证据只供核查；模型按当前任务读取，用户可直接纠正、比较和撤销。
 - Input:
 - Output:
 - Metrics: 对照现有界面测定向正确性、中断恢复正确性、纠错发现成本和信任校准；先取得基线，再按任务错误代价设阈值，不预设任意秒数或节点数。
@@ -44,12 +44,12 @@
   - 摘要和宏观节点按核心文字量自适应；排版预留细节高度。
   - 详文保留手动尺寸；连线与缩放读取显示尺寸。
 - Input:
-- Output:
+- Output: 界面验证：scripts/steps/N2/latest/report.zh.md
 - Metrics:
-- Notes:
+- Notes: 关讨论窗仍生成并入历史；讨论及需求导出已验，fqd盘满待激活
 - CodeLoc:
-- CurrentResult: 主树、子树及对话可正常显示；双浏览器加载回归与22项交互回归通过，服务可自动恢复；已复现加载故障已修复，未复现触发条件仍需观察。
-- RootCauseAnalysis: 重启后临时服务消失，外部CDN脚本阻塞应用；现用登录守护、本地资源与恢复提示。
+- CurrentResult: 图聊隔离及阅读位置已验，旧草稿不可恢复；跨树12测、范围35测、按钮及队列6测通过。历史及资料11测通过；另4项相邻测试在修复前后均失败。证据：docs/history-entry-20261115/report.zh.md。
+- RootCauseAnalysis: 显隐分散在业务回调，Esc关闭和后台更新未匹配窗口状态；现统一监听窗口关闭，恢复失败可重试。
 - CaseStudy:
 - NextIdea:
 - SelectedSkills:
@@ -115,12 +115,12 @@
 - Problem: 如何把任务图能力复制到其它项目且不覆盖既有 AGENTS.md？
 - Approach:
 - Input:
-- Output:
+- Output: SSH说明与实测：docs/remote-ssh.zh.md
 - Metrics:
 - Notes:
 - CodeLoc:
-- CurrentResult: Finder 两个入口已启用；真实右键首次建树并在 Safari 打开，二次打开复用端口。Kit 与插件检查通过。
-- RootCauseAnalysis: 修复 Finder 缺少 Node/Codex 路径及重装刷新服务导致入口关闭；现仅在 Workflow 变化时刷新。
+- CurrentResult: 194的6个IDE已更新；CTMS显示7节点，实测30秒自动刷新正常、无请求失败，13项回归通过。首次加载仍需21.7秒。
+- RootCauseAnalysis: 后台4秒探测误当保存失败且恢复后不清除；刷新又引用已删变量，并与首次载入争抢树状态。
 - CaseStudy:
 - NextIdea:
 - SelectedSkills:
@@ -130,20 +130,23 @@
 - Size: 488,953
 - Completion: 进行中
 - Problem: 允许多个 Worker 同时修改代码与任务树，冲突由对话协商合并，结果自动应用并只展示进度。
-- Approach: 完整上下文一次规划；就绪任务全部并发；写集仅作提示；独立工作树执行，真实冲突续接双方对话，完成自动应用。
-- Input: 现有并发源码、任务树、官方工程实践和用户方案。
-- Output: 并发与上下文协议见 docs/subtree-parallel/、docs/agent-context-research/。
-- Metrics: 同文件和任务树保留双方结果；超过四个任务并发；追加即时执行；无需审批、测试或审核阶段。
+- Approach:
+- Input:
+- Output:
+- Metrics:
 - Notes:
 - CodeLoc:
-- CurrentResult: 工程入口与DeepSeek六路子树、自动合入通过；复杂代码质量及稳定提速未验证。
-- RootCauseAnalysis: 入口错指；Git、分支落盘和失败状态未贯通。
+- CurrentResult:
+  - 既有验收交接与返修修复仍保留；新增修复让纯排版不撤销验收，忽略输入按同一候选比较，真实变化仍拦截。148项定向测试通过，完整交付用例只验收一次并保留画布位置；后台回收已能让位于前台执行。5505的原业务交付与整体提速仍须现场核对。
+  - 独立验收已取消宿主树维护Hook，普通执行与自定义Hook保留；13项Hook、333项引擎及完整回放通过。验收按候选注册树读取，两项迁移回归通过；原失败任务复用成果验收合入，整体提速未证。见docs/review-hook-scope-20261116/。
+  - 进度请求卡住已能自动重连，时钟独立刷新；停止按后台真实清理结果显示，28项定向回归与浏览器故障注入通过。5505已读回原任务停止、候选保留；共享前端已发布，旧网页需刷新一次加载新版。
+- RootCauseAnalysis:
 - CaseStudy:
-- NextIdea: 用工程N3试跑代码改进，观察拆分质量与提交Hook耗时。
+- NextIdea:
 - SelectedSkills:
 - Folded: true
 - SubtreeFile: subtrees/N3-subtree.md
-- SubtreeCount: 1
+- SubtreeCount: 3
 
 ## N5 - 处理任务树回溯后的文件漂移
 - Position: 1671,1190
@@ -210,13 +213,13 @@
 - Approach: 方法树管长期目标与当前结论；支撑树管背景约束；架构树管稳定契约。每轮先由总控按树拆成可验收独立分支，临时任务只进运行树；Worker 隔离执行，总控持续派发、汇总并在审核边界协调。
 - Input:
 - Output: 界面与回归：public/、scripts/。
-- Metrics: 能否快速说出根目标、当前问题和焦点依据；并行任务是否独立可验、动态变化可见且不污染方法树；切换与恢复是否保持方向感。
+- Metrics: 方向清晰、分支独立、切换可恢复。
 - Notes:
 - CodeLoc:
-- CurrentResult: 三类树职责已在界面和切换链路中分开；持续 Supervisor 已实现同会话派发、动态加任务、运行树实时状态、用户消息与暂停/恢复。自动并行模拟和真实隔离回归通过；真实长期业务中的目标保持与主树汇总仍待验证。
-- RootCauseAnalysis: 旧切换串行等待版本、模型、知识库等无关请求，还会写快照；树的职责只写在注册表，界面没有说明。
+- CurrentResult: 已分树；待验。
+- RootCauseAnalysis: 切换串行。
 - CaseStudy:
-- NextIdea: 在真实项目中启动一轮 2 个不同写集的分支，观察运行树变化、总控消息、动态加任务和结束汇总，再核对方法树未被临时任务污染。
+- NextIdea: 实测两支并行，核对主树不污染。
 - SelectedSkills:
 
 ## N7 - 集成 Markdown 知识库检索面板

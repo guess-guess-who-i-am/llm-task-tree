@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import {createHash} from 'node:crypto';
+import {restorePayload,bindProfile,run,codexBinary} from './portable-start.mjs';
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+async function fixture(t){const root=await mkdtemp(path.join(os.tmpdir(),'portable ide '));t.after(()=>rm(root,{recursive:true,force:true}));await mkdir(path.join(root,'.portable/payload'),{recursive:true});return root;}
+test('multipart payload restores byte-identical content in another directory and does not replay later',async t=>{
+ const root=await fixture(t);await mkdir(path.join(root,'input'));
+ await writeFile(path.join(root,'input/中文.txt'),'完整成果');
+ await run('tar',['-czf',path.join(root,'data.tar.gz'),'-C',path.join(root,'input'),'中文.txt']);
+ const data=await readFile(path.join(root,'data.tar.gz')),parts=[];
+ for(let i=0;i<data.length;i+=17){const bytes=data.subarray(i,i+17),name=`part-${String(parts.length).padStart(4,'0')}`;await writeFile(path.join(root,'.portable/payload',name),bytes);parts.push({name,sha256:sha(bytes)});}
+ await writeFile(path.join(root,'.portable/payload.json'),JSON.stringify({parts,sha256:sha(data)}));
+ await restorePayload(root);assert.equal(await readFile(path.join(root,'中文.txt'),'utf8'),'完整成果');
+ await writeFile(path.join(root,'中文.txt'),'用户修改');await restorePayload(root);
+ assert.equal(await readFile(path.join(root,'中文.txt'),'utf8'),'用户修改');
+});
+test('damaged or traversing payload is rejected before extraction',async t=>{
+ const root=await fixture(t);await writeFile(path.join(root,'.portable/payload/part-0000'),'bad');
+ const file=path.join(root,'.portable/payload.json');
+ await writeFile(file,JSON.stringify({parts:[{name:'part-0000',sha256:sha('good')}]}));
+ await assert.rejects(restorePayload(root),/checksum/);
+ await writeFile(file,JSON.stringify({parts:[{name:'../outside',sha256:''}]}));
+ await assert.rejects(restorePayload(root),/Invalid payload/);
+});
+test('profile rebinding preserves original resource bodies and supports paths with spaces',async t=>{
+ const root=await fixture(t),profile=path.join(root,'.portable/profile');await mkdir(profile);
+ await writeFile(path.join(profile,'original.md'),'原始角色');
+ await writeFile(path.join(profile,'path-templates.json'),JSON.stringify({
+  'skill-registry/resource-modules.json':JSON.stringify({modules:[{path:'__PORTABLE_CODEX_ROOT__/resource-packages/demo/MODULE.md'}]}),
+  'resource-adapters/demo/MODULE.md':'Read __PORTABLE_SKILL_ROOT__/demo/SKILL.md'}));
+ assert.equal(await bindProfile(root),profile);
+ const data=JSON.parse(await readFile(path.join(profile,'skill-registry/resource-modules.json'),'utf8'));
+ assert.equal(data.modules[0].path,profile+'/resource-packages/demo/MODULE.md');
+ assert.equal(await readFile(path.join(profile,'original.md'),'utf8'),'原始角色');
+ await writeFile(path.join(profile,'path-templates.json'),JSON.stringify({'../outside':'bad'}));
+ await assert.rejects(bindProfile(root),/Invalid portable/);
+});
+test('resolves actual native Codex binary instead of a Windows shell shim',async t=>{
+ const root=await fixture(t),bin=path.join(root,'node_modules/@openai/codex/vendor/target/codex');await mkdir(bin,{recursive:true});
+ const file=path.join(bin,process.platform==='win32'?'codex.exe':'codex');await writeFile(file,'native');
+ assert.equal(await codexBinary(root),file);
+});

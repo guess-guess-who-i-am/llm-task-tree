@@ -104,10 +104,16 @@ for (const kind of ['registry-value', 'registry-array-order', 'ordinary-json', '
 
 test('final review prompt asks only for functional verification and a short verdict', () => {
   const prompt = buildCompletionReviewPrompt('只验收一个分支');
-  assert.match(prompt, /检查目标功能/);
-  assert.match(prompt, /最多 3 条验证证据/);
-  assert.doesNotMatch(prompt, /改动文件|执行者报告|完整差异|教程|示例/);
-  assert.match(prompt, /有缺陷就修复并复验/);
+  assert.match(prompt, /最终检查关注用户入口和跨分支衔接/);
+  assert.match(prompt, /优先复用已有且仍有效的测试和取证，只补决定性证据缺口/);
+  assert.match(prompt, /最多3条证据/);
+  assert.doesNotMatch(prompt, /改动文件|执行者报告|完整差异|教程/);
+  // Host-provided verdict examples calibrate pass/failed/blocked without
+  // requiring the reviewer to produce extra tutorials or investigate them.
+  assert.match(prompt, /真实功能缺陷才failed/);
+  assert.match(prompt, /必要外部条件确实不可得才blocked/);
+  assert.doesNotMatch(prompt, /(?:输出|编写|补充)(?:额外)?(?:教程|示例)/);
+  assert.match(prompt, /只读验收者/);
   assert.doesNotMatch(prompt, /本轮只做一个未解决的连贯工作单元/);
 });
 
@@ -117,9 +123,9 @@ test('independent coordinator integration records real attempts, invalidation an
   await writeFile(path.join(root, 'result.txt'), 'base');
   let checks = 0;
   const coordinator = createParallelCodexCoordinator({ projectRoot: root, startTurn: async options => {
-    const resolving = options.prompt.includes('Merge conflict resolution');
-    await writeFile(path.join(options.cwd, 'result.txt'), resolving ? 'combined' : 'candidate');
-    if (resolving) await exec('git', ['add', 'result.txt'], { cwd: options.cwd });
+    const resolving = options.executionMode === 'merge-conflict';
+    if(resolving)await options.toolHandler('merge_conflict_resolve',{path:'result.txt',content:'combined'});
+    else await writeFile(path.join(options.cwd, 'result.txt'), 'candidate');
     return { status: 'completed', output: '成果已保存', threadId: 'review-observation-worker' };
   }, reviewTurn: async () => {
     checks++;

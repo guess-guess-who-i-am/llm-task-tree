@@ -1,0 +1,96 @@
+{
+  "schema": "task-tree-execution-progress-live/v1",
+  "testedAt": "2026-10-07T13:20:34.098Z",
+  "model": {
+    "provider": "deepseek",
+    "selection": "production global configuration, not overridden",
+    "realProvider": true,
+    "sharedWorker": true,
+    "globalHooksEnabled": true
+  },
+  "fixture": {
+    "scope": "new isolated synthetic temporary project; no real user business tree was read or changed",
+    "originalMainBytes": 16957,
+    "existingDescendants": ["N9_1", "N9_2"],
+    "unchangedSibling": "N1 synthetic complete facts",
+    "resultNodeCount": 4,
+    "resultChildCount": 3
+  },
+  "status": "completed",
+  "timing": {
+    "acceptMs": 28,
+    "totalMs": 41043,
+    "endToEndHarnessMs": 41442,
+    "runtimeMs": 62,
+    "llmTotalMs": 35813,
+    "llmHeadersMs": 26428,
+    "llmStreamMs": 9385,
+    "toolAggregateMs": 95,
+    "note": "Tool durations are aggregate work, not wall time; paired reads ran concurrently. HTTP header time includes remote provider preparation and network latency, not independently measured reasoning time."
+  },
+  "rounds": [
+    {"round": 1, "requestMs": 6621, "streamMs": 401, "totalMs": 7022, "toolCalls": 2, "finishReason": "tool_calls"},
+    {"round": 2, "requestMs": 7196, "streamMs": 5944, "totalMs": 13140, "toolCalls": 1, "finishReason": "tool_calls"},
+    {"round": 3, "requestMs": 5932, "streamMs": 797, "totalMs": 6729, "toolCalls": 2, "finishReason": "tool_calls"},
+    {"round": 4, "requestMs": 6679, "streamMs": 2243, "totalMs": 8922, "toolCalls": 0, "finishReason": "stop"}
+  ],
+  "tools": [
+    {"round": 1, "toolName": "task_tree_focus", "preHookMs": 5, "executeMs": 3, "postHookMs": 4, "durationMs": 12},
+    {"round": 1, "toolName": "task_tree_read", "preHookMs": 6, "executeMs": 3, "postHookMs": 4, "durationMs": 13},
+    {"round": 2, "toolName": "task_tree_subtree", "operation": "write", "preHookMs": 2, "executeMs": 25, "postHookMs": 2, "durationMs": 29},
+    {"round": 3, "toolName": "task_tree_subtree", "operation": "read", "preHookMs": 13, "executeMs": 3, "postHookMs": 4, "durationMs": 21},
+    {"round": 3, "toolName": "task_tree_focus", "preHookMs": 13, "executeMs": 3, "postHookMs": 4, "durationMs": 20}
+  ],
+  "hooks": [
+    {"event": "SessionStart", "durationMs": 123},
+    {"event": "UserPromptSubmit", "durationMs": 4890},
+    {"event": "PreToolUse", "toolIndex": 0, "durationMs": 5},
+    {"event": "PreToolUse", "toolIndex": 1, "durationMs": 6},
+    {"event": "PostToolUse", "toolIndex": 0, "durationMs": 4},
+    {"event": "PostToolUse", "toolIndex": 1, "durationMs": 4},
+    {"event": "PreToolUse", "toolIndex": 2, "durationMs": 2},
+    {"event": "PostToolUse", "toolIndex": 2, "durationMs": 2},
+    {"event": "PreToolUse", "toolIndex": 3, "durationMs": 13},
+    {"event": "PreToolUse", "toolIndex": 4, "durationMs": 13},
+    {"event": "PostToolUse", "toolIndex": 3, "durationMs": 4},
+    {"event": "PostToolUse", "toolIndex": 4, "durationMs": 4},
+    {"event": "Stop", "durationMs": 89}
+  ],
+  "assertions": {
+    "actualDiskWrite": true,
+    "stableNodeIds": true,
+    "untouchedSiblingFacts": true,
+    "untouchedFocus": true,
+    "mostlyChinese": true,
+    "explicitEnd": true,
+    "terminalProgress": true,
+    "noRepeatedSizeGateRepair": true,
+    "reverifiedWithoutModelRerun": true
+  },
+  "verificationNote": "The original harness compared GraphState formatting literally and falsely failed because the serializer inserted an empty ChainForceNext. The assertion was repaired to compare semantic Current/Next/NextPlan/ChainForceNext values; existing persisted output and files passed without another model request.",
+  "language": {
+    "chineseCharacters": 402,
+    "latinLettersAfterKnownIdentifierRemoval": 153,
+    "ratio": 0.7243243243243244,
+    "limitation": "Most prose was Chinese, but the first progress sentence remained English. The ratio is a lexical check, not a language-quality metric."
+  },
+  "initialProgress": {
+    "phase": "loading",
+    "label": "正在加载共享工具",
+    "estimatedRemainingMs": null,
+    "estimateBasis": "暂无同节点成功实测，无法可靠预估",
+    "sampleCount": 0
+  },
+  "terminalProgress": {
+    "phase": "completed",
+    "label": "本轮已结束，执行完成",
+    "elapsedMs": 41046,
+    "estimatedRemainingMs": 0,
+    "estimatedTotalMs": 41043,
+    "estimateRangeMs": [0, 0],
+    "estimateBasis": "同树同节点历史 1 次成功实测的中位耗时；仅供参考，不是完成承诺",
+    "sampleCount": 1,
+    "overEstimate": false
+  },
+  "output": "I'll start by reading the actual tree state.已读到真实树：N9 下有 N9_1 睡眠习惯、N9_2 时间安排，ROOT、N1 收入分支和 GraphState 需原样保留。现在直接写 N9 独立子树并挂主树索引。子树已落盘（4 节点、3 子节点）。现在读回子树与主树，确认 ROOT、N1、GraphState 未丢。**本轮已完成。**\n\n实际改动（来自工具返回的 changes，非记忆推断）：\n\n折叠与索引\n- N9.Folded: \"\" → true\n- N9.SubtreeFile: \"\" → subtrees/N9-subtree.md\n- N9.SubtreeCount: \"\" → 4\n- N9.Approach: \"先建立可执行的作息习惯，不做健康诊断。\" → 移入子树（主树清空）\n- N9.NextIdea: \"展开睡眠和时间安排。\" → 移入子树（主树清空）\n\n子树 subtrees/N9-subtree.md（nodeCount=4，childCount=3）\n- N9_1 睡眠习惯（沿用原 ID，movedNodeIds 确认迁移）：Approach 与 Metrics 由空 → 可执行三条（固定起床锚点、睡前 30 分钟离屏并把手机放出卧室、白天补觉≤20 分钟）；NextIdea → “今晚睡前 30 分钟把手机放出卧室，记录上床与入睡时间，明早记录起床时间”。原 Notes“必须保留原 ID”保留。\n- N9_2 时间安排（沿用原 ID）：Approach 与 Metrics 由空 → 上午深度工作/下午事务/傍晚活动的分块安排、每 90 分钟休息 10 分钟；NextIdea → “为明天排出上午深度工作、下午事务、傍晚活动的三段安排，并留一个空档”。原 Notes 保留。\n- N9_3 身体活动（addedNodeIds 新增）：每天 20 分钟快走或拉伸，一周至少 4 天，与 N9_2 傍晚时段绑定。\n\n保留项（读回确认）：ROOT、N1 收入分支全部事实原样未动；GraphState 仍为 Current=ROOT、Next=N9、NextPlan 原文，未修改。\n\n未按要求做的：没有读取工程源码、server.js 或工具日志；没有为 12 KiB 提示整理其它分支；未编造个人身体数据，也未做医学诊断，全部作息与时间安排均为通用可执行项。"
+}

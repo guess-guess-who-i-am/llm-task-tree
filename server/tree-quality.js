@@ -111,6 +111,50 @@ function englishHeavy(value) {
   return /\b[A-Za-z][A-Za-z'-]{2,}(?:\s+[A-Za-z][A-Za-z'-]{2,}){3,}\b/.test(prose);
 }
 
+// Execution traces belong in conversations, runtime logs and evidence files.
+// A node should carry the problem, the reasoning and the conclusion, so that it
+// can stand in for old dialogue. Engineering facts are allowed only where the
+// node genuinely needs them as a contract: its Input and Output.
+//
+// These are advisory notes, never violations: a false positive must not block a
+// branch from finishing. Each pattern is chosen to be hard to produce by
+// accident in ordinary Chinese prose.
+const PROCESS_TRACE_PATTERNS = [
+  { pattern: /(?:^|[^本])本轮/, hint: "「本轮」" },
+  { pattern: /这一轮|这次运行|本次运行|刚才这轮/, hint: "「这一轮运行」" },
+  { pattern: /\d+\s*\/\s*\d+\s*(?:通过|pass)/i, hint: "通过计数" },
+  { pattern: /\d+\s*项(?:测试|回归|用例|检查)/, hint: "测试/回归计数" },
+  { pattern: /\d+\s*个(?:空闲|服务|进程|端口)/, hint: "服务/进程计数" },
+  { pattern: /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/, hint: "时间戳" }
+];
+
+function processTraceNotes(node, file) {
+  const notes = [];
+  for (const [field, value] of Object.entries(node.fields || {})) {
+    if (!NODE_PROSE_FIELDS.has(field)) continue;
+    // Input and Output are the node's explicit contract surface; engineering
+    // facts there are the user's deliberate choice, not pollution.
+    if (field === "Input" || field === "Output") continue;
+    for (const [index, rawLine] of String(value || "").replace(/\r/g, "").split("\n").entries()) {
+      const line = plainFieldLine(rawLine);
+      if (!line) continue;
+      const hit = PROCESS_TRACE_PATTERNS.find(({ pattern }) => pattern.test(line));
+      if (!hit) continue;
+      notes.push({
+        code: "NODE_PROCESS_TRACE",
+        file: normalized(file),
+        nodeId: node.id,
+        field,
+        line: index + 1,
+        hint: hit.hint,
+        message: "节点语义字段记录了执行过程（计数、服务状态或时间戳）。过程留在对话和运行日志，证据放进证据文件；确实是接口事实的工程细节写在 Input/Output。"
+      });
+      break;
+    }
+  }
+  return notes;
+}
+
 function nodeWritingViolations(node, file) {
   const violations = [];
   for (const [field, value] of Object.entries(node.fields || {})) {
@@ -201,7 +245,9 @@ export function inspectTreeMarkdown(markdown, { file = "task-tree.md", maxBytes 
   const text = String(markdown || "");
   const nodes = parseTreeNodeFields(text);
   const violations = [];
+  const contentNotes = [];
   for (const node of nodes) {
+    contentNotes.push(...processTraceNotes(node, file));
     for (const [field, budget] of Object.entries(TREE_FIELD_BUDGETS)) {
       const chars = visibleLength(node.fields[field]);
       if (chars > budget) {
@@ -241,6 +287,8 @@ export function inspectTreeMarkdown(markdown, { file = "task-tree.md", maxBytes 
     lines: text.split(/\r?\n/).length,
     nodes: nodes.length,
     violations,
+    // Advisory only: never changes `violations`, never blocks a branch.
+    contentNotes,
     budgetViolations: violations.filter((item) => item.code === "FIELD_BUDGET" || item.code === "TREE_TOTAL_BYTES").length,
     styleViolations: violations.filter((item) => item.code === "NODE_CODE_SNIPPET" || item.code === "NODE_ENGLISH_HEAVY").length,
     longLines
@@ -249,9 +297,11 @@ export function inspectTreeMarkdown(markdown, { file = "task-tree.md", maxBytes 
 
 export function isTreeMarkdownPath(file) {
   const rel = normalized(file);
-  return rel === "task-tree.md"
-    || /^trees\/.+\.md$/i.test(rel)
-    || /^subtrees\/.+\.md$/i.test(rel);
+  // Registry trees may use any project-relative Markdown path. Directory
+  // naming must not make a selected tree invisible to tools or delegation.
+  return !!rel && !path.posix.isAbsolute(rel) && !/^[A-Za-z]:/.test(rel)
+    && !rel.split('/').some(part => !part || part === '.' || part === '..')
+    && /\.md$/i.test(rel);
 }
 
 export async function inspectTreeFile(projectRoot, file, options = {}) {

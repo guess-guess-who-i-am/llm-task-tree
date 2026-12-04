@@ -5,22 +5,31 @@ import vm from 'node:vm';
 
 async function polling() {
   const source = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
-  const start = source.indexOf('async function pollTreeChanges()');
+  // The poll is a promise-holding wrapper over pollTreeChangesOnce, so the slice
+  // must start at its state declaration; starting mid-function leaves the guard
+  // variable undefined and every call throws before reaching the stale check.
+  const start = source.indexOf('let treePollPromise = null;');
   const end = source.indexOf('\nasync function saveTree()', start);
   let release;
   const response = new Promise(resolve => { release = resolve; });
   const applied = [];
   const context = vm.createContext({
+    document: {addEventListener() {}}, workspaceSwitchInFlight: false, editing: false,
+    initialTreeLoading: false, modelPanelLoading: false, offlineMode: false,
+    backgroundTreeRenderBlocked: () => context.editing, flushSubtreePresentationRender: () => {},
     dirty: false, saveInFlight: false, saveTimer: null, modelPanelLoading: false,
     workspaceMode: 'main', activeSubtreePath: '', viewTreeId: 'method', treeLoadSequence: 1,
     lastLoadedMarkdown: 'old', lastSavedMarkdown: 'old', treeMarkdownCache: new Map(),
+    polledTreeEtag: '', treePollPromise: null, AbortSignal,
     fetch: async () => response, treeApiUrl: url => url,
     loadFromMarkdown: value => applied.push(value), setSaveState: () => {},
     loadVersions: async () => {}, writeCurrentVersionSnapshot: async () => {},
     isViewingActiveMethodTree: () => true
   });
   vm.runInContext(source.slice(start, end), context);
-  return { context, applied, release: () => release({ ok: true, json: async () => ({ markdown: 'new' }) }) };
+  return { context, applied, release: () => release({
+    ok: true, status: 200, headers: {get: () => ''}, json: async () => ({ markdown: 'new' })
+  }) };
 }
 
 for (const [name, mutate] of [
@@ -28,7 +37,8 @@ for (const [name, mutate] of [
   ['subtree switched while response was pending', c => { c.workspaceMode = 'subtree'; c.activeSubtreePath = 'subtrees/B.md'; }],
   ['same tree reloaded while response was pending', c => { c.treeLoadSequence++; }],
   ['user edits made while response was pending', c => { c.dirty = true; }],
-  ['save started while response was pending', c => { c.saveInFlight = true; }]
+  ['save started while response was pending', c => { c.saveInFlight = true; }],
+  ['editing began after request and autosave', c => { c.editing = true; }]
 ]) test(`background refresh discards stale response: ${name}`, async () => {
   const { context, applied, release } = await polling();
   const pending = context.pollTreeChanges(); mutate(context); release(); await pending;

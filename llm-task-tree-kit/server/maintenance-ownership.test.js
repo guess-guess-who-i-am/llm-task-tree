@@ -25,14 +25,36 @@ test('unchanged role evidence is never checked as a task tree or rewritten', () 
   const status = await auditTurnMaintenance({projectRoot: root, changedFiles: ['task-tree.md', '.reports/original.role.md', 'scripts/steps/ROOT/latest/report.zh.md']});
   assert.equal(status.ok, true, JSON.stringify(status.issues));
   assert.deepEqual(status.treeQuality.changed.map(r => r.file), ['task-tree.md']);
-  assert.ok(status.substantiveFiles.includes('.reports/original.role.md'), 'evidence changes still require maintenance');
+  assert.ok(status.substantiveFiles.includes('.reports/original.role.md'), 'evidence changes remain observable');
   assert.ok(before.equals(await readFile(file)));
 }));
 
-test('ordinary Markdown changes still require tree and step evidence', () => fixture(async root => {
+test('ordinary Markdown changes need no synthetic tree mutation', () => fixture(async root => {
   const status = await auditTurnMaintenance({projectRoot: root, changedFiles: ['docs/result.md']});
-  assert.ok(status.issues.some(r => r.code === 'TREE_NOT_UPDATED'));
-  assert.ok(status.issues.some(r => r.code === 'STEP_EVIDENCE_MISSING'));
+  assert.deepEqual(status.issues,[]);
+  assert.ok(!status.issues.some(r => r.code === 'STEP_EVIDENCE_MISSING'));
+}));
+
+test('implementation reporting creates no deferred tree-writing debt', () => fixture(async root => {
+  const status = await auditTurnMaintenance({projectRoot: root, changedFiles: ['src/product.js'], executionNodeId: 'ROOT', maintenanceOwner: 'host'});
+  assert.equal(status.ok, true, JSON.stringify(status.issues));
+  assert.equal(status.deferredMaintenance,undefined);
+  assert.equal(status.maintenanceOwner,undefined);
+  assert.deepEqual(status.substantiveFiles, ['src/product.js']);
+}));
+
+test('coordinator-owned reporting still checks the actual business tree', () => fixture(async root => {
+  await writeFile(path.join(root, 'task-tree.md'), tree + '\n' + '证据'.repeat(130));
+  const status = await auditTurnMaintenance({projectRoot: root, changedFiles: ['task-tree.md'], maintenanceOwner: 'host'});
+  assert.equal(status.ok, false);
+  assert.ok(status.issues.some(issue => issue.code === 'TREE_LONG_LINES_AFTER_WRITE'));
+}));
+
+test('review does not turn file activity into a tree-writing obligation', () => fixture(async root => {
+  const status = await auditTurnMaintenance({projectRoot: root, changedFiles: ['src/product.js'], maintenanceOwner: 'host',
+    completionReview: {verdict: 'pass', reason: '检查完成', evidence: ['真实产物']}});
+  assert.deepEqual(status.issues,[]);
+  assert.ok(!status.issues.some(issue => issue.code === 'STEP_EVIDENCE_MISSING'));
 }));
 
 test('registered custom paths retain strict tree quality checks', () => fixture(async root => {
@@ -58,4 +80,17 @@ test('conventional unregistered subtrees retain strict checks', () => fixture(as
   await writeFile(path.join(root, 'subtrees/branch.md'), tree + '\n' + '证据'.repeat(130));
   const status = await auditTurnMaintenance({projectRoot: root, changedFiles: ['subtrees/branch.md']});
   assert.ok(status.issues.some(r => r.code === 'TREE_LONG_LINES_AFTER_WRITE'));
+}));
+
+
+test('host-owned branch reporting does not require a synthetic tree or step rewrite', () => fixture(async root => {
+  const status = await auditTurnMaintenance({projectRoot:root,changedFiles:['docs/result.md'],maintenanceOwner:'host',executionNodeId:'ROOT',executionTreeFile:'task-tree.md'});
+  assert.equal(status.ok,true,JSON.stringify(status.issues));
+  assert.deepEqual(status.substantiveFiles,['docs/result.md']);
+}));
+
+test('host reporting never exempts actual tree changes from quality validation', () => fixture(async root => {
+  await writeFile(path.join(root,'task-tree.md'),tree+'\n'+'证据'.repeat(130));
+  const status=await auditTurnMaintenance({projectRoot:root,changedFiles:['task-tree.md'],maintenanceOwner:'host'});
+  assert.ok(status.issues.some(issue=>issue.code==='TREE_LONG_LINES_AFTER_WRITE'));
 }));

@@ -3,61 +3,109 @@ import assert from 'node:assert/strict';
 import { createAdaptiveNodeExecution, NODE_EXECUTION_TOOL, WORKER_SPLIT_TOOL, ADAPTIVE_NODE_INSTRUCTIONS } from './adaptive-node-execution.js';
 
 test('allocation guidance distinguishes specification clarity from implementation workload',()=>{
-  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/规格具体不等于工作量小/);
-  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/实现和边界验证/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/按工作量、独立交付性和耦合/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/现有任务或父分支证据/);
   assert.doesNotMatch(ADAPTIVE_NODE_INSTRUCTIONS,/粗目标若/);
-  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/可靠完成/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/可观察验收/);
 });
 
-test('allocation guidance targets short useful branches without a forced scheduling handshake',()=>{
-  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/10.?15.*分钟/);
-  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/软目标/);
-  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/同一.*文档/);
-  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/章节/);
+test('known boundaries let workers delegate immediately without a ceremonial investigation',()=>{
+  assert.match(WORKER_SPLIT_TOOL.function.description,/现有任务或父分支证据/);
+  assert.match(WORKER_SPLIT_TOOL.function.description,/无需先做额外调查/);
+  assert.doesNotMatch(WORKER_SPLIT_TOOL.function.description,/本分支已有业务调查或成果/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/同一Worker.*多个实质性独立成果.*拆分/);
+});
+
+test('preparation stays parallel while final integration consumes actual research or model outputs',()=>{
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/界面、接口、测试、部署准备/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/必须消费真实输出的最终接入/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/只有最终接入等待所需实际结果/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/准备产物.*消费者.*验收/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/不拆空管理岗/);
+  assert.doesNotMatch(ADAPTIVE_NODE_INSTRUCTIONS,/不先交报告再开Agent成树/);
+});
+
+test('allocation guidance estimates useful work without fixed duration targets or a forced scheduling handshake',()=>{
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/不设固定人数或轮次/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/粗估交接、排队和检查开销即可/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/最长依赖路径/);
   assert.doesNotMatch(ADAPTIVE_NODE_INSTRUCTIONS,/要求复评/);
-  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/执行中.*继续拆分/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/子分支可继续拆分未完成范围/);
 });
 
 test('ordinary separable work actively delegates major deliverables before doing them alone',()=>{
-  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/默认主动并行/);
-  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/尽早.*共享接口.*委派主要/);
-  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/微小.*不可拆.*单人例外/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/开始业务执行前/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/先盘点本分支尚未完成的实质性交付/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/当前轮直接启动/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/不要为决定是否分工再发起规划模型请求/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/子Agent接手后也先检查自己的剩余范围/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/共享字段.*接口可冻结后并行/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/增加Agent不缩短最长依赖路径/);
   assert.doesNotMatch(ADAPTIVE_NODE_INSTRUCTIONS,/均可调用|若由单人实施和检查容易/);
-  assert.ok(ADAPTIVE_NODE_INSTRUCTIONS.length<2250,'replace old optional wording rather than append another long strategy layer');
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/相同目标和验收/);
 });
 
 test('delegation tools and guidance define substantive work instead of treating all writing as tiny',()=>{
   for(const tool of [NODE_EXECUTION_TOOL,WORKER_SPLIT_TOOL]){
-    assert.match(tool.function.description,/默认主动/);
-    assert.match(tool.function.description,/两个以上.*独立成果/);
+    assert.match(tool.function.description,/分工|并行委派/);
+    assert.match(tool.function.description,/至少两(?:个实质性独立成果|项可独立负责且能同时启动)/);
+    assert.match(tool.function.description,/不得把可并行工作留给自己串行完成|不先由自己串行做完/);
     assert.doesNotMatch(tool.function.description,/按需 Planner|有收益时使用/);
   }
-  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/两个以上.*分别需要.*分析.*推导.*实现.*撰写.*独立成果/);
-  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/一次写完.*不.*微小/);
-  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/短标签.*机械替换/);
-  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/章节.*分析.*并行/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/不递归拆微任务/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/各支直接交最终功能\/节点和测试证据/);
   assert.doesNotMatch(ADAPTIVE_NODE_INSTRUCTIONS,/一组简单文案/);
+});
+
+test('recursive workers have an explicit just-in-time split trigger without a fixed child count',()=>{
+  assert.match(WORKER_SPLIT_TOOL.function.description,/先检查本分支尚未完成的实质性交付/);
+  assert.match(WORKER_SPLIT_TOOL.function.description,/至少两个实质性独立成果.*立即并行委派/);
+  assert.match(WORKER_SPLIT_TOOL.function.description,/不得把可并行工作留给自己串行完成/);
+  assert.doesNotMatch(WORKER_SPLIT_TOOL.function.description,/必须拆成\d+个|固定\d+个子任务/);
+});
+
+test('recursive split can declare a local shared interface without replacing the inherited contract',()=>{
+  const contract=WORKER_SPLIT_TOOL.function.parameters.properties.sharedContract;
+  assert.equal(contract?.type,'string');
+  assert.match(contract.description,/补充/);
+  assert.match(contract.description,/不得覆盖/);
+  assert.ok(!WORKER_SPLIT_TOOL.function.parameters.required.includes('sharedContract'));
 });
 
 test('shared fields and style do not turn independently writable results into dependencies',()=>{
   for(const text of [ADAPTIVE_NODE_INSTRUCTIONS,NODE_EXECUTION_TOOL.function.description,WORKER_SPLIT_TOOL.function.description]){
     assert.match(text,/共享字段.*术语.*风格.*不.*强依赖/);
-    assert.match(text,/固定公共约定再委派/);
-    assert.match(text,/必须消费.*尚未产生的实际结果/);
+    assert.match(text,/固定公共约定再委派|复用已有成果和共享接口|固定接口后再委派/);
+    assert.match(text,/必须消费.*尚未产生的实际结果|dependsOn须有inputPaths对应上游deliverables/);
   }
 });
 
-test('single-file delivery example contains a runnable delegation call and owns final assembly',()=>{
+test('dependency contracts use produced inputs instead of treating prose as scheduling evidence',()=>{
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/inputPaths匹配上游deliverables或非文件dependencyReason/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/已有快照可直接复用/);
+  assert.doesNotMatch(ADAPTIVE_NODE_INSTRUCTIONS,/明确消费语句或dependencyReason|宿主删除伪依赖/);
+});
+
+test('delivery example assigns independent final subtrees rather than research followed by assembly',()=>{
   const match=ADAPTIVE_NODE_INSTRUCTIONS.match(/task_tree_plan_execute\((\{[^\n]+\})\)/);
   assert.ok(match,'show the real delegation call, not only permission to split');
   const example=JSON.parse(match[1]);
   assert.ok(example.jobs.length>=2);
   assert.equal(new Set(example.jobs.map(job=>job.taskId)).size,example.jobs.length);
-  assert.ok(example.jobs.every(job=>job.title&&job.instruction&&!(job.dependsOn?.length)));
-  assert.match(example.sharedContract,/最终检查.*同.*会话.*组装.*\.md/);
-  assert.ok(example.jobs.every(job=>/分析.*写.*\.md/.test(job.instruction)),'major writing is delegated, not only helper searches');
+  assert.ok(example.jobs.every(job=>job.title&&job.instruction));
+  assert.ok(example.jobs.filter(job=>!(job.dependsOn?.length)).length>=2);
+  assert.match(example.sharedContract,/直接.*子树.*宿主合并/);
+  assert.ok(example.jobs.every(job=>job.deliverables.length&&/分析.*直接写.*\.md/.test(job.instruction)),'each branch owns a final delivery');
+  assert.ok(example.jobs.every(job=>!job.dependsOn?.length),'no default assembly tail');
   assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/片段不是最终交付/);
-  assert.ok(ADAPTIVE_NODE_INSTRUCTIONS.length<1650,'replace the old example rather than stack another strategy layer');
+  assert.equal(ADAPTIVE_NODE_INSTRUCTIONS.split('task_tree_plan_execute(').length-1,1,'keep one delegation example, not duplicate policy blocks');
+});
+
+test('final acceptance only checks and returns concrete issues to original execution',()=>{
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/验收.*只读/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/原.*执行.*修复/);
+  assert.match(ADAPTIVE_NODE_INSTRUCTIONS,/修复.*重验/);
+  assert.doesNotMatch(ADAPTIVE_NODE_INSTRUCTIONS,/必要修复和复验在同一会话完成|最终检查同一会话将/);
 });
 
 test('adaptive delegation reuses the selected source and starts six tasks without a second planner', async () => {
@@ -75,17 +123,22 @@ test('adaptive delegation reuses the selected source and starts six tasks withou
         assert.equal(input.length, 6); assert.ok(input.every(j => j.nodeId === 'N9'));
         assert.equal(options.treeId, 'custom'); assert.equal(options.subtree, 'trees/custom.md');
         assert.equal(options.signal, signal); assert.equal(options.incremental, true);
+        assert.equal(options.ensureSourceTreeDelivery, true, 'host owns source delivery before parent completion');
         assert.equal(options.contextMessages, contextMessages);
         assert.equal(options.historyMessages, historyMessages);
         assert.equal(options.sharedContract, sharedContract);
         operations.push('start'); return { id: 'run', jobs: input, status: 'queued' };
       },
-      async wait() { operations.push('wait'); return { id: 'run', status: 'accepted', jobs: jobs.map(j => ({ ...j, status: 'completed' })), result: { appliedFiles: ['a.txt'] } }; }
+      async wait() { operations.push('wait'); return { id: 'run', status: 'accepted', reviewRepairs:[{workspacePath:'/retained/repair',sourceTaskId:'task0',liveOutput:'private trace'.repeat(10000),timing:{large:'timing payload'}}], jobs: jobs.map(j => ({ ...j, status: 'completed' })), result: { appliedFiles: ['a.txt'],delivery:{output:'修复后的实际答复'} } }; }
     } });
   const result = await handler(NODE_EXECUTION_TOOL.function.name, { reason: '六个独立交付物', jobs, sharedContract }, { signal });
   assert.equal(result.ok, true); assert.deepEqual(operations, ['start', 'wait']);
   assert.equal(state.delegationReceipt.runId, result.runId);
+  assert.equal(state.delegationReceipt.reviewRepairs[0].workspacePath,'/retained/repair','parent receives repair checkpoint locations instead of losing them at delegation boundary');
+  assert.equal(state.delegationReceipt.reviewRepairs[0].liveOutput,undefined);
+  assert.equal(state.delegationReceipt.reviewRepairs[0].timing,undefined);
   assert.equal(result.hostCompletion.status,'completed','delegation ends the parent without another model round');
+  assert.equal(result.hostCompletion.output,'修复后的实际答复','accepted repair delivers corrected answer instead of stale original output');
   assert.equal(Object.hasOwn(state, 'delegationBaseCommit'), false);
   await assert.rejects(handler(NODE_EXECUTION_TOOL.function.name, { jobs }, { signal }), /已提交/);
 });
@@ -96,8 +149,37 @@ test('a failed final branch review stops the parent instead of reimplementing th
     workspace: { async hasChanges() { return false; }, async refresh() { refreshed = true; } },
     coordinator: { async start(jobs) { return { id: 'run', jobs }; }, async wait() { return { status: 'failed', jobs: [{ taskId: 'x', status: 'failed', reviewFailed: true, error: '检查修复失败：根因是接口不匹配' }], result: { appliedFiles: ['successful-sibling.txt'] } }; } }
   });
-  await assert.rejects(handler(NODE_EXECUTION_TOOL.function.name, { jobs: [{ taskId: 'x' }, { taskId: 'y' }] }), /接口不匹配/);
+  await assert.rejects(handler(NODE_EXECUTION_TOOL.function.name, { jobs: [{ taskId: 'x',instruction:'核对接口' }, { taskId: 'y',instruction:'实现消费者' }] }), /接口不匹配/);
   assert.equal(refreshed, false, 'parent does not refresh an abandoned workspace');
+});
+
+test('ordinary accepted delegation delivers business conclusions instead of the checker verdict without another turn',async()=>{
+  const jobs=[{taskId:'audit',title:'源码审计',instruction:'审计机制',status:'completed',output:'目录机制能按需取证，长期效果未证。'},
+    {taskId:'experiment',title:'对照实验',instruction:'运行实验',status:'completed',output:'实跑40次；目录精确18/20，词法0/20；两组预算不等。'},
+    {taskId:'source',deliveryRole:'source-tree-summary',status:'completed',output:'来源树已回写。'}];
+  let waits=0;
+  const handler=createAdaptiveNodeExecution({state:{},nodeId:'ROOT',treeScope:{tree:{id:'method',path:'task-tree.md'}},
+    workspace:{async hasChanges(){return false;}},coordinator:{async start(){return {id:'r'};},async wait(){waits++;return {
+      status:'accepted',jobs,review:{verdict:'pass',reason:'交付符合要求'},result:{summary:'仅流程状态',appliedFiles:['report.md']}};}}});
+  const result=await handler(NODE_EXECUTION_TOOL.function.name,{jobs:jobs.slice(0,2)});
+  assert.match(result.hostCompletion.output,/实跑40次；目录精确18\/20/);
+  assert.match(result.hostCompletion.output,/长期效果未证/);
+  assert.doesNotMatch(result.hostCompletion.output,/交付符合要求|仅流程状态/);
+  assert.equal(waits,1);
+});
+
+test('cancelled delegation saves retained candidate and repair receipts before propagating abort',async()=>{
+  const controller=new AbortController(),state={};
+  const retainedWorkspaces=[{role:'review-candidate',workspacePath:'/kept/candidate'},{role:'repair-worker',workspacePath:'/kept/repair'}];
+  const handler=createAdaptiveNodeExecution({state,nodeId:'ROOT',treeScope:{tree:{}},
+    workspace:{async hasChanges(){return false;}},
+    coordinator:{async start(){return {id:'cancelled'};},async wait(){controller.abort();return {id:'cancelled',status:'failed',jobs:[],workspacePath:'/kept/repair',retainedWorkspaces,reviewRepairs:[{workspacePath:'/kept/repair'}]};}}
+  });
+  await assert.rejects(handler(NODE_EXECUTION_TOOL.function.name,{jobs:[{taskId:'a',instruction:'核对接口'},{taskId:'b',instruction:'实现消费者'}]},{signal:controller.signal}),error=>{
+    assert.equal(error.name,'AbortError');assert.deepEqual(error.retainedWorkspaces,retainedWorkspaces);return true;
+  });
+  assert.deepEqual(state.delegationReceipt.retainedWorkspaces,retainedWorkspaces);
+  assert.equal(state.delegationReceipt.reviewRepairs[0].workspacePath,'/kept/repair');
 });
 
 test('a serial-only split and a cancelled request never checkpoint or start workers', async () => {
@@ -111,6 +193,20 @@ test('a serial-only split and a cancelled request never checkpoint or start work
   assert.equal(starts, 0);
 });
 
+test('invalid delivery criteria are corrected before checkpointing and do not consume the delegation opportunity',async()=>{
+  let checkpoints=0,starts=0;
+  const handler=createAdaptiveNodeExecution({state:{},nodeId:'ROOT',treeScope:{tree:{path:'task-tree.md'}},
+    workspace:{async hasChanges(){return true;},async checkpoint(){checkpoints++;return {appliedFiles:[],treeChanges:[]}; }},
+    coordinator:{async start(jobs){starts++;return {id:'fixed',jobs};},async wait(){return {status:'accepted',jobs:[],result:{}};}}});
+  const jobs=[{taskId:'a',instruction:'更新代码',deliverables:[{path:'src/example.py',mode:'update',nodeIds:['N1']}]},
+    {taskId:'b',instruction:'更新测试'}];
+  await assert.rejects(handler(NODE_EXECUTION_TOOL.function.name,{jobs}),e=>e.code==='DELIVERY_CONTRACT_INVALID');
+  assert.equal(checkpoints,0);assert.equal(starts,0);
+  jobs[0].deliverables=[{path:'src/example.py',mode:'update'},{path:'task-tree.md',mode:'update',nodeIds:['N1']}];
+  assert.equal((await handler(NODE_EXECUTION_TOOL.function.name,{jobs})).ok,true);
+  assert.equal(checkpoints,1);assert.equal(starts,1);
+});
+
 test('delegation after editing checkpoints existing work and keeps its original review baseline', async () => {
   const state = {snapshotCommit:'original',workerPath:'private'};
   const checkpoint = {appliedFiles:['contract.js'],treeChanges:[]};
@@ -122,6 +218,99 @@ test('delegation after editing checkpoints existing work and keeps its original 
       assert.equal(options.reviewBaselineCommit,'original');assert.deepEqual(options.initialReceipt,checkpoint);
       calls.push('start');return {id:'expanded',jobs};
     },async wait(){return {status:'accepted',jobs:[],result:{appliedFiles:['contract.js','a.js','b.js']}};}}});
-  const result=await handler(NODE_EXECUTION_TOOL.function.name,{reason:'发现两项独立剩余工作',jobs:[{taskId:'a'},{taskId:'b'}]});
+  const result=await handler(NODE_EXECUTION_TOOL.function.name,{reason:'发现两项独立剩余工作',jobs:[{taskId:'a',instruction:'核对接口'},{taskId:'b',instruction:'实现消费者'}]});
   assert.equal(result.ok,true);assert.deepEqual(calls,['checkpoint','start']);
+});
+
+test('checkpoint infrastructure failure preserves validated plan and reports failed preparation before a retry',async()=>{
+  const state={workerPath:'/retained/worker',snapshotCommit:'original'},events=[];
+  let fail=true,starts=0;
+  const handler=createAdaptiveNodeExecution({state,nodeId:'ROOT',treeScope:{tree:{id:'method',path:'task-tree.md'}},
+    onProgress:event=>events.push(event),
+    workspace:{async hasChanges(){return true;},async checkpoint(){
+      if(fail)throw Object.assign(new Error('storage not available'),{code:'EACCES',workspacePath:'/retained/checkpoint'});
+      return {appliedFiles:['saved.txt'],treeChanges:[]};
+    }},coordinator:{async start(jobs){starts++;return {id:'real-parallel',jobs,status:'running'};},async wait(){return {status:'accepted',jobs:[],result:{}};}}});
+  const args={reason:'two independent outputs',jobs:[{taskId:'a',instruction:'核对接口'},{taskId:'b',instruction:'实现消费者'}]};
+  await assert.rejects(handler(NODE_EXECUTION_TOOL.function.name,args),error=>{
+    assert.equal(error.code,'DELEGATION_PREPARATION_FAILED');
+    assert.equal(error.causeCode,'EACCES');assert.equal(error.stage,'delegation-checkpoint');
+    assert.equal(error.workspacePath,'/retained/checkpoint');return true;
+  });
+  assert.equal(starts,0);
+  assert.equal(events.at(-1).event,'delegation_preparation_failed');
+  assert.equal(events.at(-1).status,'failed');
+  assert.deepEqual(state.pendingDelegation.jobs.map(j=>j.taskId),['a','b']);
+  assert.equal(state.pendingDelegation.status,'failed');
+  fail=false;
+  assert.equal((await handler(NODE_EXECUTION_TOOL.function.name,args)).ok,true);
+  assert.equal(starts,1);assert.equal(state.pendingDelegation.status,'started');
+});
+
+
+test('delegated infrastructure failure retains its code instead of inventing a failed review',async()=>{
+  const failure={message:'checkout: no space left on device',code:'ENOSPC',stage:'workspace-checkout'};
+  const handler=createAdaptiveNodeExecution({state:{},nodeId:'ROOT',treeScope:{tree:{}},
+    workspace:{async hasChanges(){return false;}},coordinator:{async start(){return {id:'disk-full'};},
+      async wait(){return {status:'failed',error:failure.message,failure,jobs:[],retainedWorkspaces:[{workspacePath:'/kept/original'}]};}}});
+  const result=await handler(NODE_EXECUTION_TOOL.function.name,{jobs:[{taskId:'a',instruction:'实现A'},{taskId:'b',instruction:'实现B'}]});
+  assert.equal(result.hostCompletion.error.code,'ENOSPC');
+  assert.equal(result.hostCompletion.error.stage,'workspace-checkout');
+  assert.deepEqual(result.failure,failure);
+  assert.equal(result.hostCompletion.error.review,undefined);
+});
+
+test('invalid plans are rejected before checkpointing or touching the worker',async()=>{
+  let touched=false;
+  const cause=Object.assign(new Error('计划存在循环依赖'),{code:'PARALLEL_PLAN_INVALID'});
+  const handler=createAdaptiveNodeExecution({state:{workerPath:'/worker'},nodeId:'ROOT',treeScope:{tree:{}},
+    workspace:{async hasChanges(){touched=true;return true;},async checkpoint(){touched=true;}},
+    coordinator:{async validatePlan(){throw cause;},async start(){throw cause;}}});
+  await assert.rejects(handler('task_tree_plan_execute',{reason:'交付',jobs:[{taskId:'a',instruction:'实现A'},{taskId:'b',instruction:'实现B'}]}),error=>error===cause);
+  assert.equal(touched,false,'a deterministic invalid plan must not trigger a potentially expensive checkpoint');
+});
+
+test('a new submitted plan cannot be replaced by the retained old parallel run',async()=>{
+ const oldJobs=['old-a','old-b'].map(taskId=>({taskId,nodeId:'ROOT',title:taskId,instruction:`旧任务${taskId}`}));
+ const submitted=['new-a','new-b'].map(taskId=>({taskId,title:taskId,instruction:`新任务${taskId}`}));
+ let starts=0,resumes=0,validated=0,checkpoints=0;
+ const state={workerPath:'/retained',snapshotCommit:'base'};
+ const coordinator={snapshot:async()=>({jobs:oldJobs}),validatePlan:async jobs=>{validated++;return jobs;},
+  start:async jobs=>{starts++;assert.deepEqual(jobs.map(j=>j.taskId),['new-a','new-b']);return {id:'new-run',status:'queued',jobs};},
+  resume:async()=>{resumes++;return {id:'old-run',status:'queued',jobs:oldJobs};},
+  wait:async id=>({id,status:'accepted',jobs:[]})};
+ const workspace={hasChanges:async()=>true,checkpoint:async()=>{checkpoints++;return {appliedFiles:['preserved.txt']};}};
+ const execute=createAdaptiveNodeExecution({coordinator,workspace,state,nodeId:'ROOT',treeScope:{tree:{id:'method',path:'task-tree.md'}},objective:'新用户目标',resumeRunId:'old-run'});
+ const result=await execute(NODE_EXECUTION_TOOL.function.name,{reason:'两个新交付',jobs:submitted});
+ assert.equal(resumes,0,'retained run is evidence, not permission to discard a submitted plan');
+ assert.equal(starts,1);assert.equal(validated,1);assert.equal(checkpoints,1);assert.equal(result.runId,'new-run');
+});
+
+for(const change of ['none','objective','instruction','sharedContract','inputPaths','acceptanceCriteria'])test(`retained plan comparison honors ${change} without replaying unchanged work`,async()=>{
+ const jobs=['a','b'].map(taskId=>({taskId,nodeId:'ROOT',title:taskId,instruction:`交付${taskId}`,inputPaths:['source.txt']}));
+ const old={objective:'原目标',sharedContract:'接口v1',acceptanceCriteria:['真实输入输出'],jobs:[...jobs,{taskId:'summary',deliveryRole:'source-tree-summary'}]};
+ const args={reason:'独立交付',jobs:structuredClone(jobs),sharedContract:old.sharedContract,acceptanceCriteria:old.acceptanceCriteria};
+ let objective=old.objective;
+ if(change==='objective')objective='用户已修改目标';
+ if(change==='instruction')args.jobs[0].instruction='新的实际要求';
+ if(change==='sharedContract')args.sharedContract='接口v2';
+ if(change==='inputPaths')args.jobs[0].inputPaths=['new-source.txt'];
+ if(change==='acceptanceCriteria')args.acceptanceCriteria=['新的用户标准'];
+ let started=0,resumed=0;
+ const coordinator={snapshot:async()=>old,validatePlan:async jobs=>jobs,start:async()=>{started++;return{id:'new',jobs:[]};},resume:async()=>{resumed++;return{id:'old',jobs:[]};},wait:async id=>({id,status:'accepted',jobs:[]})};
+ const execute=createAdaptiveNodeExecution({coordinator,workspace:{hasChanges:async()=>false},state:{},nodeId:'ROOT',treeScope:{tree:{id:'method',path:'task-tree.md'}},objective,resumeRunId:'old'});
+ await execute(NODE_EXECUTION_TOOL.function.name,args);
+ assert.equal(resumed,change==='none'?1:0);assert.equal(started,change==='none'?0:1);
+});
+
+test('delegation exposes checkpoint merge progress and switches stage before coordinator startup',async()=>{
+  const state={},events=[];
+  const handler=createAdaptiveNodeExecution({state,nodeId:'ROOT',treeScope:{tree:{path:'task-tree.md'}},onProgress:e=>events.push(e),
+    workspace:{async hasChanges(){return true;},async checkpoint(s,details){
+      assert.equal(typeof details.onPhase,'function');details.onPhase('merging','正在解决真实冲突');
+      return {appliedFiles:[],treeChanges:[]};}},
+    coordinator:{async start(){assert.equal(state.pendingDelegation.stage,'delegation-start');return {id:'run'};},async wait(){return {status:'accepted',jobs:[],result:{}};}}});
+  await handler(NODE_EXECUTION_TOOL.function.name,{jobs:[{taskId:'a',instruction:'实现a'},{taskId:'b',instruction:'实现b'}]});
+  assert.ok(events.some(e=>e.phase==='merging'&&e.message==='正在解决真实冲突'));
+  assert.ok(events.some(e=>e.phase==='delegation-start'));
 });

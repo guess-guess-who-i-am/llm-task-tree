@@ -5,6 +5,38 @@ import path from 'node:path';
 import os from 'node:os';
 import { connectionDefaults, createApiConnectionsStore, normalizeApiBaseUrl, discoverModels, resolveGlobalEnvFile } from './api-connections.js';
 import { loadDeepSeekConfig } from './deepseek-run.js';
+import { REASONING_EFFORTS, reasoningRequestFields } from './model-reasoning.js';
+
+test('reasoning settings persist per consumer and role without changing credentials or cached models', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'api-reasoning-'));
+  const file = path.join(dir, 'api-connections.json');
+  const store = createApiConnectionsStore({ file, fetchImpl: async () => Response.json({ data: [{ id: 'test-model' }] }) });
+  await store.save({ execution: { baseUrl: 'http://localhost:2/v1', apiKey: 'test-key', model: 'test-model' } });
+  await store.models('execution');
+  await store.save({ execution: { reasoningEffort: 'high', plannerReasoningEffort: 'low', reviewReasoningEffort: 'inherit' },
+    collaboration: { reuseExecution: true, reasoningEffort: 'medium' }, knowledge: { reuseExecution: true, reasoningEffort: 'auto' } });
+  const reload = createApiConnectionsStore({ file });
+  const config = await reload.get();
+  assert.equal(config.execution.reasoningEffort, 'high');
+  assert.equal(config.execution.plannerReasoningEffort, 'low');
+  assert.equal(config.collaboration.effective.reasoningEffort, 'medium');
+  assert.equal(config.knowledge.effective.reasoningEffort, 'auto');
+  assert.deepEqual(config.execution.models, ['test-model']);
+  assert.deepEqual(config.execution.reasoningOptions.map(option => option.value), REASONING_EFFORTS);
+  assert.doesNotMatch(JSON.stringify(config), /test-key/);
+  const environment = { TASK_TREE_GLOBAL_ENV_FILE: path.join(dir, '.env'), TASK_TREE_API_CONNECTIONS_FILE: file };
+  assert.equal(loadDeepSeekConfig(dir, { environment }).reasoningEffort, 'high');
+  assert.equal(loadDeepSeekConfig(dir, { environment, role: 'planner' }).reasoningEffort, 'low');
+  assert.equal(loadDeepSeekConfig(dir, { environment, role: 'review' }).reasoningEffort, 'high');
+  await reload.save({ execution: { reviewReasoningEffort: 'auto' } });
+  assert.equal(loadDeepSeekConfig(dir, { environment, role: 'review' }).reasoningEffort, 'auto');
+  for (const value of ['ultra', '', null, 1, {}, 'HIGH', 'inherit']) {
+    await assert.rejects(reload.save({ execution: { reasoningEffort: value } }), /推理强度/);
+  }
+  await assert.rejects(reload.save({ knowledge: { plannerReasoningEffort: 'low' } }), /只有节点执行/);
+  assert.deepEqual(reasoningRequestFields('auto'), {});
+  assert.deepEqual(reasoningRequestFields('none'), { reasoning_effort: 'none' });
+});
 
 test('three independent APIs, shared credentials, per-consumer models and masked keys survive reload', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'api-connections-'));

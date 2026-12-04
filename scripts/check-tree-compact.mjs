@@ -13,8 +13,11 @@ const requested = process.argv
   .slice(2)
   .filter((item, index, all) => item !== "--project-root" && all[index - 1] !== "--project-root")
   .filter((item) => !item.startsWith("--"))
-  .map((item) => path.isAbsolute(item) ? path.relative(root, item) : item)
-  .filter(isTreeMarkdownPath);
+  .map((item) => path.isAbsolute(item) ? path.relative(root, item) : item);
+if (requested.some(file => !isTreeMarkdownPath(file))) {
+  console.error('检查路径必须是项目内 Markdown 文件，不能改查默认树');
+  process.exit(2);
+}
 
 const registryFile = path.join(root, "task-trees.json");
 const registry = await loadTreeRegistry({ projectRoot: root, registryFile, create: false });

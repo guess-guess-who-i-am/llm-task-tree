@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {createGitWorkspaceManager,gitCommand} from './parallel-worktree.js';
+import {registerReviewInputs} from './review-input-materials.js';
+
+test('registered nested repository inputs stay out of snapshots and product delivery',async t=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'registered-repo-delivery-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ const workspace=createGitWorkspaceManager({projectRoot:root});
+ const state=await workspace.prepare('registered-source');
+ const worker=await workspace.createWorker('registered-source','worker',state.snapshotCommit);
+ const input='third-party/Official',source=path.join(worker,input);
+ await mkdir(source,{recursive:true});
+ await gitCommand(source,['init','-q']);
+ await writeFile(path.join(source,'source.txt'),'official input');
+ await gitCommand(source,['add','source.txt']);
+ await gitCommand(source,['-c','user.name=Test','-c','user.email=test@local','commit','-qm','source']);
+ await registerReviewInputs(worker,{action:'register',paths:[input]});
+ await writeFile(path.join(worker,'result.txt'),'verified deliverable');
+ const inspected=await workspace.inspectChanges(worker,state.snapshotCommit);
+ assert.deepEqual(inspected.changedFiles,['result.txt']);
+ const nested=createGitWorkspaceManager({projectRoot:worker});
+ const snapshot=await nested.prepare('registered-snapshot');
+ assert.equal(String(await gitCommand(snapshot.integrationPath,['ls-tree','-r','HEAD','--',input])).trim(),'');
+ const commit=await workspace.commit(worker,'product without source',state.snapshotCommit);
+ assert.equal(String(await gitCommand(worker,['ls-tree','-r',commit,'--',input])).trim(),'');
+ await workspace.integrate(state.integrationPath,commit,state.snapshotCommit);
+ const receipt=await workspace.accept({integrationPath:state.integrationPath,snapshotCommit:state.snapshotCommit,changedFiles:inspected.changedFiles});
+ assert.deepEqual(receipt.appliedFiles,['result.txt']);
+ assert.equal(await readFile(path.join(root,'result.txt'),'utf8'),'verified deliverable');
+ assert.equal(await readFile(path.join(source,'source.txt'),'utf8'),'official input');
+});

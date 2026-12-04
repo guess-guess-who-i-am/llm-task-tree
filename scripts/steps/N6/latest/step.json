@@ -3,24 +3,125 @@
   "nodeId": "N6",
   "title": "节点内多模型协作",
   "reportZh": "report.zh.md",
-  "updatedAt": "2026-07-08T08:20:00.000Z",
+  "updatedAt": "2026-11-15T05:20:33.144Z",
   "substeps": [
     {
       "title": "多模型配置与运行 API",
       "functions": [
-        { "path": "server.js", "line": 3720, "name": "POST /api/model-agents/run" },
-        { "path": "server.js", "line": 3465, "name": "GET /api/model-agents" }
+        {
+          "path": "server.js",
+          "line": 3720,
+          "name": "POST /api/model-agents/run"
+        },
+        {
+          "path": "server.js",
+          "line": 3465,
+          "name": "GET /api/model-agents"
+        }
       ],
       "promptZh": "prompts/01.zh.md",
-      "inputs": [{ "path": "subtrees/N6-subtree.md", "line": 6 }],
-      "outputs": [{ "path": "docs/subtree-parallel/v2-N6-findings.md", "line": 1 }]
+      "inputs": [
+        {
+          "path": "subtrees/N6-subtree.md",
+          "line": 6
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/subtree-parallel/v2-N6-findings.md",
+          "line": 1
+        }
+      ]
     },
     {
       "title": "对话持久化与自动检索",
       "functions": [
-        { "path": "task-tree.md", "line": 105, "name": "model-node-conversations" }
+        {
+          "path": "task-tree.md",
+          "line": 105,
+          "name": "model-node-conversations"
+        }
       ],
-      "outputs": [{ "path": "model-node-conversations.json", "line": 1 }]
+      "outputs": [
+        {
+          "path": "model-node-conversations.json",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "title": "推理强度配置的服务版本一致性",
+      "functions": [
+        {
+          "path": "public/app.js",
+          "line": 27,
+          "name": "reasoningSelect"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/reasoning-settings.zh.md"
+        },
+        {
+          "path": "artifacts/reasoning-settings-5505-update-pending.png"
+        },
+        {
+          "path": "artifacts/reasoning-settings-5505-live.png"
+        }
+      ]
+    },
+    {
+      "title": "模型HTML与图片输出展示",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/public/app.js",
+          "name": "renderMarkdownLite / renderModelHtml / renderModelImage"
+        },
+        {
+          "path": "llm-task-tree-kit/server/project-artifacts.js",
+          "name": "serveProjectArtifact"
+        },
+        {
+          "path": "llm-task-tree-kit/server/model-output-content.js",
+          "name": "modelOutputContent"
+        }
+      ],
+      "promptZh": "prompts/model-output-media.zh.md",
+      "outputs": [
+        {
+          "path": "docs/model-output-media-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/model-output-media-20261115/tests.txt"
+        },
+        {
+          "path": "docs/model-output-media-20261115/browser.json"
+        },
+        {
+          "path": "docs/model-output-media-20261115/live.json"
+        }
+      ]
+    },
+    {
+      "title": "旧文件入口直接渲染",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server.js",
+          "name": "GET /api/file"
+        },
+        {
+          "path": "llm-task-tree-kit/public/app.js",
+          "name": "openWorkspaceFile"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/model-output-media-20261115/file-open-5505.json"
+        },
+        {
+          "path": "docs/model-output-media-20261115/file-open-5505.png"
+        }
+      ]
     }
   ]
 }

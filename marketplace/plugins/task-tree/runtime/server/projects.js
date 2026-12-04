@@ -1,3 +1,4 @@
+import {createConnection} from 'node:net';
 import { existsSync, readFileSync, realpathSync, statSync, readdirSync, mkdirSync, writeFileSync, renameSync } from "node:fs";
 import os from 'node:os';
 import path from "node:path";
@@ -5,10 +6,13 @@ import { spawn, execFile } from "node:child_process";
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { localNetworkEnvironment } from './network-environment.js';
+import { runtimeRevision } from './runtime-revision.js';
+import {isEphemeralWorkspace} from './candidate-service-lifetime.js';
 
 const HOST = "127.0.0.1";
 const START_TIMEOUT_MS = 20000;
 const exec = promisify(execFile);
+const pendingProjectStarts = new Map();
 
 async function refreshManagedProject(root, runtime, port) {
   if (process.platform !== 'darwin' || !existsSync(path.join(runtime.kitDir, 'scripts/project-service-macos.mjs'))) return;
@@ -105,6 +109,13 @@ function temporaryProject(root) {
   return full === temporary || full.startsWith(temporary + '/');
 }
 
+// This is the storage namespace owned by parallel-worktree.js, not a user
+// project. Check both lexical and physical paths so aliases cannot expose it.
+function reservedWorkspace(root) {
+  return [path.resolve(root),canonicalPath(root)].some(value =>
+    /(?:^|\/)备用\/IDE分支(?:\/|$)/i.test(value.replace(/\\/g,'/')));
+}
+
 // Durable benchmark fixtures are not necessarily under os.tmpdir(). Their
 // explicit marker (on the project or its container) survives restarts and works
 // across shared runtime copies. Do not guess from user project/folder names.
@@ -122,7 +133,7 @@ function internalProject(root) {
 }
 
 export function registerProject(root, {file = registryFile()} = {}) {
-  if (!projectTreeFile(root) || temporaryProject(root) || internalProject(root)) return;
+  if (!projectTreeFile(root) || temporaryProject(root) || reservedWorkspace(root) || internalProject(root)) return;
   // Each project owns one record, so simultaneous server starts never replace
   // one another's manifest. Keep reading the old Windows installer manifest.
   const records=path.join(path.dirname(file),'projects');
@@ -183,6 +194,9 @@ export function describeProjects({ file = registryFile(), currentRoot = "", home
     if (!existsSync(root)) continue;
     const treeFile = projectTreeFile(root);
     if (!treeFile) continue;
+    // Filter every discovery channel, including records from past versions.
+    // Directly opening a retained workspace does not make it a user project.
+    if (reservedWorkspace(root)) continue;
     // Apply to every source, including legacy registry records and launchd
     // discovery. An explicitly opened internal project remains usable locally.
     if (key !== currentKey && internalProject(root)) continue;
@@ -199,8 +213,8 @@ export function describeProjects({ file = registryFile(), currentRoot = "", home
 }
 
 /**
- * Which copy of the runtime serves a given project: its own checkout when it has one, otherwise
- * the shared kit its stub points at, otherwise the kit running this process.
+ * The shared release named by a project stub owns execution; embedded development
+ * checkouts are used only when no shared release is configured.
  */
 export function resolveRuntime(root, fallbackKitDir = "") {
   const stubDir = path.join(root, "llm-task-tree");
@@ -208,32 +222,72 @@ export function resolveRuntime(root, fallbackKitDir = "") {
   if (existsSync(configFile)) {
     try {
       const shared = JSON.parse(readFileSync(configFile, "utf8").replace(/^\uFEFF/, "")).sharedKitDir;
-      if (shared && existsSync(path.join(shared, "server.js"))) {
-        return { kitDir: path.resolve(shared), stubDir };
+      const sharedRoot = shared && path.resolve(stubDir, shared);
+      if (sharedRoot && existsSync(path.join(sharedRoot, "server.js"))) {
+        return { kitDir: sharedRoot, stubDir };
       }
     } catch {
       // fall through to the other candidates
     }
   }
-  if (existsSync(path.join(root, "server.js"))) return { kitDir: root, stubDir: existsSync(stubDir) ? stubDir : root };
   if (fallbackKitDir && existsSync(path.join(fallbackKitDir, "server.js"))) {
     return { kitDir: path.resolve(fallbackKitDir), stubDir: existsSync(stubDir) ? stubDir : "" };
   }
+  if (existsSync(path.join(root, "server.js"))) return { kitDir: root, stubDir: existsSync(stubDir) ? stubDir : root };
   return null;
 }
 
 /** True only when something on that port is serving *this* project, not a stale neighbour. */
 export async function probeProject(root, port, { fetchImpl = fetch, timeoutMs = 1200 } = {}) {
+  return Boolean(await projectInfo(root, port, { fetchImpl, timeoutMs }));
+}
+
+/** Return the serving instance identity after validating its project root. */
+export async function projectInfo(root, port, { fetchImpl = fetch, timeoutMs = 1200 } = {}) {
   try {
     const response = await fetchImpl(`http://${HOST}:${port}/api/project`, {
       signal: AbortSignal.timeout(timeoutMs)
     });
-    if (!response.ok) return false;
+    if (!response.ok) return null;
     const project = await response.json();
-    return canonicalKey(project.root || "") === canonicalKey(root);
+    return canonicalKey(project.root || "") === canonicalKey(root) ? project : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Shared by project switching and MCP. A reachable old runtime is not an
+ * updated runtime; keep it usable while explicitly reporting the pending update.
+ * Inspection alone must never replace a process (refresh=false). */
+export async function ensureProjectRuntime(root, port, {
+  runtime, serving, fetchImpl = fetch, refreshImpl = refreshManagedProject,
+  refresh = true, timeoutMs = START_TIMEOUT_MS,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+} = {}) {
+  const desiredRevision = runtime ? await runtimeRevision(runtime.kitDir).catch(() => '') : '';
+  const isCurrent = project => Boolean(desiredRevision && project.runtimeRevision === desiredRevision);
+  let current = serving || await projectInfo(root, port, {fetchImpl});
+  if (!current) throw new Error(`项目服务不可达：${root}`);
+  let updateError = '';
+  if (!isCurrent(current) && runtime && refresh) {
+    try { await refreshImpl(root, runtime, port); }
+    catch (error) { updateError = error.message; }
+    const deadline = Date.now() + timeoutMs;
+    // A deferred/no-op refresh leaves the old listener reachable. Return that
+    // fact immediately, not a misleading 20-second startup failure. Only wait
+    // while a replacement is actually between listeners.
+    do {
+      current = await projectInfo(root, port, {fetchImpl});
+      if (current) break;
+      await sleep(100);
+    } while (Date.now() < deadline);
+    if (!current) throw new Error(`项目服务更新后没有恢复：${root}`);
+  }
+  const updatePending = !isCurrent(current);
+  return {project:current, runtimeRevision:current.runtimeRevision || null,
+    desiredRevision:desiredRevision || null, pid:current.pid || null,
+    instanceId:current.instanceId || null, updatePending,
+    ...(updatePending ? {updateWarning:`当前服务仍为旧版或版本无法核对；现有任务与成果保留，更新尚未生效。${updateError ? ` ${updateError}` : ''}`} : {})};
 }
 
 /**
@@ -243,6 +297,36 @@ export async function probeProject(root, port, { fetchImpl = fetch, timeoutMs = 
  * the window the user is about to navigate away from.
  */
 export async function ensureProjectServer(root, {
+  fallbackKitDir = "",
+  spawnImpl = spawn,
+  fetchImpl = fetch,
+  refreshImpl = refreshManagedProject,
+  timeoutMs = START_TIMEOUT_MS,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+} = {}) {
+  const key = canonicalKey(root);
+  const existing = pendingProjectStarts.get(key);
+  if (existing) return existing;
+  const operation = ensureProjectServerOnce(root, {
+    fallbackKitDir, spawnImpl, fetchImpl, refreshImpl, timeoutMs, sleep
+  });
+  pendingProjectStarts.set(key, operation);
+  try { return await operation; }
+  finally { if (pendingProjectStarts.get(key) === operation) pendingProjectStarts.delete(key); }
+}
+
+// HTTP health and TCP ownership are different facts. A timed-out process may
+// still hold the port while draining; never spawn a competitor on that signal.
+export async function portIsListening(port) {
+ return new Promise(resolve=>{
+  const socket=createConnection({host:HOST,port});
+  const finish=value=>{socket.destroy();resolve(value);};
+  socket.once('connect',()=>finish(true));socket.once('error',()=>finish(false));
+  socket.setTimeout(500,()=>finish(true));
+ });
+}
+
+async function ensureProjectServerOnce(root, {
   fallbackKitDir = "",
   spawnImpl = spawn,
   fetchImpl = fetch,
@@ -263,26 +347,30 @@ export async function ensureProjectServer(root, {
   } catch { /* An absent/stale marker cannot select another project's listener. */ }
   const url = `http://${HOST}:${port}`;
   const runtime = resolveRuntime(resolved, fallbackKitDir);
-  if (await probeProject(resolved, port, { fetchImpl })) {
-    if (runtime) await refreshImpl(resolved, runtime, port);
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (await probeProject(resolved, port, {fetchImpl})) return {url, port, started:false};
-      await sleep(100);
-    }
-    throw new Error(`项目服务更新后没有恢复：${resolved}`);
+  const serving = await projectInfo(resolved, port, { fetchImpl });
+  if (serving) {
+    const {project, ...status} = await ensureProjectRuntime(resolved, port, {
+      runtime, serving, fetchImpl, refreshImpl, timeoutMs, sleep
+    });
+    return {url, port, started:false, ...status};
   }
 
   if (!runtime) throw new Error(`找不到能跑这个项目的 server.js：${resolved}`);
+  if(await portIsListening(port))throw Object.assign(new Error(
+    `端口 ${port} 已被占用，但任务图服务无响应；未重复启动进程。请检查该项目的服务退出状态与 .task-tree-server.log：${resolved}`),
+    {code:'PROJECT_SERVICE_UNRESPONSIVE',port,projectRoot:resolved});
 
-  const child = spawnImpl(process.execPath, ["server.js"], {
+  const child = spawnImpl(process.execPath, [path.join(runtime.kitDir,'scripts/project-service.mjs')], {
     cwd: runtime.kitDir,
     env: {
       ...await localNetworkEnvironment(),
       HOST,
       PORT: String(port),
       TASK_TREE_STUB_DIR: runtime.stubDir,
-      TASK_TREE_PROJECT_ROOT: resolved
+      TASK_TREE_PROJECT_ROOT: resolved,
+      TASK_TREE_SHARED_RUNTIME: runtime.kitDir,
+      TASK_TREE_SERVICE_STATE_FILE: '', TASK_TREE_REMOTE_READY_FILE: '',
+      TASK_TREE_SERVER_OWNER_PID:isEphemeralWorkspace(resolved)?String(process.pid):''
     },
     detached: true,
     stdio: "ignore"
@@ -291,8 +379,12 @@ export async function ensureProjectServer(root, {
 
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (await probeProject(resolved, port, { fetchImpl, timeoutMs: 800 })) {
-      return { url, port, started: true, kitDir: runtime.kitDir };
+    const current = await projectInfo(resolved, port, { fetchImpl, timeoutMs: 800 });
+    if (current) {
+      const {project, ...status} = await ensureProjectRuntime(resolved, port, {
+        runtime, serving:current, refresh:false
+      });
+      return { url, port, started: true, kitDir: runtime.kitDir, ...status };
     }
     await sleep(400);
   }

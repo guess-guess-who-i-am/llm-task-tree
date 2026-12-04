@@ -2,46 +2,1037 @@
   "schema": "flow-step/v1",
   "nodeId": "N3",
   "blockId": "",
-  "updatedAt": "2026-10-22T04:01:48.000Z",
+  "updatedAt": "2026-11-16T11:09:35.637Z",
   "title": "自动并行执行与任务树合并",
   "reportZh": "report.zh.md",
   "substeps": [
     {
+      "title": "目录读取和真实路径发现",
+      "functions": [
+        {
+          "path": "server/agent-runtime.js",
+          "name": "read_file directory handling"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/directory-read-20261029.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "Context input and token accounting",
+      "functions": [
+        {
+          "path": "server/deepseek-run.js",
+          "name": "request context and usage calibration"
+        },
+        {
+          "path": "server/tree-context.js",
+          "name": "projectExecutionTreeSummary"
+        },
+        {
+          "path": "server/agent-directory.js",
+          "name": "context"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "buildPlannerContext"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/agent-context-input-20261026.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "并行运行分支树从主菜单隔离，保留显式恢复入口与历史候选",
+      "functions": [
+        {
+          "path": "server/tree-registry.js",
+          "name": "运行分支树标记与旧记录识别"
+        },
+        {
+          "path": "server/parallel-branch-tree.js",
+          "name": "新分支注册为运行时树"
+        },
+        {
+          "path": "server.js",
+          "name": "树目录默认过滤与完整目录显式查询"
+        },
+        {
+          "path": "public/app.js",
+          "name": "主树选择器过滤运行时树"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/tree-catalog-integration.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/parallel-stop-20261025.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "整轮取消、恢复后再次停止与5505残留请求安全停止升级：停止专项10测及恢复组合30测通过",
+      "functions": [
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "setRunOptions / startRunTurn / stop / resume：整轮取消持有及恢复"
+        },
+        {
+          "path": "server.js",
+          "name": "主执行停止接口：同步停止关联并行任务"
+        },
+        {
+          "path": "server/parallel-recovery-owner.js",
+          "name": "syncParallelRecoveryOwner：保留停止中状态"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/parallel-stop.test.js"
+        },
+        {
+          "path": "server/parallel-stop-http.test.js"
+        },
+        {
+          "path": "server/parallel-recovery-owner.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/parallel-stop-20261025.zh.md"
+        },
+        {
+          "path": "server/execution-recovery-http.test.js"
+        }
+      ]
+    },
+    {
+      "title": "按收益分工、全局20执行额度、轻量进度、输入恢复与账户故障保护：源码417测及两份副本各84测",
+      "functions": [
+        {
+          "path": "server/execution-reassessment.js",
+          "name": "首轮业务工具、非阻塞分工建议与限定修复出口"
+        },
+        {
+          "path": "server/agent-evidence.js",
+          "name": "isBusinessTool / assertSplitProgress"
+        },
+        {
+          "path": "server/execution-coordination.js",
+          "name": "空任务、重复及祖先原样转派校验"
+        },
+        {
+          "path": "server/agent-outcomes.js",
+          "name": "presentedJobState / deliveryCounts"
+        },
+        {
+          "path": "server/agent-capacity.js",
+          "name": "acquireAgentSlot / withSuspendedAgentSlot"
+        },
+        {
+          "path": "server/provider-circuit.js",
+          "name": "createProviderCircuit"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "progressRun、输入检查、原作者修复及故障恢复"
+        },
+        {
+          "path": "server/agent-activity.js",
+          "name": "recordAgentActivity：requestId用量去重"
+        },
+        {
+          "path": "scripts/sync-runtime-copies.mjs",
+          "name": "syncRuntimeCopies：保留额外内容和覆盖前备份"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/agent-efficiency-fix-20261024/tests-summary.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/agent-efficiency-fix-20261024.zh.md"
+        },
+        {
+          "path": "docs/agent-efficiency-fix-20261024/tree-receipts.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "逐项修复预览与落地重复查询、Worker及测试服务生命周期，并核验四后台采用",
+      "functions": [
+        {
+          "path": "server/parallel-worktree.js",
+          "name": "summarize / accept：惰性基线与批量对象核对"
+        },
+        {
+          "path": "server/shared-agent-worker.js",
+          "name": "serveSharedAgentWorker：首次连接前闲置回收"
+        },
+        {
+          "path": "scripts/test-macos-kit.mjs",
+          "name": "finally：注销两个精确测试服务后删除夹具"
+        },
+        {
+          "path": "scripts/test-project-service-macos.mjs",
+          "name": "以真实运行指纹验证当前进程复用"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/latency-reliability-repair-20261024.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "横向审计4个业务项目9组节点对话的慢因与运行版采用缺口（仅诊断）",
+      "functions": [
+        {
+          "path": "docs/recent-dialogue-latency-20261024/analyze.mjs",
+          "name": "只读解析轮次快照、模型工具及验收阶段"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/recent-dialogue-latency-20261024/README.zh.md"
+        },
+        {
+          "path": "docs/recent-dialogue-latency-20261024/findings.json"
+        },
+        {
+          "path": "docs/recent-dialogue-latency-20261024/runtime-sample.json"
+        },
+        {
+          "path": "docs/recent-dialogue-latency-20261024/tree-receipt.json"
+        }
+      ]
+    },
+    {
+      "title": "失败子Agent指导、原运行恢复整合及5453空闲安全升级",
+      "functions": [
+        {
+          "path": "server/agent-controls.js",
+          "name": "agentControls：原运行recover能力"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "sendAgentMessage / controlAgent / resume"
+        },
+        {
+          "path": "server/parallel-recovery-owner.js",
+          "name": "syncParallelRecoveryOwner"
+        },
+        {
+          "path": "server/peer-mailbox.js",
+          "name": "恢复前持久化指导与资料"
+        },
+        {
+          "path": "server.js",
+          "name": "恢复HTTP合同及原对话状态同步"
+        },
+        {
+          "path": "public/parallel-agents.js",
+          "name": "发送并继续整合、终态活动失效"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/agent-controls.test.js"
+        },
+        {
+          "path": "server/parallel-recovery-owner.test.js"
+        },
+        {
+          "path": "server/child-agent-controls-ui.test.js"
+        },
+        {
+          "path": "server/child-agent-controls-browser-ui.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/child-agent-recovery-20261024.zh.md"
+        },
+        {
+          "path": "docs/child-agent-recovery-tree-receipts-20261024.zh.md"
+        },
+        {
+          "path": "docs/child-agent-recovery-evidence-20261024/source.log"
+        },
+        {
+          "path": "docs/child-agent-recovery-evidence-20261024/source-final.log"
+        },
+        {
+          "path": "docs/child-agent-recovery-evidence-20261024/kit-final.log"
+        },
+        {
+          "path": "docs/child-agent-recovery-evidence-20261024/plugin-final.log"
+        },
+        {
+          "path": "docs/child-agent-recovery-evidence-20261024/live.json"
+        }
+      ]
+    },
+    {
+      "title": "仅问答合法结束、子Agent消息资料与独立暂停续接、卡片跟随所属对话",
+      "functions": [
+        {
+          "path": "server/execution-reassessment.js",
+          "name": "task_tree_answer_only_submit"
+        },
+        {
+          "path": "server/agent-controls.js",
+          "name": "agentControls"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "所选分支控制、持久指导及显式续接"
+        },
+        {
+          "path": "server/peer-mailbox.js",
+          "name": "资料实际送达"
+        },
+        {
+          "path": "server.js",
+          "name": "问答收尾及分支消息控制HTTP合同"
+        },
+        {
+          "path": "server/dialogue-state.js",
+          "name": "保存卡片所属消息"
+        },
+        {
+          "path": "public/app.js",
+          "name": "directRunTranscriptHtml"
+        },
+        {
+          "path": "public/parallel-agents.js",
+          "name": "分支指导、资料、暂停与恢复界面"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/answer-only-http.test.js"
+        },
+        {
+          "path": "server/agent-controls.test.js"
+        },
+        {
+          "path": "server/child-agent-controls-browser-ui.test.js"
+        },
+        {
+          "path": "server/parallel-owner-state.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/child-agent-guidance-20261024.zh.md"
+        },
+        {
+          "path": "docs/child-agent-guidance-tree-receipts-20261024.zh.md"
+        },
+        {
+          "path": "docs/child-agent-guidance-evidence-20261024/source.log"
+        },
+        {
+          "path": "docs/child-agent-guidance-evidence-20261024/kit.log"
+        },
+        {
+          "path": "docs/child-agent-guidance-evidence-20261024/plugin.log"
+        }
+      ]
+    },
+    {
+      "title": "分工成功回执、运行版核验及真实界面状态传递",
+      "functions": [
+        {
+          "path": "server/execution-reassessment.js",
+          "name": "消费匹配且成功的分工回执"
+        },
+        {
+          "path": "server/deepseek-run.js",
+          "name": "采集实际工具执行回执"
+        },
+        {
+          "path": "server/projects.js",
+          "name": "ensureProjectRuntime"
+        },
+        {
+          "path": "scripts/mcp-server.mjs",
+          "name": "inspectLiveRuntime / runtimeNavigationUrl / toolApi"
+        },
+        {
+          "path": "public/app.js",
+          "name": "projectRuntimeUrl / renderRuntimeUpdateStatus"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/mcp-runtime-refresh.test.js"
+        },
+        {
+          "path": "server/runtime-update-ui.test.js"
+        },
+        {
+          "path": "scripts/test-runtime-version-ui.mjs"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/parallel-runtime-adoption-20261024.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "旧冲突检查点隔离、结构化单人例外与分工准备恢复",
+      "functions": [
+        {
+          "path": "server/direct-node-workspace.js",
+          "name": "finish / checkpoint：独立整合候选"
+        },
+        {
+          "path": "server/adaptive-node-execution.js",
+          "name": "createAdaptiveNodeExecution：保留计划和准备错误"
+        },
+        {
+          "path": "server/execution-reassessment.js",
+          "name": "createExecutionReassessment：结构化例外与故障恢复"
+        },
+        {
+          "path": "server/deepseek-run.js",
+          "name": "准备失败同会话恢复和结构化错误"
+        },
+        {
+          "path": "server/execution-progress.js",
+          "name": "recordParallelExecutionPhase：真实启动才标并行"
+        },
+        {
+          "path": "server/execution-diagnostics.js",
+          "name": "project：保存安全错误码和阶段"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/direct-node-workspace.test.js"
+        },
+        {
+          "path": "server/execution-reassessment.test.js"
+        },
+        {
+          "path": "server/deepseek-run.test.js"
+        },
+        {
+          "path": "server/adaptive-node-execution.test.js"
+        },
+        {
+          "path": "server/execution-progress.test.js"
+        },
+        {
+          "path": "server/execution-diagnostics.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/delegation-checkpoint-20261024.zh.md"
+        },
+        {
+          "path": "docs/delegation-checkpoint-tree-receipts-20261024.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "停止保留5453，验收只读并将问题退回执行阶段并行修复",
+      "functions": [
+        {
+          "path": "server/review-repair-cycle.js",
+          "name": "runReviewRepairCycle"
+        },
+        {
+          "path": "server/execution-review-repair.js",
+          "name": "executeReviewRepair"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "repairReviewCandidate"
+        },
+        {
+          "path": "server/completion-review-readonly.js",
+          "name": "只读工具、来源根目录与系统沙箱"
+        },
+        {
+          "path": "server/retained-node-workspaces.js",
+          "name": "resolveContinuationWorkspace"
+        },
+        {
+          "path": "server/execution-progress.js",
+          "name": "recordParallelExecutionPhase"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/review-repair-cycle.test.js"
+        },
+        {
+          "path": "server/direct-node-review-http.test.js"
+        },
+        {
+          "path": "server/execution-recovery-http.test.js"
+        },
+        {
+          "path": "server/completion-review-readonly.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-handback-20261024.zh.md"
+        },
+        {
+          "path": "docs/node-completion-review.zh.md"
+        },
+        {
+          "path": "docs/review-handback-live-2026-10-24T05-15-29.380Z.json"
+        }
+      ]
+    },
+    {
+      "title": "定位许可按批到期、独立命令单次并发与Git预览止算",
+      "functions": [
+        {
+          "path": "server/execution-reassessment.js",
+          "name": "createExecutionReassessment"
+        },
+        {
+          "path": "server/parallel-command-tool.js",
+          "name": "commandBatchCalls"
+        },
+        {
+          "path": "server/deepseek-run.js",
+          "name": "executeTool"
+        },
+        {
+          "path": "server/parallel-worktree.js",
+          "name": "summarize"
+        },
+        {
+          "path": "server/execution-diagnostics.js",
+          "name": "project"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/deepseek-run.test.js"
+        },
+        {
+          "path": "server/parallel-worktree-runtime.test.js"
+        },
+        {
+          "path": "server/execution-reassessment.test.js"
+        },
+        {
+          "path": "server/execution-diagnostics.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/parallel-frontier-20261024.zh.md"
+        },
+        {
+          "path": "docs/parallel-frontier-tree-receipts-20261024.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "文字续跑复用未合入工作区，历史候选定位与缺失前置阻断",
+      "functions": [
+        {
+          "path": "server.js",
+          "name": "POST /api/codex/run：隐式检查点复用"
+        },
+        {
+          "path": "server/retained-node-workspaces.js",
+          "name": "retainedNodeWorkspaces"
+        },
+        {
+          "path": "server/dialogue-state.js",
+          "name": "dialogueWithCompletionReceipt"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/execution-recovery-http.test.js"
+        },
+        {
+          "path": "server/retained-node-workspaces.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/continuation-reuse-20261024.zh.md"
+        },
+        {
+          "path": "docs/continuation-reuse-tree-receipts-20261024.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "修复目录附带失效软链接阻断交付，向最终检查传递安全排除清单",
+      "functions": [
+        {
+          "path": "server/review-input-materials.js",
+          "name": "captureReviewInputs / materializeReviewInputs"
+        },
+        {
+          "path": "server/direct-node-workspace.js",
+          "name": "check：传递 exclusionNotice"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/review-input-materials.test.js"
+        },
+        {
+          "path": "server/direct-node-workspace.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-input-symlink-20261024.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "未合入分支保留到项目备用区，清理和上下文换基线不丢成果",
+      "functions": [
+        {
+          "path": "server/parallel-worktree.js",
+          "name": "archiveWorkspace / ensureReserveDirectory / preparePersistentWorker / cleanup"
+        },
+        {
+          "path": "server/review-input-watch.js",
+          "name": "projectSnapshot / ignored"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/branch-reserve.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/branch-reserve-20261024.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "修复大批文件交付的Git参数上限、特殊路径与管道早退",
+      "functions": [
+        {
+          "path": "server/parallel-worktree.js",
+          "name": "writeGitInput / addProjectChanges / gitCommandToFilePathList / accept"
+        },
+        {
+          "path": "server/review-input-watch.js",
+          "name": "projectSnapshot / pathspecBatches"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/parallel-worktree-runtime.test.js"
+        },
+        {
+          "path": "server/review-input-watch.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/git-path-list-e2big-20261024.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "交付合同错位前置纠正、完成空转恢复与持久化阻塞提示",
+      "functions": [
+        {
+          "path": "server/execution-coordination.js",
+          "name": "normalizeDeliveryContract / repairDeliveryContract / createWorkerDeliveryGuard"
+        },
+        {
+          "path": "server/deepseek-run.js",
+          "name": "startDeepSeekTurn / waitForDeliveryProgress"
+        },
+        {
+          "path": "server/adaptive-node-execution.js",
+          "name": "createAdaptiveNodeExecution"
+        },
+        {
+          "path": "server/agent-activity.js",
+          "name": "recordAgentActivity"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/delivery-contract-recovery.test.js"
+        },
+        {
+          "path": "server/deepseek-run.test.js"
+        },
+        {
+          "path": "server/parallel-progress-ui.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/delivery-no-progress-repair-20261023.zh.md"
+        },
+        {
+          "path": "docs/delivery-no-progress-tree-receipts-20261023.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "真实测试子Agent主动工具并发及本机全局配置一致性",
+      "functions": [
+        {
+          "path": "server/agent-runtime.js",
+          "name": "兼容工具调度提示及HOST_BATCH_EXAMPLE"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "buildWorkerPrompt"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/agent-runtime.test.js"
+        },
+        {
+          "path": "server/codex-coordinator.test.js"
+        },
+        {
+          "path": "scripts/test-worker-concurrency-choice-live.mjs"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/worker-tool-batching-behavior-20261023.zh.md"
+        },
+        {
+          "path": "docs/worker-tool-batching-tree-receipts-20261023.zh.md"
+        },
+        {
+          "path": "docs/worker-concurrency-choice-2026-10-23T10-53-21-511Z.json"
+        }
+      ]
+    },
+    {
+      "title": "解除子分支拆分深度限制、独立命令并发和原会话补齐交付",
+      "functions": [
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "canWorkerSplit / buildWorkerPrompt / runWorker"
+        },
+        {
+          "path": "server/execution-coordination.js",
+          "name": "createWorkerDeliveryGuard / recoveryDecision"
+        },
+        {
+          "path": "server/deepseek-run.js",
+          "name": "startDeepSeekTurn / isParallelCommand"
+        },
+        {
+          "path": "server/agent-runtime.js",
+          "name": "exec_command schema"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/codex-coordinator.test.js"
+        },
+        {
+          "path": "server/deepseek-run.test.js"
+        },
+        {
+          "path": "server/execution-coordination.test.js"
+        },
+        {
+          "path": "scripts/verify-worker-runtime-live.mjs"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/worker-delivery-and-recursion-20261023.zh.md"
+        },
+        {
+          "path": "docs/worker-runtime-live-20261023.json"
+        },
+        {
+          "path": "docs/worker-delivery-tree-receipts-20261023.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "按需保留详细执行诊断，不记录逐token正文和内容哈希",
+      "functions": [
+        {
+          "path": "server/execution-diagnostics.js",
+          "name": "createExecutionDiagnostics / record / flush"
+        },
+        {
+          "path": "server/deepseek-run.js",
+          "name": "notify / runHook / summarize"
+        },
+        {
+          "path": "server/direct-node-workspace.js",
+          "name": "check / measure"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/execution-diagnostics.test.js"
+        },
+        {
+          "path": "server/direct-node-review-http.test.js"
+        },
+        {
+          "path": "server/parallel-runtime-state.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/execution-diagnostics-20261023.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "修复长命令永久阻塞Agent，恢复两个真实死循环分支",
+      "functions": [
+        {
+          "path": "server/command-sessions.js",
+          "name": "createCommandSessions"
+        },
+        {
+          "path": "server/agent-runtime.js",
+          "name": "call"
+        },
+        {
+          "path": "server/shared-agent-worker.js",
+          "name": "createSharedAgentRuntime / serveSharedAgentWorker"
+        },
+        {
+          "path": "server/deepseek-run.js",
+          "name": "startDeepSeekTurn"
+        },
+        {
+          "path": "server/agent-activity.js",
+          "name": "recordAgentActivity"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/command-sessions.test.js"
+        },
+        {
+          "path": "server/agent-runtime.test.js"
+        },
+        {
+          "path": "server/shared-agent-worker.test.js"
+        },
+        {
+          "path": "server/deepseek-run.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/command-liveness-20261023.zh.md"
+        },
+        {
+          "path": "docs/command-liveness-tree-receipts-20261023.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "修复目录验收崩溃和误判、最终格式空转、重复模型输入并做同模型正反例",
+      "functions": [
+        {
+          "path": "server/review-input-watch.js",
+          "name": "signature / add / inspect"
+        },
+        {
+          "path": "server/deepseek-run.js",
+          "name": "correctFormat / startDeepSeekTurn"
+        },
+        {
+          "path": "server/tool-output-store.js",
+          "name": "createToolReceiptProjection"
+        },
+        {
+          "path": "server/direct-node-workspace.js",
+          "name": "check"
+        },
+        {
+          "path": "server/dialogue-state.js",
+          "name": "serializeDialogueState"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/review-input-watch.test.js"
+        },
+        {
+          "path": "server/tool-output-store.test.js"
+        },
+        {
+          "path": "scripts/test-review-code-live.mjs"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-performance-20261023.zh.md"
+        },
+        {
+          "path": "docs/review-performance-code-live-20261023.json"
+        },
+        {
+          "path": "docs/review-performance-duplicates-20261023.json"
+        }
+      ]
+    },
+    {
+      "title": "验收原会话澄清、按需证据入口、逐函数诊断及API空重试修复",
+      "functions": [
+        {
+          "path": "server/direct-node-workspace.js",
+          "name": "check"
+        },
+        {
+          "path": "server/review-input-watch.js",
+          "name": "inspect / validate"
+        },
+        {
+          "path": "server/deepseek-run.js",
+          "name": "startDeepSeekTurn"
+        },
+        {
+          "path": "server/dialogue-state.js",
+          "name": "serializeDialogueState"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/review-input-scope.test.js"
+        },
+        {
+          "path": "server/deepseek-run.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-repeat-20261022.zh.md"
+        }
+      ]
+    },
+    {
       "title": "定位cert和org-project响应头超时并修复同地址重试长尾余量",
-      "functions": [{"path":"server/deepseek-run.js","name":"requestModel"}],
-      "inputs": [{"path":"server/deepseek-run.test.js"}],
-      "outputs": [{"path":"docs/model-header-timeout-20261022.zh.md"}]
+      "functions": [
+        {
+          "path": "server/deepseek-run.js",
+          "name": "requestModel"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "server/deepseek-run.test.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/model-header-timeout-20261022.zh.md"
+        }
+      ]
     },
     {
       "title": "协调器交付合同、定点恢复、检查模式一致和大命令输出完整外置",
       "functions": [
-        {"path":"server/execution-coordination.js","name":"inspectDeliverables / recoveryDecision / startCoordinatedNodeTurn"},
-        {"path":"server/direct-node-workspace.js","name":"check / resolve"},
-        {"path":"server/codex-coordinator.js","name":"runWorker / applyRun"},
-        {"path":"server/tool-output-store.js","name":"projectCommandOutput"}
+        {
+          "path": "server/execution-coordination.js",
+          "name": "inspectDeliverables / recoveryDecision / startCoordinatedNodeTurn"
+        },
+        {
+          "path": "server/direct-node-workspace.js",
+          "name": "check / resolve"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "runWorker / applyRun"
+        },
+        {
+          "path": "server/tool-output-store.js",
+          "name": "projectCommandOutput"
+        }
       ],
       "inputs": [
-        {"path":"server/direct-node-workspace.test.js"},
-        {"path":"server/deepseek-run.test.js"},
-        {"path":"server/tool-output-store.test.js"},
-        {"path":"server/execution-recovery-http.test.js"}
+        {
+          "path": "server/direct-node-workspace.test.js"
+        },
+        {
+          "path": "server/deepseek-run.test.js"
+        },
+        {
+          "path": "server/tool-output-store.test.js"
+        },
+        {
+          "path": "server/execution-recovery-http.test.js"
+        }
       ],
-      "outputs": [{"path":"docs/execution-coordination.zh.md"}]
+      "outputs": [
+        {
+          "path": "docs/execution-coordination.zh.md"
+        }
+      ]
     },
     {
       "title": "修复派生运行记录合并、完成检查点续跑、流结束及混合状态恢复，并恢复194原任务",
       "functions": [
-        {"path":"server/parallel-worktree.js","name":"projectChanges / integrate"},
-        {"path":"server/codex-coordinator.js","name":"runWorker / resume / integrateWorkerOutput"},
-        {"path":"server/deepseek-run.js","name":"readResponse"}
+        {
+          "path": "server/parallel-worktree.js",
+          "name": "projectChanges / integrate"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "runWorker / resume / integrateWorkerOutput"
+        },
+        {
+          "path": "server/deepseek-run.js",
+          "name": "readResponse"
+        }
       ],
       "inputs": [
-        {"path":"server/parallel-runtime-state.test.js"},
-        {"path":"server/codex-coordinator.test.js"},
-        {"path":"server/execution-recovery-http.test.js"},
-        {"path":"server/deepseek-run.test.js"}
+        {
+          "path": "server/parallel-runtime-state.test.js"
+        },
+        {
+          "path": "server/codex-coordinator.test.js"
+        },
+        {
+          "path": "server/execution-recovery-http.test.js"
+        },
+        {
+          "path": "server/deepseek-run.test.js"
+        }
       ],
-      "outputs": [{"path":"docs/parallel-recovery-20261021.zh.md"}]
+      "outputs": [
+        {
+          "path": "docs/parallel-recovery-20261021.zh.md"
+        }
+      ]
     },
     {
       "title": "只读诊断最终检查关键路径、分工长尾与并行核验方案",
@@ -2471,31 +3462,4013 @@
     {
       "title": "本机全局安装同步与空闲服务升级：源码739项、全局48项回归及真实服务恢复通过",
       "functions": [
-        { "path": "scripts/project-service-macos.mjs", "name": "start" },
-        { "path": "server/runtime-revision.js", "name": "runtimeRevision / workerRuntimeRevision / projectServiceIdle" }
+        {
+          "path": "scripts/project-service-macos.mjs",
+          "name": "start"
+        },
+        {
+          "path": "server/runtime-revision.js",
+          "name": "runtimeRevision / workerRuntimeRevision / projectServiceIdle"
+        }
       ],
       "outputs": [
-        { "path": "docs/local-runtime-update-20261022.zh.md" }
+        {
+          "path": "docs/local-runtime-update-20261022.zh.md"
+        }
       ]
     },
     {
       "title": "机构认证验收失效循环、深层节点路由、流错误及直接范围恢复修复，原分析最终合入",
       "functions": [
-        { "path": "server/review-input-watch.js", "name": "createReviewInputWatch / validateReviewDependencyScope" },
-        { "path": "server/tree-node-location.js", "name": "readLinkedTreeFiles / findLinkedTreeNode" },
-        { "path": "server/direct-node-workspace.js", "name": "check" },
-        { "path": "server/deepseek-run.js", "name": "startDeepSeekTurn" }
+        {
+          "path": "server/review-input-watch.js",
+          "name": "createReviewInputWatch / validateReviewDependencyScope"
+        },
+        {
+          "path": "server/tree-node-location.js",
+          "name": "readLinkedTreeFiles / findLinkedTreeNode"
+        },
+        {
+          "path": "server/direct-node-workspace.js",
+          "name": "check"
+        },
+        {
+          "path": "server/deepseek-run.js",
+          "name": "startDeepSeekTurn"
+        }
       ],
       "inputs": [
-        { "path": "server/nested-tree-execution.test.js" },
-        { "path": "server/review-input-watch.test.js" },
-        { "path": "server/review-input-scope.test.js" }
+        {
+          "path": "server/nested-tree-execution.test.js"
+        },
+        {
+          "path": "server/review-input-watch.test.js"
+        },
+        {
+          "path": "server/review-input-scope.test.js"
+        }
       ],
       "outputs": [
-        { "path": "docs/review-stall-20261022.zh.md" },
-        { "path": "docs/review-dependency-live-20261022-v2.json" },
-        { "path": "docs/review-dependency-live-20261022-v3.json" },
-        { "path": "docs/review-stall-business-final-20261022.json" }
+        {
+          "path": "docs/review-stall-20261022.zh.md"
+        },
+        {
+          "path": "docs/review-dependency-live-20261022-v2.json"
+        },
+        {
+          "path": "docs/review-dependency-live-20261022-v3.json"
+        },
+        {
+          "path": "docs/review-stall-business-final-20261022.json"
+        }
+      ]
+    },
+    {
+      "title": "诊断122分钟人物验收中断，未修改生产代码",
+      "functions": [
+        {
+          "path": "server/review-input-watch.js",
+          "name": "signature / add / inspect"
+        },
+        {
+          "path": "server/direct-node-workspace.js",
+          "name": "check"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-eisdir-20261023.zh.md"
+        },
+        {
+          "path": "docs/review-eisdir-tree-receipts-20261023.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "节点子Agent持久名录、跨重启对话续接与消息幂等：52项定向回归及三后台保存核验通过",
+      "functions": [
+        {
+          "path": "server/agent-directory.js",
+          "name": "createAgentDirectory"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "持久名录、历史对话与原Agent续接"
+        },
+        {
+          "path": "server/deepseek-run.js",
+          "name": "保留名录及历史读取回执的上下文投影"
+        },
+        {
+          "path": "server.js",
+          "name": "历史Agent HTTP路由"
+        },
+        {
+          "path": "public/parallel-agents.js",
+          "name": "openHistory"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/agent-directory-20261024/README.zh.md"
+        },
+        {
+          "path": "docs/agent-directory-20261024/source-tests.log"
+        },
+        {
+          "path": "docs/agent-directory-20261024/live.json"
+        },
+        {
+          "path": "docs/agent-directory-20261024/preservation.json"
+        },
+        {
+          "path": "docs/agent-directory-20261024/tree-receipt.json"
+        }
+      ]
+    },
+    {
+      "title": "修复上下文计量失效和无效摘要重写",
+      "promptZh": "prompts/context-stall-20261026.zh.md",
+      "functions": [
+        {
+          "path": "server/deepseek-context.js",
+          "name": "createDeepSeekContext"
+        },
+        {
+          "path": "server/deepseek-run.js",
+          "name": "startDeepSeekTurn"
+        },
+        {
+          "path": "server/agent-activity.js",
+          "name": "recordAgentActivity"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "../../../../docs/compaction-stall-diagnosis-20261026.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "outputs/context-stall-focused-tests-20261026.txt"
+        },
+        {
+          "path": "outputs/context-stall-run-tests-20261026.txt"
+        },
+        {
+          "path": "../../../../docs/compaction-stall-live-20261026.json"
+        },
+        {
+          "path": "../../../../docs/compaction-stall-runtime-20261026.json"
+        }
+      ]
+    },
+    {
+      "title": "修复跨轮超长计时、分工错误分类和验收旧源码交接",
+      "functions": [
+        {
+          "path": "server/execution-progress.js",
+          "name": "executionProgress"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "validateParallelJobs"
+        },
+        {
+          "path": "server/direct-node-workspace.js",
+          "name": "check"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/long-failure-20261029.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/long-failure-20261029.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "函数级定位交付空转和流心跳问题，修复并核验5542新版",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/execution-coordination.js",
+          "name": "createWorkerDeliveryGuard"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "responseChunks / measureFunction"
+        },
+        {
+          "path": "llm-task-tree-kit/server/dialogue-state.js",
+          "name": "performanceTiming"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/worker-latency-cases-20261030.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/worker-latency-20261030.zh.md"
+        },
+        {
+          "path": "docs/worker-latency-live-20261030.json"
+        },
+        {
+          "path": "docs/worker-latency-runtime-20261030.json"
+        },
+        {
+          "path": "docs/worker-latency-tree-receipt-20261030.zh.md"
+        },
+        {
+          "path": "scripts/steps/N3/latest/outputs/worker-latency-tests-20261030.log"
+        },
+        {
+          "path": "scripts/steps/N3/latest/outputs/functions-persistence-tests-20261030.log"
+        }
+      ]
+    },
+    {
+      "title": "按父子运行重核压缩和验收耗时，修复计数及验收计时丢失",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/agent-activity.js",
+          "name": "recordAgentActivity"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-diagnostics.js",
+          "name": "project"
+        },
+        {
+          "path": "scripts/audit-review-latency-20261030.py",
+          "name": "audit / aggregate / union"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/compaction-stall-diagnosis-20261026.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-latency-audit-20261030.zh.md"
+        },
+        {
+          "path": "docs/review-latency-audit-20261030.json"
+        },
+        {
+          "path": "docs/review-latency-tree-receipt-20261030.zh.md"
+        },
+        {
+          "path": "docs/review-latency-runtime-20261030.json"
+        },
+        {
+          "path": "scripts/steps/N3/latest/outputs/review-accounting-20261030.log"
+        }
+      ]
+    },
+    {
+      "title": "修复新证据误等待及验收批量取证，完成小规模正反例验证",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "observeDeliveryEvidence and executeTool verification batch"
+        },
+        {
+          "path": "llm-task-tree-kit/server/parallel-command-tool.js",
+          "name": "commandBatchCalls"
+        },
+        {
+          "path": "llm-task-tree-kit/server/node-completion-review.js",
+          "name": "buildCompletionReviewPrompt"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-batching-repair-20261030.zh.md"
+        },
+        {
+          "path": "docs/review-batching-live-20261030.json"
+        },
+        {
+          "path": "docs/review-batching-functions-20261030.json"
+        },
+        {
+          "path": "docs/review-batching-runtime-20261030.json"
+        },
+        {
+          "path": "docs/review-batching-tree-receipts-20261030.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "保留强制分工选择，修复目标、交付链与树重构，并核验本地远程生效",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "deriveParallelGoal / addSourceTreeDeliveryJob / ensureGoalState"
+        },
+        {
+          "path": "llm-task-tree-kit/server/tree-write-safety.js",
+          "name": "assertMainTreeWrite"
+        },
+        {
+          "path": "scripts/sync-runtime-copies.mjs",
+          "name": "syncRuntimeCopies"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/ide-execution-gap-20261030/repair.zh.md"
+        },
+        {
+          "path": "docs/ide-execution-gap-20261030/tests.json"
+        },
+        {
+          "path": "docs/ide-execution-gap-20261030/deployment.json"
+        },
+        {
+          "path": "docs/ide-execution-gap-20261030/tree-final.json"
+        }
+      ]
+    },
+    {
+      "title": "分工准备错误分类、恢复输入与实际交付验证",
+      "functions": [
+        {
+          "path": "server/execution-reassessment.js",
+          "name": "delegationFailed"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "start"
+        },
+        {
+          "path": "server.js",
+          "name": "pending delegation checkpoint handoff"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/delegation-preparation/report.zh.md"
+        },
+        {
+          "path": "docs/delegation-preparation/regression-tests.tap"
+        }
+      ]
+    },
+    {
+      "title": "194两项目运行时部署与数据保全验证",
+      "outputs": [
+        {
+          "path": "docs/delegation-preparation/remote-deployment.json"
+        }
+      ]
+    },
+    {
+      "title": "修复远程医院树上下文与跨平台检查",
+      "functions": [
+        {
+          "path": "server/tree-quality.js",
+          "line": 250,
+          "name": "isTreeMarkdownPath"
+        },
+        {
+          "path": "scripts/mcp-server.mjs",
+          "line": 613,
+          "name": "toolCheckCompact"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/remote-tree-context/report.zh.md"
+        },
+        {
+          "path": "docs/remote-tree-context/remote-smoke.json"
+        }
+      ]
+    },
+    {
+      "title": "按用户授权删除IDE备用并停止完整工作区自动归档：1093个登记清除，60项针对回归通过，14个空闲服务更新",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/parallel-worktree.js",
+          "name": "discardWorkspace / preparePersistentWorker / cleanup"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/ide-storage-cleanup-20261030.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/ide-storage-cleanup-20261030.zh.md"
+        },
+        {
+          "path": "docs/ide-storage-service-update-20261030.json"
+        },
+        {
+          "path": "docs/ide-storage-recovery-tests-20261030.tap"
+        }
+      ]
+    },
+    {
+      "title": "修复结束命令的后台进程回收，54项回归通过",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/command-sessions.js",
+          "name": "kill / close / child close"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/ide-process-cleanup-20261031.zh.md"
+        },
+        {
+          "path": "docs/ide-process-cleanup-20261031-deployment.json"
+        }
+      ]
+    },
+    {
+      "title": "补齐IDE工具发现、自改源码定位与系统托管持续服务",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/agent-runtime.js",
+          "name": "createAgentRuntime / runtimeInfo"
+        },
+        {
+          "path": "llm-task-tree-kit/server/managed-services.js",
+          "name": "createManagedServices"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/ide-capabilities-20261101/report.zh.md"
+        },
+        {
+          "path": "docs/ide-capabilities-20261101/tests.tap"
+        },
+        {
+          "path": "docs/ide-capabilities-20261101/live-receipt.json"
+        },
+        {
+          "path": "docs/ide-capabilities-20261101/shared-runtime.json"
+        },
+        {
+          "path": "docs/ide-capabilities-20261101/deployment.json"
+        },
+        {
+          "path": "docs/ide-capabilities-20261101/tree-changes.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "执行路由改为非阻塞建议并补齐持续命令输入",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/execution-reassessment.js",
+          "name": "createExecutionReassessment"
+        },
+        {
+          "path": "llm-task-tree-kit/server/command-sessions.js",
+          "name": "createCommandSessions"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/ide-autonomy-20261101/report.zh.md"
+        },
+        {
+          "path": "docs/ide-autonomy-20261101/verified-tests.tap"
+        },
+        {
+          "path": "docs/ide-autonomy-20261101/deployed-worker.json"
+        }
+      ]
+    },
+    {
+      "title": "全局工具长任务和任务内刷新能力",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/global-mcp.js",
+          "name": "createGlobalMcp"
+        },
+        {
+          "path": "llm-task-tree-kit/server/agent-runtime.js",
+          "name": "refreshSkillCatalog"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/ide-autonomy-20261102/report.zh.md"
+        },
+        {
+          "path": "docs/ide-autonomy-20261102/live-shared-worker.json"
+        },
+        {
+          "path": "docs/ide-autonomy-20261102/deployment.json"
+        }
+      ]
+    },
+    {
+      "title": "用户授权全部重启：30个本机IDE及共享Worker新版生效，原树保留",
+      "outputs": [
+        {
+          "path": "docs/ide-autonomy-20261102/restart/report.zh.md"
+        },
+        {
+          "path": "docs/ide-autonomy-20261102/restart/results.json"
+        },
+        {
+          "path": "docs/ide-autonomy-20261102/restart/verification.json"
+        }
+      ]
+    },
+    {
+      "title": "模型首进展独立等待与断流恢复：307项回归及15服务部署核验",
+      "functions": [
+        {
+          "path": "server/deepseek-run.js",
+          "name": "responseChunks与主循环停滞恢复"
+        },
+        {
+          "path": "server/deepseek-context.js",
+          "name": "摘要块停滞恢复"
+        },
+        {
+          "path": "server/dialogue-state.js",
+          "name": "流阶段计时持久化"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/model-stream-recovery-20261101/report.zh.md"
+        },
+        {
+          "path": "docs/model-stream-recovery-20261101/verification.json"
+        },
+        {
+          "path": "docs/model-stream-recovery-20261101/tree-receipt.json"
+        }
+      ]
+    },
+    {
+      "title": "DeepSeek同模型Codex单人与IDE多人小样本实测",
+      "functions": [
+        {
+          "path": "scripts/benchmark-deepseek-codex-ide.mjs",
+          "name": "trial / single / multi"
+        },
+        {
+          "path": "scripts/parallel-token-accounting.mjs",
+          "name": "accountParallelTokens"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "保留返修执行者timing"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "test-runs/deepseek-paired-20261102/manifest-local.json"
+        },
+        {
+          "path": "test-runs/deepseek-paired-20261102/manifest-public.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/deepseek-paired-20261102/report.zh.md"
+        },
+        {
+          "path": "docs/deepseek-paired-20261102/results.json"
+        },
+        {
+          "path": "test-runs/deepseek-paired-20261102/private/accounting-final-tests.log"
+        }
+      ]
+    },
+    {
+      "title": "人数选择逐变量审计、12组同IDE任务对照与验收计量修复",
+      "functions": [
+        {
+          "path": "server/execution-allocation.js",
+          "name": "compareExecutionPlans"
+        },
+        {
+          "path": "server/deepseek-run.js",
+          "name": "correctFormat / request fingerprints"
+        },
+        {
+          "path": "server/execution-review-repair.js",
+          "name": "executeReviewRepair"
+        },
+        {
+          "path": "server/dialogue-state.js",
+          "name": "performanceTiming"
+        },
+        {
+          "path": "scripts/parallel-token-accounting.mjs",
+          "name": "accountParallelTokens"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "test-runs/allocation-audit-20261102/task-design.json"
+        },
+        {
+          "path": "test-runs/allocation-audit-20261102/old-experiments.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/allocation-audit-20261102/report.zh.md"
+        },
+        {
+          "path": "docs/allocation-audit-20261102/results.zh.md"
+        },
+        {
+          "path": "test-runs/allocation-audit-20261102/derived-results.json"
+        },
+        {
+          "path": "test-runs/allocation-audit-20261102/verification-summary.json"
+        },
+        {
+          "path": "test-runs/allocation-audit-20261102/deployment-check.json"
+        }
+      ]
+    },
+    {
+      "title": "条件能力与分工收益实验设计、历史稳定性回放",
+      "functions": [
+        {
+          "path": "scripts/audit-allocation-evidence.mjs",
+          "name": "auditRecent / replayRepeatSelection / allSuccessBounds"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "test-runs/allocation-audit-20261102/derived-results.json"
+        },
+        {
+          "path": "docs/capability-granularity-20261013.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/capability-calibration-20261102/report.zh.md"
+        },
+        {
+          "path": "test-runs/capability-calibration-20261102/evidence-audit.json"
+        },
+        {
+          "path": "test-runs/capability-calibration-20261102/pilot-protocol.json"
+        },
+        {
+          "path": "test-runs/capability-calibration-20261102/verification.tap"
+        },
+        {
+          "path": "test-runs/capability-calibration-20261102/tree-changes.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "复用历史运行验证事前分级、人数迁移与资料不足边界",
+      "functions": [
+        {
+          "path": "scripts/collect-historical-allocation.py",
+          "name": "collect"
+        },
+        {
+          "path": "scripts/collect-real-allocation.py",
+          "name": "collect"
+        },
+        {
+          "path": "scripts/analyze-historical-grading.py",
+          "name": "analyze"
+        },
+        {
+          "path": "server/execution-allocation.js",
+          "name": "ALLOCATION_GUIDANCE"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "test-runs/historical-task-grading-20261102/corpus.json"
+        },
+        {
+          "path": "test-runs/historical-task-grading-20261102/real-corpus.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/historical-task-grading-20261102/report.zh.md"
+        },
+        {
+          "path": "docs/historical-task-grading-20261102/readiness-results.zh.md"
+        },
+        {
+          "path": "test-runs/historical-task-grading-20261102/analysis.json"
+        }
+      ]
+    },
+    {
+      "title": "按模型与任务画像建立人数候选并冻结L3预结果样本",
+      "inputs": [
+        {
+          "path": "docs/capability-granularity-20261013.json"
+        },
+        {
+          "path": "test-runs/allocation-audit-20261102/derived-results.json"
+        },
+        {
+          "path": "docs/historical-task-grading-20261102/report.zh.md"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/headcount-mapping-20261103/report.zh.md"
+        },
+        {
+          "path": "docs/headcount-mapping-20261103/mapping.json"
+        },
+        {
+          "path": "docs/headcount-mapping-20261103/predecision-heldout.json"
+        },
+        {
+          "path": "docs/headcount-mapping-20261103/active-run-observation.json"
+        }
+      ]
+    },
+    {
+      "title": "按模型复用旧数据并完成GPT困难题单人/4人冻结对照",
+      "functions": [
+        {
+          "path": "scripts/benchmark-node-granularity.mjs",
+          "name": "冻结实验API配置并核验实际模型与版本"
+        },
+        {
+          "path": "scripts/parallel-token-accounting.mjs",
+          "name": "包含原执行、检查及返修的完整请求用量"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "line": 3090,
+          "name": "返修模型响应timing持久化"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/headcount-mapping-20261103/gpt-complex-profile.json"
+        },
+        {
+          "path": "docs/headcount-mapping-20261103/gpt-complex-pilot.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/headcount-mapping-20261103/report.zh.md"
+        },
+        {
+          "path": "docs/headcount-mapping-20261103/mapping.json"
+        },
+        {
+          "path": "docs/headcount-mapping-20261103/gpt-complex-analysis.json"
+        },
+        {
+          "path": "docs/headcount-mapping-20261103/tree-final-changes.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "修复分工后来源树汇总遗漏及追加拆分交付责任",
+      "functions": [
+        {
+          "path": "server/adaptive-node-execution.js",
+          "name": "createAdaptiveNodeExecution"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "start / append / addSourceTreeDeliveryJob / finalizeDeliveryTargetReceipt"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/headcount-mapping-20261103/gpt-complex-analysis.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/source-tree-delivery-20261103/report.zh.md"
+        },
+        {
+          "path": "docs/source-tree-delivery-20261103/tree-changes.zh.md"
+        },
+        {
+          "path": "docs/source-tree-delivery-20261103/deployment.json"
+        }
+      ]
+    },
+    {
+      "title": "来源树交付链相邻续接、恢复、追加和工具路由审计修复",
+      "functions": [
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "续接合同、汇总依赖、并发登记及Worker/验收修复树上下文"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/source-tree-delivery-20261103/report.zh.md"
+        },
+        {
+          "path": "docs/source-tree-delivery-20261103/regression-red.txt"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/source-tree-delivery-audit-20261103/final-runtime-tests.txt"
+        },
+        {
+          "path": "docs/source-tree-delivery-audit-20261103/http-green-tests.txt"
+        },
+        {
+          "path": "docs/source-tree-delivery-audit-20261103/installed-kit-tests.txt"
+        },
+        {
+          "path": "docs/source-tree-delivery-audit-20261103/installed-marketplace-tests.txt"
+        },
+        {
+          "path": "docs/source-tree-delivery-audit-20261103/tree-changes.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "来源交付恢复依赖与递归父分支4处修复",
+      "functions": [
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "resume / queueRetries / runWorker"
+        },
+        {
+          "path": "server/parallel-worktree.js",
+          "name": "refreshWorkerInputs"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/source-tree-delivery-followup-20261103/report.zh.md"
+        },
+        {
+          "path": "docs/source-tree-delivery-followup-20261103/final-wave.json"
+        },
+        {
+          "path": "docs/source-tree-delivery-followup-20261103/guidance-wave.json"
+        },
+        {
+          "path": "docs/source-tree-delivery-followup-20261103/deployment.json"
+        },
+        {
+          "path": "docs/source-tree-delivery-followup-20261103/tree-changes.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "复用旧数据的小额人数对照与分级理论核验",
+      "functions": [
+        {
+          "path": "scripts/benchmark-node-granularity.mjs",
+          "name": "benchmarkWorkerCounts"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/headcount-retest-20261103/report.zh.md"
+        },
+        {
+          "path": "docs/headcount-retest-20261103/mapping.json"
+        },
+        {
+          "path": "docs/headcount-retest-20261103/analysis.json"
+        },
+        {
+          "path": "docs/headcount-retest-20261103/tree-changes.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "按工作量优化分区并打通独立规划器本地计算",
+      "promptZh": "prompts/partition-optimization.zh.md",
+      "functions": [
+        {
+          "path": "server/execution-partition.js",
+          "name": "partitionIndependentWork"
+        },
+        {
+          "path": "server/execution-allocation.js",
+          "name": "compareExecutionPlans"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "requestDeepSeekPlanner"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/partition-optimization-20261103/report.zh.md"
+        },
+        {
+          "path": "docs/partition-optimization-20261103/live-analysis.json"
+        },
+        {
+          "path": "docs/partition-optimization-20261103/tree-changes.zh.md"
+        },
+        {
+          "path": "test-runs/partition-optimization-20261103/deployment.json"
+        }
+      ]
+    },
+    {
+      "title": "核对分区原始研究、运行穷举反例并纠正评价标准",
+      "inputs": [
+        {
+          "path": "server/execution-partition.js"
+        },
+        {
+          "path": "docs/headcount-retest-20261103/report.zh.md"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/partition-research-20261103/report.zh.md"
+        },
+        {
+          "path": "docs/partition-research-20261103/counterexamples.json"
+        },
+        {
+          "path": "docs/partition-research-20261103/tree-changes.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "完成同模型两人新旧分区真实对照并保留不占优结果",
+      "inputs": [
+        {
+          "path": "docs/partition-pilot-20261103/design.zh.md"
+        },
+        {
+          "path": "docs/partition-pilot-20261103/predecision.json"
+        }
+      ],
+      "functions": [
+        {
+          "path": "scripts/benchmark-node-granularity.mjs",
+          "name": "benchmarkPartition"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/partition-pilot-20261103/report.zh.md"
+        },
+        {
+          "path": "docs/partition-pilot-20261103/analysis.json"
+        },
+        {
+          "path": "docs/partition-pilot-20261103/wave.json"
+        },
+        {
+          "path": "docs/partition-pilot-20261103/entry-tests.tap"
+        },
+        {
+          "path": "docs/partition-pilot-20261103/tree-changes.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "复用旧运行完成按模型画像的人数量化",
+      "inputs": [
+        {
+          "path": "test-runs/historical-task-grading-20261102/corpus.json"
+        },
+        {
+          "path": "test-runs/historical-task-grading-20261102/real-corpus.json"
+        },
+        {
+          "path": "docs/headcount-retest-20261103/"
+        }
+      ],
+      "functions": [
+        {
+          "path": "scripts/quantify-agent-allocation.mjs",
+          "name": "phaseAccounting / empiricalMappings / replayRepeat / predictionAudit"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/allocation-quantification-20261103/report.zh.md"
+        },
+        {
+          "path": "docs/allocation-quantification-20261103/quantification.json"
+        },
+        {
+          "path": "docs/allocation-quantification-20261103/historical-profiles.json"
+        },
+        {
+          "path": "docs/allocation-quantification-20261103/tests.tap"
+        }
+      ]
+    },
+    {
+      "title": "共享Codex有效配置、启用入口元数据与原始资源",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-resource-parity.js",
+          "name": "readCodexSkillEntries / readCodexInstructions / renderCodexSkillCatalog"
+        },
+        {
+          "path": "llm-task-tree-kit/server/agent-runtime.js",
+          "name": "refreshSkills / global_config_status"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/ide-codex-resource-parity.zh.md"
+        },
+        {
+          "path": "docs/ide-resource-parity-20261104/live.json"
+        },
+        {
+          "path": "docs/ide-resource-parity-20261104/tests.tap"
+        }
+      ]
+    },
+    {
+      "title": "保留现有引擎并接入公开Codex提示词与可移植工具",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/agent-runtime.js",
+          "name": "systemPrompt and portable tool routing"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-portable-tools.js",
+          "name": "createCodexPortableTools"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/codex-portable-tools.zh.md"
+        },
+        {
+          "path": "docs/codex-portable-20261104/verification.json"
+        }
+      ]
+    },
+    {
+      "title": "最终返修根因审计、要求与证据交接修复",
+      "functions": [
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "buildWorkerPrompt / repairReviewCandidate"
+        },
+        {
+          "path": "server/deepseek-run.js",
+          "name": "startDeepSeekTurn"
+        },
+        {
+          "path": "server/direct-node-workspace.js",
+          "name": "check / checkOnce"
+        },
+        {
+          "path": "server/dialogue-state.js",
+          "name": "dialoguePresentation"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/final-repair-audit-20261105/runs.json"
+        },
+        {
+          "path": "docs/final-repair-audit-20261105/direct-records.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/final-repair-audit-20261105/report.zh.md"
+        },
+        {
+          "path": "docs/final-repair-audit-20261105/verification-summary.json"
+        }
+      ]
+    },
+    {
+      "title": "验收临时测试副本消除缓存、回环与子进程清理限制",
+      "functions": [
+        {
+          "path": "server/completion-review-readonly.js",
+          "name": "prepareTestWorkspace/profileForCurrentRoots"
+        },
+        {
+          "path": "server/parallel-command-tool.js",
+          "name": "commandBatchCalls"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/final-repair-audit-20261105/test-workspace-report.zh.md"
+        },
+        {
+          "path": "docs/final-repair-audit-20261105/historical-environment-final.json"
+        },
+        {
+          "path": "docs/final-repair-audit-20261105/test-workspace-deployment.json"
+        }
+      ]
+    },
+    {
+      "title": "验收结果分类、具体问题交回与上轮判定恢复",
+      "functions": [
+        {
+          "path": "server/node-completion-review.js",
+          "name": "判定与问题交回合同"
+        },
+        {
+          "path": "server/review-repair-cycle.js",
+          "name": "runReviewRepairCycle"
+        },
+        {
+          "path": "server/direct-node-workspace.js",
+          "name": "check / checkOnce"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "applyRun / assignReviewRepairJobs"
+        },
+        {
+          "path": "server/maintenance.js",
+          "name": "blocked判定证据保存"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/final-repair-audit-20261105/disposition-report.zh.md"
+        },
+        {
+          "path": "docs/final-repair-audit-20261105/disposition-green-wave.json"
+        },
+        {
+          "path": "docs/final-repair-audit-20261105/disposition-deployment.json"
+        }
+      ]
+    },
+    {
+      "title": "Stop Hook目录生命周期及共享Worker诊断修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/direct-node-workspace.js",
+          "name": "check"
+        },
+        {
+          "path": "llm-task-tree-kit/server/agent-runtime.js",
+          "name": "command / hooks"
+        },
+        {
+          "path": "llm-task-tree-kit/server/shared-agent-worker.js",
+          "name": "rpc"
+        },
+        {
+          "path": "llm-task-tree-kit/server/node-completion-review.js",
+          "name": "completionReviewInterruption"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/hook-workspace-20261107/report.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "修复验收期间候选误回收并恢复真实Git工作区",
+      "functions": [
+        {
+          "path": "server/workspace-maintenance.js",
+          "name": "createWorkspaceMaintenance"
+        },
+        {
+          "path": "server/parallel-worktree.js",
+          "name": "protectWorkspace / compactWorkspace"
+        },
+        {
+          "path": "server/direct-node-workspace.js",
+          "name": "check"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-workspace-lifetime-20261107/report.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "验收工作区恢复及既有微信授权接入",
+      "outputs": [
+        {
+          "path": "docs/review-workspace-lifetime-20261107/report.zh.md"
+        },
+        {
+          "path": "docs/review-workspace-lifetime-20261107/ide-resume-final-green.tap"
+        },
+        {
+          "path": "docs/review-workspace-lifetime-20261107/ide-final-watch-storage.tap"
+        }
+      ]
+    },
+    {
+      "title": "最终验收交接到合入全程保护",
+      "outputs": [
+        {
+          "path": "docs/review-workspace-lifetime-20261107/ide-full-delivery-lease-green.tap"
+        },
+        {
+          "path": "docs/review-workspace-lifetime-20261107/ide-publication-lock-green.tap"
+        }
+      ]
+    },
+    {
+      "title": "封住Git强制越锁和父目录递归误删路径",
+      "outputs": [
+        {
+          "path": "docs/workspace-lock-prevention-20261107/report.zh.md"
+        },
+        {
+          "path": "docs/workspace-lock-prevention-20261107/adjacent.tap"
+        },
+        {
+          "path": "docs/workspace-lock-prevention-20261107/verification.json"
+        }
+      ]
+    },
+    {
+      "title": "受管Stop Hook启动绑定及缺失入口预检",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/agent-runtime.js",
+          "name": "createAgentRuntime"
+        },
+        {
+          "path": "llm-task-tree-kit/server/managed-project-hooks.js",
+          "name": "resolveManagedProjectHook"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/hook-entry-lifetime-20261108/report.zh.md"
+        },
+        {
+          "path": "docs/hook-entry-lifetime-20261108/evidence.json"
+        }
+      ]
+    },
+    {
+      "title": "阻塞任务与续跑任务区分及Git基线预检",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "runWorker"
+        },
+        {
+          "path": "llm-task-tree-kit/server/parallel-worktree.js",
+          "name": "inspectChanges"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/worker-baseline-20261108/report.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "合入候选全程持锁与macOS后台权限诊断",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/parallel-worktree.js",
+          "name": "prepare / accept / workspaceProtection"
+        },
+        {
+          "path": "llm-task-tree-kit/server/direct-node-workspace.js",
+          "name": "check"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/apply-candidate-lifetime-20261108/report.zh.md"
+        },
+        {
+          "path": "docs/apply-candidate-lifetime-20261108/tree-changes.json"
+        }
+      ]
+    },
+    {
+      "title": "修复旧候选后台遗留、锁释放掩盖原始错误并核对375份成果",
+      "functions": [
+        {
+          "path": "server/candidate-service-lifetime.js",
+          "name": "watchCandidateOwner"
+        },
+        {
+          "path": "server/shared-agent-worker.js",
+          "name": "treeBridgeFactory"
+        },
+        {
+          "path": "server/parallel-worktree.js",
+          "name": "workspaceLock / workspaceProtection / accept"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/workspace-reclaim-followup-20261108/report.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "自动保存和交接忽略产物及累计账本",
+      "outputs": [
+        {
+          "path": "docs/local-input-handoff-20261108/report.zh.md"
+        },
+        {
+          "path": "docs/local-input-handoff-20261108/final-green.tap"
+        },
+        {
+          "path": "docs/local-input-handoff-20261108/verification.json"
+        }
+      ]
+    },
+    {
+      "title": "发送失败可见、保存等待与搬家续接保留最新成果",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/public/app.js",
+          "name": "continueDirectRun / runCodex"
+        },
+        {
+          "path": "llm-task-tree-kit/server/retained-node-workspaces.js",
+          "name": "resolveContinuationWorkspace"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/message-send-recovery-20261109/report.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "离线核实真实token消费与不可压缩附件根因；未修改生产引擎",
+      "functions": [
+        {
+          "path": "docs/token-cost-audit-20261110/audit.py",
+          "name": "main"
+        },
+        {
+          "path": "docs/token-cost-audit-20261110/replay.mjs",
+          "name": "attachment projection and local compaction replay"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/token-cost-audit-20261110/report.zh.md"
+        },
+        {
+          "path": "docs/token-cost-audit-20261110/receipts.json"
+        },
+        {
+          "path": "docs/token-cost-audit-20261110/replay.json"
+        }
+      ]
+    },
+    {
+      "title": "修复附件常驻与无收益压缩，核对共享部署",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/chat-attachments.js",
+          "name": "materializeAttachments"
+        },
+        {
+          "path": "llm-task-tree-kit/server/text-window.js",
+          "name": "textWindow"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-context.js",
+          "name": "prepare"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "/Library/hyf/并行ide/llm-task-tree-macos/docs/token-cost-audit-20261110/receipts.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "/Library/hyf/并行ide/llm-task-tree-macos/docs/token-cost-audit-20261110/fix-report.zh.md"
+        },
+        {
+          "path": "/Library/hyf/并行ide/llm-task-tree-macos/docs/token-cost-audit-20261110/verification.json"
+        },
+        {
+          "path": "/Library/hyf/并行ide/llm-task-tree-macos/docs/token-cost-audit-20261110/replay-after.json"
+        }
+      ]
+    },
+    {
+      "title": "消除来源节点整合错绑与折叠节点重复维护",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "integrateWorkerOutput"
+        },
+        {
+          "path": "llm-task-tree-kit/server/maintenance.js",
+          "name": "ensureMinimalStepEvidence / auditTurnMaintenance"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/task-delivery-focus-20261110/case-receipt.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/task-delivery-focus-20261110/report.zh.md"
+        },
+        {
+          "path": "docs/task-delivery-focus-20261110/verification-wave.json"
+        }
+      ]
+    },
+    {
+      "title": "降低命令观察重传与保持历史前缀稳定",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/tool-output-store.js",
+          "name": "projectCommandOutput / createToolReceiptProjection"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "executeTool / model request component accounting"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/task-cost-followup-20261110/report.zh.md"
+        },
+        {
+          "path": "docs/task-cost-followup-20261110/verification.json"
+        }
+      ]
+    },
+    {
+      "title": "消除独立规划排队与重复节点输入",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "requestPlan / buildPlannerPrompt / buildBranchPlannerPrompt / buildBranchInputContext"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "automatic tree input and successful host node pre-read deduplication"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/task-progress-cost-20261110/report.zh.md"
+        },
+        {
+          "path": "docs/task-progress-cost-20261110/verification.json"
+        }
+      ]
+    },
+    {
+      "title": "新任务会话隔离，保留明确续接与失败恢复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "assignParallelDraftContexts / executionContexts"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/task-throughput-20261110/report.zh.md"
+        },
+        {
+          "path": "docs/task-throughput-20261110/focused-green.log"
+        }
+      ]
+    },
+    {
+      "title": "工具长调用交回控制权与共享会话隔离",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/task-tree-agent-tools.js",
+          "name": "createTaskTreeAgentTools"
+        },
+        {
+          "path": "llm-task-tree-kit/server/graph-render.js",
+          "name": "runHeadless"
+        },
+        {
+          "path": "llm-task-tree-kit/server/shared-agent-worker.js",
+          "name": "treeBridgeFactory"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/tool-yield-20261110/report.zh.md"
+        },
+        {
+          "path": "docs/tool-yield-20261110/verification.json"
+        },
+        {
+          "path": "docs/tool-yield-20261110/remote-verification.json"
+        }
+      ]
+    },
+    {
+      "title": "修复实验成果可见性与结果树恢复入口",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/delivery-presentation.js",
+          "name": "integratedDeliveryView"
+        },
+        {
+          "path": "llm-task-tree-kit/server/tree-registry.js",
+          "name": "addTree"
+        },
+        {
+          "path": "llm-task-tree-kit/public/app.js",
+          "name": "directRunTranscriptHtml"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/visible-progress-20261110/report.zh.md"
+        },
+        {
+          "path": "docs/visible-progress-20261110/live-browser-verification.json"
+        }
+      ]
+    },
+    {
+      "title": "减少模型往返：按序批读、首进展诊断与真实API小对照",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "executeTool / readResponse"
+        },
+        {
+          "path": "llm-task-tree-kit/server/ordered-read-tool.js",
+          "name": "ORDERED_READ_TOOL"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-diagnostics.js",
+          "name": "structural tool diagnostics"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/model-roundtrip-20261111/report.zh.md"
+        },
+        {
+          "path": "docs/model-roundtrip-20261111/live-results.json"
+        },
+        {
+          "path": "docs/model-roundtrip-20261111/tree-receipts.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "独立批读默认并发、同批去重与真实共享Worker对照",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "executeTool / file-batch wave"
+        },
+        {
+          "path": "llm-task-tree-kit/server/ordered-read-tool.js",
+          "name": "uniqueFileReads / read_files modes"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/parallel-read-20261111/report.zh.md"
+        },
+        {
+          "path": "docs/parallel-read-20261111/shared-read-results.json"
+        },
+        {
+          "path": "docs/parallel-read-20261111/live-api-results.json"
+        },
+        {
+          "path": "docs/parallel-read-20261111/tree-receipts.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "减少就绪工作拆轮、自动读树范围和独立会话串行轮询",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/execution-efficiency.js",
+          "name": "readyWorkGuidance / sessionPollKey"
+        },
+        {
+          "path": "llm-task-tree-kit/server/tree-context.js",
+          "name": "readTreeSummary / projectExecutionTreeSummary"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "focused context / poll wave"
+        },
+        {
+          "path": "llm-task-tree-kit/server/node-completion-review.js",
+          "name": "核心证据同轮取证"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/ready-work-20261111/report.zh.md"
+        },
+        {
+          "path": "docs/ready-work-20261111/verification.json"
+        },
+        {
+          "path": "docs/ready-work-20261111/tree-receipts.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "5289逐调用追踪、网页观察外置与流程归属修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/tool-output-store.js",
+          "name": "projectWebPageOutput"
+        },
+        {
+          "path": "llm-task-tree-kit/server/flow-script.js",
+          "name": "buildExecutionCatalog"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-diagnostics.js",
+          "name": "createExecutionDiagnostics"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/port-5289-trace-20261111/analysis.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/port-5289-trace-20261111/report.zh.md"
+        },
+        {
+          "path": "docs/port-5289-trace-20261111/core-final.tap"
+        },
+        {
+          "path": "docs/port-5289-trace-20261111/flow-http.json"
+        },
+        {
+          "path": "docs/port-5289-trace-20261111/independent-routing-verification.json"
+        },
+        {
+          "path": "docs/port-5289-trace-20261111/runtime-publication.json"
+        },
+        {
+          "path": "docs/port-5289-trace-20261111/tree-receipt-final.json"
+        }
+      ]
+    },
+    {
+      "title": "大网页重复回执与嵌套流程漏报修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/flow-script.js",
+          "name": "computeFlowDrift / syncFlowBlockStatuses / collectFlowNodeIds"
+        },
+        {
+          "path": "llm-task-tree-kit/server/tool-output-store.js",
+          "name": "createCommandOutputStore"
+        },
+        {
+          "path": "llm-task-tree-kit/server.js",
+          "name": "/api/flow-script/drift stepPacks"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/flow-web-followup-20261111/report.zh.md"
+        },
+        {
+          "path": "docs/flow-web-followup-20261111/verification.json"
+        },
+        {
+          "path": "docs/flow-web-followup-20261111/tree-receipts.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "附件只保留来源引用、按需读取与单次图像消费",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/chat-attachments.js",
+          "name": "materializeAttachments"
+        },
+        {
+          "path": "llm-task-tree-kit/server/node-materials.js",
+          "name": "nodeMaterialContext"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/attachment-references-20261111/report.zh.md"
+        },
+        {
+          "path": "docs/attachment-references-20261111/adjacent.tap"
+        },
+        {
+          "path": "docs/attachment-references-20261111/live-final.json"
+        }
+      ]
+    },
+    {
+      "title": "本轮Agent关联与历史区分",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/agent-turn-activity.js",
+          "name": "recordAgentActivity / agentActivityView"
+        },
+        {
+          "path": "llm-task-tree-kit/public/app.js",
+          "name": "directRunAgentActivityHtml"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/agent-association-20261111/report.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "修复全局技能检索256KiB请求误拒绝",
+      "functions": [
+        {
+          "path": "../ai-engineering-governance-template/codex-profile/mac/hooks/graph_skill_index.py",
+          "name": "_WorkerHandler.handle"
+        },
+        {
+          "path": "scripts/verify-large-hook-request.mjs",
+          "name": "real IDE Hook regression"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/hook-large-request-20261112/report.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "5289真实往返诊断：精简清单与范围、传播显式返修阻塞",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/agent-directory.js",
+          "name": "modelTurn"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "repairReviewCandidate"
+        },
+        {
+          "path": "llm-task-tree-kit/server/node-completion-review.js",
+          "name": "buildCompletionReviewPrompt"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/live-5289-20261112/followup-report.zh.md"
+        },
+        {
+          "path": "docs/live-5289-20261112/followup-tree-receipts.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "返修和补交保留原要求：新Agent与压缩不丢接口约束",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/repair-task-context.js",
+          "name": "buildRepairTaskBaseline"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "repairReviewCandidate / workerTurnOptions"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/repair-task-baseline-20261112/report.zh.md"
+        },
+        {
+          "path": "docs/repair-task-baseline-20261112/tree-receipts.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "验收返修终态、Agent可见性与测试产物读取",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "repairReviewCandidate / progressRun / getJob"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-review-repair.js",
+          "name": "executeReviewRepair"
+        },
+        {
+          "path": "llm-task-tree-kit/server/agent-directory.js",
+          "name": "record / read / tool"
+        },
+        {
+          "path": "llm-task-tree-kit/server/completion-review-readonly.js",
+          "name": "readRoots"
+        },
+        {
+          "path": "llm-task-tree-kit/public/parallel-agents.js",
+          "name": "visibleJobs / render / refresh"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/reviewer-repair-fix-20261112/report.zh.md"
+        },
+        {
+          "path": "docs/reviewer-repair-fix-20261112/production-smoke.json"
+        },
+        {
+          "path": "docs/reviewer-repair-fix-20261112/baseline-comparison.json"
+        }
+      ]
+    },
+    {
+      "title": "局部交付未达用户目标：返修归属与目标交接",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "assignReviewRepairJobs / repairReviewCandidate"
+        },
+        {
+          "path": "llm-task-tree-kit/server/repair-task-context.js",
+          "name": "buildRepairTaskBaseline"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/goal-delivery-20261112/case-study.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/goal-delivery-20261112/report.zh.md"
+        },
+        {
+          "path": "docs/goal-delivery-20261112/final-core-green.txt"
+        },
+        {
+          "path": "docs/goal-delivery-20261112/runtime-verification.json"
+        }
+      ]
+    },
+    {
+      "title": "困难任务按目标继续推进，修复子任务合同与真实尝试交接",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "repairReviewCandidate"
+        },
+        {
+          "path": "llm-task-tree-kit/server/review-repair-cycle.js",
+          "name": "runReviewRepairCycle"
+        },
+        {
+          "path": "llm-task-tree-kit/server/delivery-attempts.js",
+          "name": "createDeliveryAttemptLedger"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/goal-delivery-20261112/persistence/report.zh.md"
+        },
+        {
+          "path": "docs/goal-delivery-20261112/persistence/tree-receipts.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "执行中按真实目标协调、消息纠偏与动态补缺",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/execution-supervision.js",
+          "name": "createExecutionSupervisor"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "execute / workerNotification"
+        },
+        {
+          "path": "llm-task-tree-kit/server/peer-mailbox.js",
+          "name": "sendCoordination / drain"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/goal-delivery-20261112/supervision/report.zh.md"
+        },
+        {
+          "path": "docs/goal-delivery-20261112/supervision/core-final.tap"
+        },
+        {
+          "path": "docs/goal-delivery-20261112/supervision/live-wave-calibrated.json"
+        }
+      ]
+    },
+    {
+      "title": "5289真实往返跟踪与观察者维护空转修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/templates/codex/hooks/stop-postflight.mjs",
+          "name": "supervision execution mode boundary"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-supervision.js",
+          "name": "createExecutionSupervisor.check"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "workerNotification"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/trace-5289-20261112/report.zh.md"
+        },
+        {
+          "path": "docs/trace-5289-20261112/supervision-regression.tap"
+        },
+        {
+          "path": "docs/trace-5289-20261112/tree-changes.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "验收已确认外部受阻不再强制转为返修",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/review-repair-cycle.js",
+          "name": "runReviewRepairCycle"
+        },
+        {
+          "path": "llm-task-tree-kit/server/node-completion-review.js",
+          "name": "buildReviewRepairPrompt"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/trace-5289-20261112/report.zh.md"
+        },
+        {
+          "path": "docs/trace-5289-20261112/blocked-cycle-green.tap"
+        },
+        {
+          "path": "docs/trace-5289-20261112/blocked-cycle-unrelated-baseline.json"
+        },
+        {
+          "path": "docs/trace-5289-20261112/loaded-runtime.json"
+        }
+      ]
+    },
+    {
+      "title": "5289新分工丢失、诊断回执与验收重复逐项修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/adaptive-node-execution.js",
+          "name": "createAdaptiveNodeExecution"
+        },
+        {
+          "path": "llm-task-tree-kit/server/review-repair-cycle.js",
+          "name": "runReviewRepairCycle"
+        },
+        {
+          "path": "llm-task-tree-kit/server/direct-node-workspace.js",
+          "name": "finish"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/trace-5289-20261112/followup-report.zh.md"
+        }
+      ],
+      "verification": {
+        "core": {
+          "passed": 74,
+          "failed": 0
+        },
+        "deliveryAndPersistence": {
+          "passed": 88,
+          "failed": 0
+        },
+        "runnerExistingFailures": 27,
+        "newRunnerFailures": 0,
+        "actualGitParallelDelivery": true,
+        "httpResume": true,
+        "sharedRuntimeLoaded": [
+          5289,
+          5518
+        ]
+      }
+    },
+    {
+      "title": "5289新轮逐次调用账与新请求恢复边界",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server.js",
+          "name": "POST /api/codex/run"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/live-5289-followup-20261112/report.zh.md"
+        },
+        {
+          "path": "docs/live-5289-followup-20261112/trace.json"
+        }
+      ]
+    },
+    {
+      "title": "共享执行交付边界修复与本地远程发布核验",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "startDeepSeekTurn"
+        },
+        {
+          "path": "llm-task-tree-kit/server/parallel-worktree.js",
+          "name": "productChanges"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/trace-5289-20261112/audit-report.zh.md"
+        },
+        {
+          "path": "docs/trace-5289-20261112/audit-loaded-runtime-final.json"
+        },
+        {
+          "path": "docs/trace-5289-20261112/audit-tree-changes.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "四树重跑逐轮跟踪：协调维护与图片计量回归",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/deepseek-context.js",
+          "name": "observeUsage"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "successful image projection and usage binding"
+        },
+        {
+          "path": "llm-task-tree-kit/server/managed-project-hooks.js",
+          "name": "resolveManagedProjectHook"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/multitree-trace-20261112/report.zh.md"
+        },
+        {
+          "path": "docs/multitree-trace-20261112/green.tap"
+        },
+        {
+          "path": "docs/multitree-trace-20261112/round-analysis.json"
+        }
+      ]
+    },
+    {
+      "title": "5289本轮逐调用只读跟踪：已到网站交付验收终态",
+      "inputs": [
+        {
+          "path": "docs/live-5289-latest-20261112/parallel-current.json"
+        },
+        {
+          "path": "docs/live-5289-latest-20261112/direct-current.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/live-5289-latest-20261112/report.zh.md"
+        },
+        {
+          "path": "docs/live-5289-latest-20261112/final-metrics.json"
+        },
+        {
+          "path": "docs/live-5289-latest-20261112/final-review-events.json"
+        }
+      ],
+      "notes": "只读观测及无模型复现，未改生产源码、部署或控制业务；网站通过不代表高准确科学目标达成。"
+    },
+    {
+      "title": "独立就绪并行、排队改边与递归交付修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "splitWorker / updateDependencies / repairReviewCandidate / generatePlan"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-supervision.js",
+          "name": "task_tree_coordinate"
+        },
+        {
+          "path": "llm-task-tree-kit/server/parallel-worktree.js",
+          "name": "commitCandidateRepairs"
+        }
+      ],
+      "promptZh": "prompts/parallel-readiness-20261112.zh.md",
+      "outputs": [
+        {
+          "path": "docs/parallel-readiness-20261112/report.zh.md"
+        },
+        {
+          "path": "docs/parallel-readiness-20261112/final-policy-contract.tap"
+        },
+        {
+          "path": "docs/parallel-readiness-20261112/final-ready-integration.tap"
+        },
+        {
+          "path": "docs/parallel-readiness-20261112/publication.json"
+        }
+      ]
+    },
+    {
+      "title": "共享执行流程去重、咨询隔离与验收依赖修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/execution-supervision.js",
+          "name": "排除普通旁白的实质进展指纹"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "executeConsultation 与意图隔离"
+        },
+        {
+          "path": "llm-task-tree-kit/server/direct-node-workspace.js",
+          "name": "发布基线与完整验收范围分离"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-context.js",
+          "name": "工具回执投影后保留保守实测计数"
+        },
+        {
+          "path": "llm-task-tree-kit/server/review-repair-cycle.js",
+          "name": "无变化候选停止重复付费返修"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/workflow-efficiency-fix-20261112/report.zh.md"
+        },
+        {
+          "path": "docs/workflow-efficiency-fix-20261112/verification-summary.json"
+        },
+        {
+          "path": "docs/workflow-efficiency-fix-20261112/publication.json"
+        },
+        {
+          "path": "docs/workflow-efficiency-fix-20261112/tree-receipts.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "执行准入及时归还与剩余独立成果分工",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "execute/runWorker/splitWorker：执行准入与收尾分离；返修策略接线"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-supervision.js",
+          "name": "buildSupervisionPrompt：指导原负责人拆独立剩余成果"
+        }
+      ],
+      "promptZh": "prompts/parallel-frontier-20261113.zh.md",
+      "inputs": [
+        {
+          "path": "docs/parallel-frontier-20261113/live.md"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/parallel-frontier-20261113/report.zh.md"
+        },
+        {
+          "path": "docs/parallel-frontier-20261113/validation.md"
+        },
+        {
+          "path": "docs/parallel-frontier-20261113/publication.json"
+        },
+        {
+          "path": "docs/parallel-frontier-20261113/tree-final-receipt.json"
+        }
+      ]
+    },
+    {
+      "title": "执行流程按实质证据触发：巡检、故障恢复、建议计量与返修循环去重",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/execution-supervision.js",
+          "name": "supervisionEvidence / createExecutionSupervisor / recordSupervisionToolEvent"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "event / workerNotification"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-reassessment.js",
+          "name": "isExecutionAdvice"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "current host advice replacement"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-context.js",
+          "name": "accountingMessages / strategyTokenEstimate"
+        },
+        {
+          "path": "llm-task-tree-kit/server/review-repair-cycle.js",
+          "name": "runReviewRepairCycle"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/workflow-event-audit-20261113/report.zh.md"
+        },
+        {
+          "path": "docs/workflow-event-audit-20261113/verification-summary.json"
+        },
+        {
+          "path": "docs/workflow-event-audit-20261113/publication.json"
+        },
+        {
+          "path": "docs/workflow-event-audit-20261113/runtime-verification.json"
+        },
+        {
+          "path": "docs/workflow-event-audit-20261113/tree-receipts.zh.md"
+        }
+      ],
+      "verification": {
+        "distinctTestNames": 598,
+        "passed": 598,
+        "failed": 0,
+        "loadedCurrent": [
+          5518
+        ],
+        "busyPendingUpdate": [
+          5289
+        ],
+        "actualPaidLongTaskSpeedupMeasured": false
+      }
+    },
+    {
+      "title": "递归分工依赖前沿、分工容量交棒与续接等待根修",
+      "promptZh": "prompts/parallel-recursion-20261113.zh.md",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "splitDependencyProducers / sendAgentMessage"
+        },
+        {
+          "path": "llm-task-tree-kit/server/adaptive-node-execution.js",
+          "name": "createAdaptiveNodeExecution"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "waitForDeliveryProgress"
+        },
+        {
+          "path": "llm-task-tree-kit/server/worker-delivery-context.js",
+          "name": "deliveryProgressSources"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/parallel-recursion-20261113/report.zh.md"
+        },
+        {
+          "path": "docs/parallel-recursion-20261113/distribution.json"
+        }
+      ]
+    },
+    {
+      "title": "全项目活跃任务：合并上下文、快照归属与阶段显示",
+      "promptZh": "prompts/live-workflow-20261113.zh.md",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/merge-conflict-session.js",
+          "name": "createMergeConflictSession"
+        },
+        {
+          "path": "llm-task-tree-kit/server/turn-tracker.js",
+          "name": "snapshotWorkspace"
+        },
+        {
+          "path": "llm-task-tree-kit/server/adaptive-node-execution.js",
+          "name": "createAdaptiveNodeExecution"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-progress.js",
+          "name": "recordParallelExecutionPhase"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/live-workflow-audit-20261113/report.zh.md"
+        },
+        {
+          "path": "docs/live-workflow-audit-20261113/verification.json"
+        },
+        {
+          "path": "docs/live-workflow-audit-20261113/publication.json"
+        },
+        {
+          "path": "docs/live-workflow-audit-20261113/runtime-verification.json"
+        }
+      ]
+    },
+    {
+      "title": "缺外部条件、内部缺交付与Git冲突的恢复根修",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/execution-error.js",
+          "name": "isExecutionBlocked"
+        },
+        {
+          "path": "llm-task-tree-kit/server/review-repair-cycle.js",
+          "name": "runReviewRepairCycle"
+        },
+        {
+          "path": "llm-task-tree-kit/server/merge-conflict-session.js",
+          "name": "createMergeConflictSession"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/blocked-recovery-20261113/report.zh.md"
+        },
+        {
+          "path": "docs/blocked-recovery-20261113/verification-summary.json"
+        },
+        {
+          "path": "docs/blocked-recovery-20261113/publication.json"
+        },
+        {
+          "path": "docs/blocked-recovery-20261113/runtime-verification.json"
+        },
+        {
+          "path": "docs/blocked-recovery-20261113/tree-final-receipt.json"
+        },
+        {
+          "path": "docs/blocked-recovery-20261113/closeout-checks.json"
+        }
+      ]
+    },
+    {
+      "title": "任务树工作区绑定及嵌套项目隔离",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/scripts/mcp-server.mjs",
+          "name": "workspaceRuntime / createWorkspaceRuntime"
+        },
+        {
+          "path": "llm-task-tree-kit/server/turn-tracker.js",
+          "name": "locateProjectRoot"
+        },
+        {
+          "path": "llm-task-tree-kit/scripts/mcp-call.mjs",
+          "name": "显式工作区入口"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/mcp-workspace-binding-20261113/report.zh.md"
+        },
+        {
+          "path": "docs/mcp-workspace-binding-20261113/verification.json"
+        },
+        {
+          "path": "docs/mcp-workspace-binding-20261113/deployment.json"
+        }
+      ]
+    },
+    {
+      "title": "自动树备份退出产品合并并恢复已完成分支",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/parallel-worktree.js",
+          "name": "projectChanges / integrate"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/tree-backup-merge-20261113/report.zh.md"
+        },
+        {
+          "path": "docs/tree-backup-merge-20261113/deployment-recovery.json"
+        }
+      ]
+    },
+    {
+      "title": "全活跃业务模型往返、协调空操作与真实验收追踪",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/execution-supervision.js",
+          "name": "createExecutionSupervisor / toolHandler"
+        },
+        {
+          "path": "llm-task-tree-kit/server/queued-dependency-updates.js",
+          "name": "planQueuedDependencyUpdates"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-diagnostics.js",
+          "name": "project"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/live-followup-20261113/report.zh.md"
+        },
+        {
+          "path": "docs/live-followup-20261113/verification.json"
+        },
+        {
+          "path": "docs/live-followup-20261113/publication.json"
+        },
+        {
+          "path": "docs/live-followup-20261113/runtime-verification.json"
+        },
+        {
+          "path": "docs/live-followup-20261113/tree-receipts.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "大报告冲突块原样应用、真实进度、无歧义参数与合入暂停恢复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/merge-conflict-session.js",
+          "name": "createMergeConflictSession"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-diagnostics.js",
+          "name": "merge structural receipts"
+        },
+        {
+          "path": "llm-task-tree-kit/server/agent-controls.js",
+          "name": "agentControls"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "selected resume and paused scheduling"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "merge index host completion"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/merge-hunk-recovery-20261113/report.zh.md"
+        },
+        {
+          "path": "docs/merge-hunk-recovery-20261113/deployment-recovery.json"
+        }
+      ]
+    },
+    {
+      "title": "主动分工触发、独立规划递归入口与接口继承",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/execution-allocation.js",
+          "name": "ALLOCATION_GUIDANCE"
+        },
+        {
+          "path": "llm-task-tree-kit/server/adaptive-node-execution.js",
+          "name": "WORKER_SPLIT_TOOL"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "generatePlan/splitWorker/combineSharedContracts"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/delegation-trigger-20261113/report.zh.md"
+        },
+        {
+          "path": "docs/delegation-trigger-20261113/verification.json"
+        }
+      ]
+    },
+    {
+      "title": "七项失败归零、条件提示消融与完整依赖发布",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "workerCompletionContext/buildWorkerPrompt/incremental synchronization"
+        },
+        {
+          "path": "scripts/sync-runtime-copies.mjs",
+          "name": "targeted dependency publication"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/autoloop-efficiency-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/autoloop-efficiency-20261114/final-dependency-validation.tap"
+        },
+        {
+          "path": "docs/autoloop-efficiency-20261114/prompt-live-results.json"
+        }
+      ]
+    },
+    {
+      "title": "调查后分工与跨分支通知闭环",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/execution-reassessment.js",
+          "name": "createExecutionReassessment"
+        },
+        {
+          "path": "llm-task-tree-kit/server/peer-mailbox.js",
+          "name": "createPeerMailbox"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/agent-coordination-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/agent-coordination-20261114/verification.json"
+        }
+      ]
+    },
+    {
+      "title": "修复递归基线与重复协调并完成同模型真实对照",
+      "promptEn": "prompts/20261114-delegation-fixes.en.md",
+      "promptZh": "prompts/20261114-delegation-fixes.zh.md",
+      "inputs": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-allocation.js"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/delegation-followup-20261113/report.zh.md"
+        },
+        {
+          "path": "docs/delegation-followup-20261113/final-metrics.json"
+        },
+        {
+          "path": "docs/delegation-followup-20261113/strategies-final-verification.json"
+        },
+        {
+          "path": "docs/delegation-followup-20261113/tree-receipts.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "Audit four-branch allocation and correct queue-confounded speed comparison",
+      "inputs": [
+        {
+          "path": "docs/delegation-followup-20261113/strategies-improved.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/delegation-followup-20261113/complex-case-review.zh.md"
+        },
+        {
+          "path": "docs/delegation-followup-20261113/complex-comparison-audit.json"
+        },
+        {
+          "path": "docs/delegation-followup-20261113/cross-qa-results.json"
+        },
+        {
+          "path": "docs/delegation-followup-20261113/complex-case-tree-receipt.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "现场模型往返与分工关键路径诊断、候选回执膨胀修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/dialogue-state.js",
+          "name": "dialogueWithCompletionReceipt"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/efficiency-causal-audit-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/efficiency-causal-audit-20261114/case-metrics.json"
+        },
+        {
+          "path": "docs/efficiency-causal-audit-20261114/receipt-replay.json"
+        }
+      ]
+    },
+    {
+      "title": "冲突往返纠偏、批量原子合并与额度等待显示：真实GPT小样本对照",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/merge-conflict-session.js",
+          "name": "createMergeConflictSession"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "requestContext / merge host completion"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-progress.js",
+          "name": "recordIntegrationProgress"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/merge-efficiency-fix-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/merge-efficiency-fix-20261114/canary-comparison.json"
+        },
+        {
+          "path": "docs/merge-efficiency-fix-20261114/tree-changes.zh.md"
+        },
+        {
+          "path": "docs/merge-efficiency-fix-20261114/deployment-final.json"
+        }
+      ]
+    },
+    {
+      "id": "efficiency-repair-20261114",
+      "title": "修复等待、局部返修和重复汇总；146项分组验证及小对照",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/repair-task-context.js",
+          "name": "scopeRepairIssues"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "addSourceTreeDeliveryJob"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/efficiency-causal-audit-20261114/report.zh.md"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/efficiency-repair-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/efficiency-repair-20261114/mechanism-results.json"
+        },
+        {
+          "path": "docs/efficiency-repair-20261114/contract-results.json"
+        },
+        {
+          "path": "docs/efficiency-repair-20261114/publication.json"
+        }
+      ]
+    },
+    {
+      "id": "turn-productivity-20261114",
+      "title": "减少无效模型往返：摘要、命令事件、多块冲突、验收及来源交付",
+      "outputs": [
+        {
+          "path": "docs/turn-productivity-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/turn-productivity-20261114/verification.json"
+        },
+        {
+          "path": "docs/turn-productivity-20261114/local-rollout.json"
+        },
+        {
+          "path": "docs/turn-productivity-20261114/remote-verification.json"
+        },
+        {
+          "path": "docs/turn-productivity-20261114/tree-final-receipt.zh.md"
+        }
+      ]
+    },
+    {
+      "id": "allocation-latency-20261114",
+      "title": "按工作量分工与批量能力校准，保留估计并阻断重复空返修",
+      "outputs": [
+        {
+          "path": "docs/allocation-latency-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/allocation-latency-20261114/verification.json"
+        },
+        {
+          "path": "docs/allocation-latency-20261114/live.json"
+        },
+        {
+          "path": "docs/allocation-latency-20261114/fixed.json"
+        },
+        {
+          "path": "docs/allocation-latency-20261114/routing.json"
+        },
+        {
+          "path": "docs/allocation-latency-20261114/common-boundary-audit.json"
+        },
+        {
+          "path": "docs/allocation-latency-20261114/final-regression.tap"
+        },
+        {
+          "path": "docs/allocation-latency-20261114/distribution-check.json"
+        },
+        {
+          "path": "docs/allocation-latency-20261114/tree-checks.json"
+        },
+        {
+          "path": "docs/allocation-latency-20261114/tree-receipt.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "活跃任务低效往返、依赖状态和返修层级根修",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/execution-supervision.js",
+          "name": "createExecutionSupervisor"
+        },
+        {
+          "path": "llm-task-tree-kit/server/queued-dependency-updates.js",
+          "name": "planQueuedDependencyUpdates"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "repairReviewCandidate"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/live-productivity-audit-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/live-productivity-audit-20261114/verification-summary.json"
+        },
+        {
+          "path": "docs/live-productivity-audit-20261114/publication.json"
+        }
+      ]
+    },
+    {
+      "title": "执行状态冲突、取消信号与Agent名录全文膨胀修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/tree-field-merge.js",
+          "name": "mergeIndependentTreeFields"
+        },
+        {
+          "path": "llm-task-tree-kit/server/agent-directory.js",
+          "name": "modelIndex"
+        },
+        {
+          "path": "llm-task-tree-kit/server.js",
+          "name": "toolHandler"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/live-productivity-audit-20261114/resume-conflict-diagnosis.txt"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/live-productivity-audit-20261114/followup-report.zh.md"
+        },
+        {
+          "path": "docs/live-productivity-audit-20261114/directory-real-replay.json"
+        },
+        {
+          "path": "docs/live-productivity-audit-20261114/resumed-progress-final.json"
+        }
+      ]
+    },
+    {
+      "title": "多Agent现场追踪：监督长输出、全局排队、Hook异常及账户中断",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "responseChunks / continueResponse"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-supervision.js",
+          "name": "createExecutionSupervisor"
+        },
+        {
+          "path": "llm-task-tree-kit/server/agent-capacity.js",
+          "name": "withSuspendedAgentSlot"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/live-agent-audit-20261114/initial.json"
+        },
+        {
+          "path": "docs/live-agent-audit-20261114/initial-profiles.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/live-agent-audit-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/live-agent-audit-20261114/measurements.json"
+        },
+        {
+          "path": "docs/live-agent-audit-20261114/confirmed.json"
+        }
+      ]
+    },
+    {
+      "id": "deep-progress-audit-20261114",
+      "title": "深层推进瓶颈：交付关键路径、成功重复观察与模型轮次计数修正",
+      "functions": [
+        {
+          "path": "scripts/parallel-token-accounting.mjs",
+          "name": "accountParallelModelRounds"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-diagnostics.js",
+          "name": "project"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-supervision.js",
+          "name": "supervisionEvidence（诊断边界，未修改）"
+        }
+      ],
+      "inputs": [
+        {
+          "path": "docs/allocation-latency-20261114/live.json"
+        },
+        {
+          "path": "docs/allocation-latency-20261114/routing.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/deep-progress-audit-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/deep-progress-audit-20261114/critical-path.json"
+        },
+        {
+          "path": "docs/deep-progress-audit-20261114/final-verification.tap"
+        },
+        {
+          "path": "docs/deep-progress-audit-20261114/tree-receipt.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "深层依赖语义、分工冲突与命令等待拒绝修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "inferParallelDependencies"
+        },
+        {
+          "path": "llm-task-tree-kit/server/command-sessions.js",
+          "name": "receipt/control"
+        },
+        {
+          "path": "llm-task-tree-kit/server/adaptive-node-execution.js",
+          "name": "NODE_EXECUTION_TOOL/WORKER_SPLIT_TOOL"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-diagnostics.js",
+          "name": "project"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/deep-execution-mechanisms-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/deep-execution-mechanisms-20261114/test-summary.json"
+        },
+        {
+          "path": "docs/deep-execution-mechanisms-20261114/live-revisions.json"
+        }
+      ]
+    },
+    {
+      "title": "跨四项目深层性能诊断：无进展恢复、监督会话边界与报工责任",
+      "inputs": [
+        {
+          "path": "docs/deep-productivity-audit-20261114/structural-traces.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/deep-productivity-audit-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/deep-productivity-audit-20261114/probe-results.json"
+        },
+        {
+          "path": "docs/deep-productivity-audit-20261114/trace-summary.json"
+        }
+      ]
+    },
+    {
+      "title": "Agent延迟修复与受控对照",
+      "functions": [
+        {
+          "path": "server/deepseek-run.js",
+          "name": "准备/收尾额度生命周期"
+        },
+        {
+          "path": "server/execution-supervision.js",
+          "name": "supervisionDelta"
+        },
+        {
+          "path": "server/codex-coordinator.js",
+          "name": "worker routingPrompt"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/agent-latency-fix-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/agent-latency-fix-20261114/comparison.json"
+        }
+      ]
+    },
+    {
+      "title": "核心效果验收与返修复验校准",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/node-completion-review.js",
+          "name": "parseCompletionReview / buildCompletionReviewPrompt"
+        },
+        {
+          "path": "llm-task-tree-kit/server/review-repair-cycle.js",
+          "name": "runReviewRepairCycle"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "buildWorkerPrompt / repairReviewCandidate"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-outcome-fix-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/review-outcome-fix-20261114/experiment-summary.json"
+        },
+        {
+          "path": "docs/review-outcome-fix-20261114/tree-changes.zh.md"
+        },
+        {
+          "path": "docs/review-outcome-fix-20261114/distribution-check.json"
+        }
+      ]
+    },
+    {
+      "title": "逐轮用户目标审计与零额外模型观察反馈",
+      "functions": [
+        {
+          "path": "server/read-observations.js",
+          "name": "createReadObservations"
+        },
+        {
+          "path": "server/maintenance.js",
+          "name": "auditTurnMaintenance"
+        },
+        {
+          "path": "server/execution-supervision.js",
+          "name": "createExecutionSupervisor"
+        },
+        {
+          "path": "llm-task-tree-kit/server/agent-directory.js",
+          "name": "record / capture"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/goal-progress-audit-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/goal-progress-audit-20261114/round-ledger.jsonl"
+        },
+        {
+          "path": "docs/goal-progress-audit-20261114/regression-final.tap"
+        },
+        {
+          "path": "docs/goal-progress-audit-20261114/live-pair.json"
+        },
+        {
+          "path": "docs/goal-progress-audit-20261114/owner-capture-final.tap"
+        },
+        {
+          "path": "docs/goal-progress-audit-20261114/owner-state-recheck.tap"
+        },
+        {
+          "path": "docs/goal-progress-audit-20261114/owner-http-final.tap"
+        },
+        {
+          "path": "docs/goal-progress-audit-20261114/owner-state-live.json"
+        },
+        {
+          "path": "docs/goal-progress-audit-20261114/publication-owner-state.json"
+        },
+        {
+          "path": "docs/goal-progress-audit-20261114/live-owner-revisions.json"
+        },
+        {
+          "path": "docs/goal-progress-audit-20261114/live-pair-retry.json"
+        }
+      ]
+    },
+    {
+      "title": "来源树执行子节点、逐支可见与并发写入修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/parallel-source-link.js",
+          "name": "linkParallelSource"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "syncBranchResults"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/source-tree-ownership-20261114/report.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "执行协议：去除重复报工、终止无效往返并安全升级",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "continueResponse / readResponse / supervisor receipt consumption"
+        },
+        {
+          "path": "llm-task-tree-kit/server/maintenance.js",
+          "name": "auditTurnMaintenance"
+        },
+        {
+          "path": "llm-task-tree-kit/server/runtime-reload.js",
+          "name": "createRuntimeReload"
+        },
+        {
+          "path": "scripts/sync-runtime-copies.mjs",
+          "name": "syncRuntimeCopies"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/execution-protocol-fix-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/execution-protocol-fix-20261114/comparison.json"
+        },
+        {
+          "path": "docs/execution-protocol-fix-20261114/deployment-local-final.json"
+        },
+        {
+          "path": "docs/execution-protocol-fix-20261114/deployment-remote.log"
+        }
+      ]
+    },
+    {
+      "title": "困难恢复：五种有依据的实测机制、非关键绕过、验收返修和统一本地发布",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "恢复诊断、执行回传与非关键跳过"
+        },
+        {
+          "path": "llm-task-tree-kit/server/delivery-attempts.js",
+          "name": "五方案证据与检索先后验证"
+        },
+        {
+          "path": "llm-task-tree-kit/server/review-repair-cycle.js",
+          "name": "保留验收问题并退回执行"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/tool-call-recovery-20261114/report.zh.md"
+        },
+        {
+          "path": "docs/tool-call-recovery-20261114/final-verified-recovery.tap"
+        },
+        {
+          "path": "docs/tool-call-recovery-20261114/optional-skip-boundary.tap"
+        },
+        {
+          "path": "docs/tool-call-recovery-20261114/verified-repair-boundary-final.tap"
+        },
+        {
+          "path": "docs/tool-call-recovery-20261114/five-deployment-local.json"
+        },
+        {
+          "path": "docs/tool-call-recovery-20261114/five-deployment-remote.json"
+        }
+      ]
+    },
+    {
+      "title": "分清分支自检、整合验收和定向复验职责",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "原Worker分支自检与提前命令声明"
+        },
+        {
+          "path": "llm-task-tree-kit/server/node-completion-review.js",
+          "name": "核心功能验收与定向复验"
+        },
+        {
+          "path": "llm-task-tree-kit/server/worker-verification.js",
+          "name": "原会话内只读验证"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "检查期间释放模型额度"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-shift-left-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/review-shift-left-20261115/final-runtime-regression.txt"
+        },
+        {
+          "path": "docs/review-shift-left-20261115/final-roles-regression.txt"
+        },
+        {
+          "path": "docs/review-shift-left-20261115/contract-final.txt"
+        },
+        {
+          "path": "docs/review-shift-left-20261115/comparison.json"
+        },
+        {
+          "path": "docs/review-shift-left-20261115/semantic-calibration.json"
+        },
+        {
+          "path": "docs/review-shift-left-20261115/distribution-check.json"
+        },
+        {
+          "path": "docs/review-shift-left-20261115/live-runtime.json"
+        },
+        {
+          "path": "docs/review-shift-left-20261115/tree-write-receipt.json"
+        },
+        {
+          "path": "docs/review-shift-left-20261115/postflight.json"
+        }
+      ]
+    },
+    {
+      "title": "递归分工完整接口继承、真实父子索引与三级Git交付验证",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "splitWorker / start / append / plannedJobs"
+        },
+        {
+          "path": "llm-task-tree-kit/server/parallel-branch-tree.js",
+          "name": "materializeParallelBranches"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/recursive-handoff-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/recursive-handoff-20261115/analysis.json"
+        },
+        {
+          "path": "docs/recursive-handoff-20261115/final-regression-v2.tap"
+        }
+      ]
+    },
+    {
+      "title": "执行不中途停止与原候选续接",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/browser-session.js",
+          "name": "createBrowserSessions"
+        },
+        {
+          "path": "llm-task-tree-kit/server/runtime-reload.js",
+          "name": "createRuntimeReload"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "execute / executeTool"
+        },
+        {
+          "path": "llm-task-tree-kit/server/delivery-guidance.js",
+          "name": "createRecoveryProgress"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/goal-continuation-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/goal-continuation-20261115/verified-wave.json"
+        },
+        {
+          "path": "docs/goal-continuation-20261115/5932-after-resume.json"
+        }
+      ]
+    },
+    {
+      "title": "关页应停止但一般错误应继续",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/browser-session.js",
+          "name": "createBrowserSessions / checkEmpty"
+        },
+        {
+          "path": "llm-task-tree-kit/server.js",
+          "name": "stopProjectExecution"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/browser-close-stop-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/browser-close-stop-20261115/wave.json"
+        }
+      ]
+    },
+    {
+      "title": "节点与子 Agent 可编辑顺序消息队列",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/chat-queue.js",
+          "name": "createChatQueue"
+        },
+        {
+          "path": "llm-task-tree-kit/public/chat-queue.js",
+          "name": "window.chatQueue"
+        }
+      ],
+      "promptZh": "prompts/message-queue.zh.md",
+      "inputs": [
+        {
+          "path": "docs/message-queue-20261115/research.json"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/message-queue-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/message-queue-20261115/queue-release.tap"
+        },
+        {
+          "path": "docs/message-queue-20261115/remote-verified.json"
+        }
+      ]
+    },
+    {
+      "title": "紧凑消息队列和原聊天输入框编辑",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/public/chat-queue.js",
+          "name": "beginEdit/saveEdit"
+        },
+        {
+          "path": "llm-task-tree-kit/server/chat-queue.js",
+          "name": "beginEdit/cancelEdit"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/queue-composer-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/queue-composer-20261115/final-3.tap"
+        },
+        {
+          "path": "docs/queue-composer-20261115/local-verified.json"
+        },
+        {
+          "path": "docs/queue-composer-20261115/remote-verified.json"
+        }
+      ]
+    },
+    {
+      "title": "同主题原位更新，编辑轮次留运行记录",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/parallel-source-link.js",
+          "name": "recordParallelSourceLocation"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "buildBranchInputContext / buildWorkerPrompt"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-prompts.js",
+          "name": "CONTENT_TREE_OWNERSHIP"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/topic-content-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/topic-content-20261115/tree-change-receipts.md"
+        }
+      ]
+    },
+    {
+      "title": "5735页面租约误停修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/browser-session.js",
+          "name": "createBrowserSessions"
+        },
+        {
+          "path": "llm-task-tree-kit/server.js",
+          "name": "browserSessions lifecycle"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/5735-lifecycle-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/5735-lifecycle-20261115/live.json"
+        },
+        {
+          "path": "docs/5735-lifecycle-20261115/final-tests.txt"
+        }
+      ]
+    },
+    {
+      "title": "首轮前本地恢复相关对话来源",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/history-prefetch.js",
+          "name": "prefetchHistory"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "startDeepSeekTurn"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/history-prefetch-fix-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/history-prefetch-fix-20261115/paired-results.json"
+        }
+      ]
+    },
+    {
+      "title": "最终验收按目标精简并修复通过判定误拒循环",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/node-completion-review.js",
+          "name": "buildCompletionReviewPrompt / parseCompletionReview"
+        },
+        {
+          "path": "llm-task-tree-kit/server/direct-node-workspace.js",
+          "name": "checkOnce"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-coordination.js",
+          "name": "stageCoordinationEvidence"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "startDeepSeekTurn"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-slim-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/review-slim-20261115/delivery-final.tap"
+        },
+        {
+          "path": "docs/review-slim-20261115/remote-smoke.json"
+        }
+      ]
+    },
+    {
+      "title": "验收流程按初验、修复复验和补证据分流",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/direct-node-workspace.js",
+          "name": "checkProtected / checkOnce"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "repairReviewCandidate / applyRun"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-review-repair.js",
+          "name": "executeReviewRepair / recoverVerification"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-coordination.js",
+          "name": "stageCoordinationEvidence"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-stages-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/review-stages-20261115/experiment.json"
+        },
+        {
+          "path": "docs/review-stages-20261115/remote-smoke.json"
+        }
+      ]
+    },
+    {
+      "title": "验收无取证续轮的函数追踪与回执纠正修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "correctFormat"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-progress.js",
+          "name": "recordIntegrationProgress / executionProgress"
+        },
+        {
+          "path": "llm-task-tree-kit/public/app.js",
+          "name": "directRunTypingLabel / directRunCompletionNotice"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-idle-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/review-idle-20261115/loop-case.json"
+        },
+        {
+          "path": "docs/review-idle-20261115/ctms-loop-errors.json"
+        }
+      ]
+    },
+    {
+      "title": "后台存储维护响应、临时服务所有权及无响应端口复用",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/workspace-maintenance.js",
+          "name": "requiresWorkspaceMaintenance"
+        },
+        {
+          "path": "llm-task-tree-kit/server/candidate-service-lifetime.js",
+          "name": "isEphemeralWorkspace / watchCandidateOwner"
+        },
+        {
+          "path": "llm-task-tree-kit/scripts/mcp-server.mjs",
+          "name": "findLivePort"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/service-lifecycle-fix-20261115/report.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "验收重复错误改为字段补正并核对实际工具合同",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/review-result-recovery.js",
+          "name": "createReviewResultRecovery"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "correctFormat"
+        },
+        {
+          "path": "llm-task-tree-kit/server/tool-arguments.js",
+          "name": "validateToolArguments"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-recovery-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/review-recovery-20261115/paired-replay.json"
+        },
+        {
+          "path": "docs/review-recovery-20261115/remote-smoke.json"
+        }
+      ]
+    },
+    {
+      "title": "Linux工具发现与共享实例升级实测",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/global-mcp.js",
+          "name": "codexExecutable"
+        },
+        {
+          "path": "llm-task-tree-kit/server/agent-runtime.js",
+          "name": "createAgentRuntime commandPath"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/codex-path-fix-20261115/report.zh.md"
+        },
+        {
+          "path": "docs/codex-path-fix-20261115/linux-tests.json"
+        },
+        {
+          "path": "docs/codex-path-fix-20261115/tree-receipt.json"
+        }
+      ]
+    },
+    {
+      "title": "CTMS递归依赖、重复汇总及巡检开销修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "inferParallelDependencies / refreshSourceTreeDelivery / availablePlanInputs"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-supervision.js",
+          "name": "createExecutionSupervisor"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/ctms-followup-20261116/report.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "局部分工限制回交上层并保留兄弟成果",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "reportDeliveryBlocker / repairReviewCandidate"
+        },
+        {
+          "path": "llm-task-tree-kit/server/repair-task-context.js",
+          "name": "scopeRepairIssues"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-error.js",
+          "name": "executionErrorMessage"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/delegation-constraint-20261116/report.zh.md"
+        },
+        {
+          "path": "docs/delegation-constraint-20261116/verification.json"
+        }
+      ]
+    },
+    {
+      "title": "子 Agent 消息立即投递",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/chat-queue.js",
+          "name": "agentChatQueueState / createChatQueue"
+        },
+        {
+          "path": "llm-task-tree-kit/public/parallel-agents.js",
+          "name": "submit"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/agent-immediate-message-20261116/report.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "整合接口交接与返工根因修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/peer-context.js",
+          "name": "taskLineage / inheritedPeerContext"
+        },
+        {
+          "path": "llm-task-tree-kit/server/peer-mailbox.js",
+          "name": "继承上下文投递与持久去重"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "递归协作名单与分工提示"
+        },
+        {
+          "path": "llm-task-tree-kit/server/worker-delivery-context.js",
+          "name": "stageDependencyInventories"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-allocation.js",
+          "name": "INTEGRATION_HANDOFF_GUIDANCE"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/integration-handoff-20261116/report.zh.md"
+        },
+        {
+          "path": "docs/integration-handoff-20261116/narrow-final.tap"
+        },
+        {
+          "path": "docs/integration-handoff-20261116/experiment-summary.json"
+        },
+        {
+          "path": "docs/integration-handoff-20261116/deployment.json"
+        },
+        {
+          "path": "docs/integration-handoff-20261116/actual-load.json"
+        },
+        {
+          "path": "docs/integration-handoff-20261116/linux-results.json"
+        },
+        {
+          "path": "docs/integration-handoff-20261116/tree-receipt.json"
+        }
+      ]
+    },
+    {
+      "title": "CTMS实时串行尾部与恢复进展可见性修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/execution-supervision.js",
+          "name": "observedOutput / supervisionSnapshot / task_tree_supervision_inspect"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-allocation.js",
+          "name": "INTEGRATION_HANDOFF_GUIDANCE"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/ctms-live-20261116/report.zh.md"
+        },
+        {
+          "path": "docs/ctms-live-20261116/live-snapshot.json"
+        },
+        {
+          "path": "docs/ctms-live-20261116/final-regression.tap"
+        },
+        {
+          "path": "docs/ctms-live-20261116/linux-results.json"
+        },
+        {
+          "path": "docs/ctms-live-20261116/deployment.json"
+        },
+        {
+          "path": "docs/ctms-live-20261116/latest.json"
+        },
+        {
+          "path": "docs/ctms-live-20261116/tree-receipt.json"
+        }
+      ]
+    },
+    {
+      "title": "整合工作区切换与启动读取互斥",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/parallel-worktree.js",
+          "name": "preparePersistentWorker / withStableDirectory / withDirectoryReplacement"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/integration-directory-race-20261116/report.zh.md"
+        },
+        {
+          "path": "docs/integration-directory-race-20261116/deployment-all-remote.json"
+        },
+        {
+          "path": "docs/integration-directory-race-20261116/all-local-instances.json"
+        },
+        {
+          "path": "docs/integration-directory-race-20261116/all-remote-instances.json"
+        },
+        {
+          "path": "docs/integration-directory-race-20261116/fqd-update-recovery.json"
+        }
+      ]
+    },
+    {
+      "id": "idle-inference-20261116",
+      "title": "修复模型空转、返修不可见与启动配置归属",
+      "outputs": [
+        {
+          "path": "docs/idle-inference-20261116/report.zh.md"
+        },
+        {
+          "path": "docs/idle-inference-20261116/verification-waves.json"
+        }
+      ],
+      "result": "413项回归通过；5297原候选冲突清零并恢复GPT，5608完成；忙实例待空闲加载，未宣称整体提速"
+    },
+    {
+      "title": "后半程并行与真实目标进展监督",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/execution-goal-progress.js",
+          "name": "recordExecutionGoalProgress"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-supervision.js",
+          "name": "createExecutionSupervisor"
+        },
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "workerNotification"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/continuous-parallel-20261116/report.zh.md"
+        },
+        {
+          "path": "docs/continuous-parallel-20261116/final-all.tap"
+        },
+        {
+          "path": "docs/continuous-parallel-20261116/model-ablation.json"
+        },
+        {
+          "path": "docs/continuous-parallel-20261116/deployment.json"
+        },
+        {
+          "path": "docs/continuous-parallel-20261116/final-extra.tap"
+        },
+        {
+          "path": "docs/continuous-parallel-20261116/pipeline-all-final.tap"
+        },
+        {
+          "path": "docs/continuous-parallel-20261116/linux-extra-results.json"
+        },
+        {
+          "path": "docs/continuous-parallel-20261116/tree-changes.zh.md"
+        },
+        {
+          "path": "docs/continuous-parallel-20261116/wait-heartbeat-green.tap"
+        },
+        {
+          "path": "docs/continuous-parallel-20261116/demand-source-green-final.tap"
+        },
+        {
+          "path": "docs/continuous-parallel-20261116/demand-source-linux-results.json"
+        },
+        {
+          "path": "docs/continuous-parallel-20261116/ctms-deployed-proof.json"
+        },
+        {
+          "path": "docs/continuous-parallel-20261116/ctms-final-host-trace.json"
+        }
+      ],
+      "result": "目标状态监督、递归交棒及真实Git回归通过；删除无用候选、修宿主清单泄漏和通过后分支状态；空等待本地41项与两台各17项、来源按需准备本地340项与两台各16项通过。来源32MiB降至6字节的双主机前后实验核查一致；CTMS财务与界面后半程并行修复，同镜像双端发布及真实业务验证45.398秒通过，旧忙进程最终验收仍进行。新版已发，整体提速未证。"
+    },
+    {
+      "title": "自动流程备份不再制造合并冲突与模型空转",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/parallel-worktree.js",
+          "name": "projectChanges"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/conflict-origin-20261116/report.zh.md"
+        },
+        {
+          "path": "docs/conflict-origin-20261116/green.log"
+        },
+        {
+          "path": "docs/conflict-origin-20261116/adjacent.log"
+        },
+        {
+          "path": "docs/conflict-origin-20261116/release-final-applied.json"
+        }
+      ]
+    },
+    {
+      "title": "科学树合并停滞的执行恢复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/merge-conflict-recovery.js",
+          "name": "runMergeConflictWithRecovery"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/merge-owner-recovery-20261116/report.zh.md"
+        },
+        {
+          "path": "docs/merge-owner-recovery-20261116/incident.json"
+        },
+        {
+          "path": "docs/merge-owner-recovery-20261116/regression.log"
+        },
+        {
+          "path": "docs/merge-owner-recovery-20261116/deployment-local.json"
+        },
+        {
+          "path": "docs/merge-owner-recovery-20261116/deployment-remote.json"
+        }
+      ]
+    },
+    {
+      "title": "CTMS源码复用与整合空转修复",
+      "outputs": [
+        {
+          "path": "docs/ctms-reuse-execution-20261116/report.zh.md"
+        },
+        {
+          "path": "docs/ctms-reuse-execution-20261116/deployment-observed.json"
+        }
+      ]
+    },
+    {
+      "title": "验收回执与原执行者续接修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/execution-coordination.js",
+          "name": "stageCoordinationEvidence"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-review-repair.js",
+          "name": "recoverVerification"
+        },
+        {
+          "path": "llm-task-tree-kit/server/review-verification-evidence.js",
+          "name": "mergeVerificationReceipts"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-delivery-repair-20261116/report.zh.md"
+        },
+        {
+          "path": "docs/review-delivery-repair-20261116/tree-changes.zh.md"
+        },
+        {
+          "path": "docs/review-delivery-repair-20261116/deployment-observed.json"
+        }
+      ]
+    },
+    {
+      "title": "取消受阻操作配额并在原会话继续空返修",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/repair-completion-guard.js",
+          "name": "createRepairCompletionGuard"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "真实受阻回执与当前模型循环续接"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/repair-friction-fix-20261116/report.zh.md"
+        },
+        {
+          "path": "docs/repair-friction-fix-20261116/paired-replay.json"
+        },
+        {
+          "path": "docs/repair-friction-fix-20261116/deployment-observed.json"
+        }
+      ]
+    },
+    {
+      "title": "返修归属、验证回执交接与真实进度修复",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/codex-coordinator.js",
+          "name": "assignReviewRepairJobs / executeRepair"
+        },
+        {
+          "path": "llm-task-tree-kit/server/execution-progress.js",
+          "name": "executionProgress"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/repair-efficiency-20261116/report.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "消除验收误重启并让前台执行抢占后台存储回收",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/review-input-watch.js",
+          "name": "createReviewInputWatch"
+        },
+        {
+          "path": "llm-task-tree-kit/server/workspace-maintenance.js",
+          "name": "createWorkspaceMaintenance"
+        },
+        {
+          "path": "llm-task-tree-kit/server/parallel-worktree.js",
+          "name": "compactWorkspace / gitCommand"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-stall-20261116/report.zh.md"
+        }
+      ]
+    },
+    {
+      "title": "独立验收取消冗余执行Hook",
+      "functions": [
+        {
+          "path": "llm-task-tree-kit/server/agent-runtime.js",
+          "name": "hooks"
+        },
+        {
+          "path": "llm-task-tree-kit/server/deepseek-run.js",
+          "name": "lifecycle"
+        },
+        {
+          "path": "llm-task-tree-kit/server/direct-node-workspace.js",
+          "name": "checkOnce 验收按候选注册树身份定位"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "docs/review-hook-scope-20261116/report.zh.md"
+        },
+        {
+          "path": "docs/review-hook-scope-20261116/tree-binding-regression.log"
+        },
+        {
+          "path": "docs/review-hook-scope-20261116/recovery-observed.json"
+        },
+        {
+          "path": "docs/review-hook-scope-20261116/deployment-observed.json"
+        },
+        {
+          "path": "docs/review-hook-scope-20261116/tree-binding-changes.zh.md"
+        },
+        {
+          "path": "docs/review-hook-scope-20261116/recovered-tree-changes.zh.md"
+        }
       ]
     }
   ]

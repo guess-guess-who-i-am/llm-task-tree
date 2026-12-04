@@ -7,6 +7,11 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import http from 'node:http';
 import {starterTreeMarkdown} from './tree-registry.js';
+import {readRequestText} from './test-request-body.js';
+
+// Resolve playwright from this file, not the caller's cwd: a cwd-relative path
+// points somewhere else whenever the suite runs from a different directory.
+const PLATWRIGHT = path.resolve(import.meta.dirname, '../../prototype/swimlane-view/node_modules/playwright');
 
 const history=[{role:'user',content:'第一轮问题'}, {role:'assistant',content:'第一轮答案'},
   {role:'user',content:'甲和乙有矛盾，应按实际关系分类'}, {role:'assistant',content:'保留事实，不按同群推断互信'}];
@@ -15,6 +20,7 @@ async function fixture(t,{messages=history,run={},environment={}}={}) {
   await mkdir(path.join(root,'trees'));
   await writeFile(path.join(root,'task-tree.md'),starterTreeMarkdown({title:'方法树',role:'method'}));
   await writeFile(path.join(root,'trees/people.md'),starterTreeMarkdown({title:'人物树',role:'method'}));
+  await writeFile(path.join(root,'facts.txt'),'本次只读核对的业务事实：当前方法树的根节点用于保存整体思路与推进状态。');
   await writeFile(path.join(root,'task-trees.json'),JSON.stringify({schema:'task-tree-registry/v1',activeMethod:'method',trees:[
     {id:'method',title:'方法树',role:'method',path:'task-tree.md'}, {id:'people',title:'人物树',role:'method',path:'trees/people.md'}]}));
   await writeFile(path.join(root,'.task-tree-direct-state.json'),JSON.stringify({runs:[{
@@ -29,16 +35,28 @@ async function fixture(t,{messages=history,run={},environment={}}={}) {
   return {root,base};
 }
 
+test('actual HTTP history projects accepted candidate links after restart and leaves stored evidence unchanged',async t=>{
+  const candidate='/tmp/delivery-candidate',answer=`实测结果：[报告](<${candidate}/reports/result.md>)。下游37/48。`;
+  const messages=[{role:'user',content:'比较实验'},{role:'assistant',content:answer,presentation:{process:'核对原响应。',answer}}];
+  const {root,base}=await fixture(t,{messages,run:{output:answer,presentation:messages[1].presentation,
+    review:{verdict:'pass',reason:'核对完成'},appliedFiles:['reports/result.md'],checkpoint:{workerPath:candidate}}});
+  const stored=await readFile(path.join(root,'.task-tree-direct-state.json'),'utf8');
+  const {run}=await(await fetch(base+'/api/codex/run/saved-run')).json();
+  assert.match(run.presentation.answer,/\[报告\]\(<reports\/result.md>\)/);
+  assert.match(run.messages.at(-1).content,/\[报告\]\(<reports\/result.md>\)/);
+  assert.equal(await readFile(path.join(root,'.task-tree-direct-state.json'),'utf8'),stored);
+});
+
 test('real HTTP execution publishes process metadata through host acceptance, API and durable history', {timeout:30000},async t=>{
   const home=await mkdtemp(path.join(os.tmpdir(),'dialogue-presentation-home-'));let calls=0,workerPid;
   const provider=http.createServer(async(req,res)=>{
-    let raw='';for await(const chunk of req)raw+=chunk;
-    const body=JSON.parse(raw),review=body.messages.some(m=>typeof m.content==='string'&&m.content.includes('【功能验收】'));
+    const raw=await readRequestText(req);
+    const body=JSON.parse(raw),review=body.tools?.some(tool=>tool.function.name==='completion_review_submit');
     if(body.tool_choice==='required'&&body.tools?.some(t=>t.function.name==='task_tree_continue_single')){
-      res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{finish_reason:'tool_calls',message:{tool_calls:[{id:'mode',type:'function',function:{name:'task_tree_continue_single',arguments:JSON.stringify({reason:'只读对话回归，无独立交付分支',nextCheckpoint:'读取当前树并回答'})}}]}}]}));return;
+      res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{finish_reason:'tool_calls',message:{tool_calls:[{id:'mode',type:'function',function:{name:'task_tree_continue_single',arguments:JSON.stringify({category:'tiny_mechanical',scope:'读取一个字段并保存一句回答',evidence:['对话夹具只核对既有字段与原样回答'],reason:'只读对话回归，无独立交付分支',nextCheckpoint:'读取当前树并回答'})}}]}}]}));return;
     }
     const message=review?{tool_calls:[{id:'verdict',type:'function',function:{name:'completion_review_submit',arguments:JSON.stringify({verdict:'pass',reason:'只读回答已核对',evidence:['已读取任务树'],dependencyScope:{complete:false,files:[]}})}}]}:
-      ++calls===1?{content:'正在读取任务树。',tool_calls:[{id:'read',type:'function',function:{name:'read_file',arguments:'{"path":"task-tree.md"}'}}]}:{content:'正式回答：已核对当前树。'};
+      ++calls===1?{content:'正在读取任务树。',tool_calls:[{id:'read',type:'function',function:{name:'read_file',arguments:'{"path":"facts.txt"}'}}]}:{content:'正式回答：已核对当前树。'};
     res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}]}));
   });
   await new Promise(r=>provider.listen(0,'127.0.0.1',r));
@@ -65,7 +83,7 @@ test('answers, process and long legacy receipts stay separate across streaming, 
     {role:'user',content:'继续完善'},
     {role:'assistant',content:'最终回答：已完善并测试。\n\n'+receipt,presentation:{process:'读取资料。\n修改文件。\n运行测试。',answer:'最终回答：已完善并测试。'}}];
   const {base}=await fixture(t,{messages,run:{output:'读取资料。\n修改文件。\n运行测试。最终回答：已完善并测试。',presentation:messages.at(-1).presentation}});
-  const {chromium}=createRequire(import.meta.url)('../prototype/swimlane-view/node_modules/playwright');
+  const {chromium}=createRequire(import.meta.url)('../../prototype/swimlane-view/node_modules/playwright');
   const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   const open=async()=>{await page.goto(base+'/?tree=method');await page.waitForFunction(()=>window.taskTreeBoot?.state==='ready');
@@ -111,6 +129,32 @@ test('HTTP history returns complete dialogue after actual server startup',async 
   assert.deepEqual(data.runs[0].messages,history);
 });
 
+test('runtime idle status does not serialize dialogue or branch payloads',async t=>{
+ const long='保留完整原文'.repeat(120000);
+ const {base}=await fixture(t,{messages:[{role:'user',content:'之前的要求'},{role:'assistant',content:long}],
+  run:{output:long,events:[{text:long}],parallel:{id:'saved-parallel',jobs:[{taskId:'a',output:long}]}}});
+ const text=await(await fetch(base+'/api/codex/runs?view=status')).text(),data=JSON.parse(text);
+ assert.deepEqual(data.runs,[{id:'saved-run',status:'completed'}]);
+ assert.ok(Buffer.byteLength(text)<200,'idle polling needs only execution identity and lifecycle');
+ const full=await(await fetch(base+'/api/codex/runs')).json();
+ assert.equal(full.runs[0].messages[1].content,long,'status projection must preserve the complete conversation');
+ t.diagnostic(JSON.stringify({statusBytes:Buffer.byteLength(text),fullBytes:Buffer.byteLength(JSON.stringify(full))}));
+});
+
+test('progress polling omits complete historical text while full dialogue remains available',async t=>{
+ const long='完整历史仍可回忆。'.repeat(150000),messages=[{role:'user',content:'之前的要求'},{role:'assistant',content:long}];
+ const {base}=await fixture(t,{messages,run:{output:'当前结果'}});
+ const response=await fetch(base+'/api/codex/run/saved-run?view=progress');
+ const text=await response.text(),data=JSON.parse(text);
+ assert.equal(data.run.messages,undefined);assert.equal(data.run.messageCount,2);
+ assert.ok(text.length<30000,`progress bytes ${text.length}`);
+ const again=await fetch(base+'/api/codex/run/saved-run?view=progress',{headers:{'if-none-match':response.headers.get('etag')}});
+ assert.equal(again.status,304);
+ const started=performance.now(),fullText=await(await fetch(base+'/api/codex/run/saved-run')).text(),full=JSON.parse(fullText);
+ assert.equal(full.run.messages[1].content,long);
+ t.diagnostic(JSON.stringify({progressBytes:Buffer.byteLength(text),fullBytes:Buffer.byteLength(fullText),fullReadMs:performance.now()-started,historyPreserved:true}));
+});
+
 test('node drafts persist on disk, serialize concurrent keys, reject invalid input and preserve latest clear',async t=>{
   const {base,root}=await fixture(t);
   const put=body=>fetch(base+'/api/codex/drafts',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
@@ -129,9 +173,136 @@ test('node drafts persist on disk, serialize concurrent keys, reject invalid inp
   assert.equal((await(await fetch(base+'/api/codex/drafts')).json()).drafts.find(d=>d.nodeId==='ROOT').text,'');
 });
 
+test('send failures are visible inside the composer and retain text and attachments for retry',{timeout:30000},async t=>{
+  const {base}=await fixture(t,{run:{status:'stopped'}});
+  const {chromium}=createRequire(import.meta.url)(PLATWRIGHT);
+  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.goto(base+'/?tree=method');await page.waitForFunction(()=>window.taskTreeBoot?.state==='ready');
+  if(await page.locator('#projectOverviewDialog').evaluate(e=>e.open))await page.locator('#projectOverviewClose').click();
+  await page.locator('#directRunReopenBtn').click();
+  await page.route('**/api/chat/attachments?*',route=>route.fulfill({json:{attachment:{id:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',name:'note.txt',kind:'document',url:'/note'}}}));
+  await page.locator('#directRunFileInput').setInputFiles({name:'note.txt',mimeType:'text/plain',buffer:Buffer.from('note')});
+  await page.locator('.directRunAttachmentDraft').waitFor();
+  await page.locator('#directRunMessageInput').fill('继续推进，不要丢失这条消息');
+  let requests=0;
+  await page.route('**/api/chat/queue',async route=>{
+    if(route.request().method()!=='POST'){await route.continue();return;}
+    requests++;
+    if(requests===1)await route.fulfill({status:409,json:{error:'原候选暂不可用，请重试'}});
+    else if(requests===2)await route.abort('connectionreset');
+    else await route.fulfill({status:202,json:{queue:{items:[],paused:false}}});
+  });
+  await page.locator('#directRunSendBtn').click();
+  const notice=page.locator('#directRunActionStatus');
+  await notice.waitFor({state:'visible',timeout:2000});assert.match(await notice.textContent(),/未发送.*原候选暂不可用/);
+  await page.screenshot({path:path.join(os.tmpdir(),'ide-send-failure-composer.png')});
+  assert.equal(await page.locator('#directRunMessageInput').inputValue(),'继续推进，不要丢失这条消息');
+  assert.equal(await page.locator('.directRunAttachmentDraft').count(),1);
+  await page.locator('#directRunSendBtn').click();
+  await page.waitForFunction(()=>document.querySelector('#directRunActionStatus').textContent.includes('未发送')&&!document.querySelector('#directRunSendBtn').disabled);
+  assert.equal(await page.locator('#directRunMessageInput').inputValue(),'继续推进，不要丢失这条消息');
+  await page.locator('#directRunSendBtn').click();
+  await page.waitForFunction(()=>document.querySelector('#directRunMessageInput').value==='');
+  assert.equal(requests,3);assert.equal(await page.locator('.directRunAttachmentDraft').count(),0);
+  assert.equal(await notice.isVisible(),false,'successful queue admission needs no persistent explanatory line');
+});
+
+test('sending during a node material save waits and submits once after the save succeeds',{timeout:30000},async t=>{
+  const {base}=await fixture(t,{run:{status:'stopped'}});
+  const {chromium}=createRequire(import.meta.url)(PLATWRIGHT);
+  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.goto(base+'/?tree=method');await page.waitForFunction(()=>window.taskTreeBoot?.state==='ready');
+  if(await page.locator('#projectOverviewDialog').evaluate(e=>e.open))await page.locator('#projectOverviewClose').click();
+  await page.locator('#directRunReopenBtn').click();
+  let release,started;const gate=new Promise(resolve=>release=resolve),uploadStarted=new Promise(resolve=>started=resolve);t.after(()=>release());let requests=0;
+  await page.route('**/api/chat/attachments?*',async route=>{started();await gate;await route.fulfill({json:{attachment:{id:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',name:'note.txt',kind:'document'}}});});
+  await page.route('**/api/node/materials?*',route=>route.fulfill({json:{materials:[]}}));
+  await page.route('**/api/chat/queue',route=>{if(route.request().method()!=='POST')return route.continue();requests++;return route.fulfill({status:202,json:{queue:{items:[],paused:false}}});});
+  await page.locator('#directRunMaterialsBtn').click();
+  await page.waitForFunction(()=>!document.querySelector('#nodeMaterialsAdd').disabled);
+  await Promise.all([
+    uploadStarted,
+    page.locator('#nodeMaterialsFileInput').setInputFiles({name:'note.txt',mimeType:'text/plain',buffer:Buffer.from('note')})
+  ]);
+  await page.locator('#nodeMaterialsClose').click();
+  await page.locator('#directRunMessageInput').fill('资料保存后继续');
+  await page.locator('#directRunSendBtn').click();
+  assert.equal(await page.locator('#directRunSendBtn').textContent(),'等待资料保存…');assert.equal(requests,0);
+  release();await page.waitForFunction(()=>document.querySelector('#directRunMessageInput').value==='');assert.equal(requests,1);
+});
+
+test('history entry survives Escape, background progress and tree switches', {timeout:30000},async t=>{
+  const {base}=await fixture(t);
+  const {chromium}=createRequire(import.meta.url)('../../prototype/swimlane-view/node_modules/playwright');
+  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:390,height:844}});
+  await page.goto(base+'/?tree=method');await page.waitForFunction(()=>window.taskTreeBoot?.state==='ready');
+  if(await page.locator('#projectOverviewDialog').evaluate(e=>e.open))await page.locator('#projectOverviewClose').click();
+  const entry=page.locator('#directRunReopenBtn');
+  await entry.click();await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>!document.querySelector('#directRunDialog').open);
+  assert.equal(await entry.isVisible(),true,'Escape must restore the history entry');
+  await page.evaluate(()=>beginDirectRunProgress({...directRunStates.get('saved-run')},{openDialog:false}));
+  assert.equal(await entry.isVisible(),true,'background queue progress must not hide the entry');
+  await page.selectOption('#treeSelect','people');
+  await page.waitForFunction(()=>new URL(location.href).searchParams.get('tree')==='people');
+  await entry.click();
+  assert.match(await page.locator('#directRunConversationSelect').textContent(),/方法树/);
+  await page.locator('#directRunConversationSelect').selectOption('saved-run');
+  await page.waitForFunction(()=>document.querySelector('#directRunTranscript').textContent.includes('甲和乙有矛盾'));
+  await page.locator('#directRunDialogClose').click();
+  await entry.click();await page.evaluate(()=>document.querySelector('#directRunDialog').close());
+  await page.waitForFunction(()=>!document.querySelector('#directRunReopenBtn').hidden);
+  const rect=await entry.boundingBox();assert.ok(rect.x>=0&&rect.x+rect.width<=390&&rect.y+rect.height<=844);
+});
+
+test('history entry stays usable when history recovery fails', {timeout:30000},async t=>{
+  const {base}=await fixture(t);
+  const {chromium}=createRequire(import.meta.url)('../../prototype/swimlane-view/node_modules/playwright');
+  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.route('**/api/codex/runs',route=>route.fulfill({status:503,json:{error:'fixture unavailable'}}));
+  await page.goto(base+'/?tree=method');await page.waitForFunction(()=>window.taskTreeBoot?.state==='ready');
+  if(await page.locator('#projectOverviewDialog').evaluate(e=>e.open))await page.locator('#projectOverviewClose').click();
+  assert.equal(await page.locator('#directRunReopenBtn').isVisible(),true,'recovery failure must not remove navigation');
+  await page.unroute('**/api/codex/runs');
+  await page.locator('#directRunReopenBtn').click();
+  await page.waitForFunction(()=>document.querySelector('#directRunTranscript').textContent.includes('甲和乙有矛盾'));
+});
+
+test('entering, reloading and leaving a subtree preserves the history entry', {timeout:30000},async t=>{
+  const {base,root}=await fixture(t);
+  const main=await readFile(path.join(root,'task-tree.md'),'utf8');
+  await mkdir(path.join(root,'subtrees'));
+  await writeFile(path.join(root,'subtrees/history.md'),main.replace('## ROOT -','## ROOT - 子树'));
+  await writeFile(path.join(root,'task-tree.md'),main.replace(/(## ROOT[^\n]*\n)/,'$1- Folded: true\n- SubtreeFile: subtrees/history.md\n- SubtreeCount: 1\n'));
+  const {chromium}=createRequire(import.meta.url)('../../prototype/swimlane-view/node_modules/playwright');
+  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const page=await browser.newPage();
+  for(const width of [1440,390]){
+    await page.setViewportSize({width,height:844});
+    await page.goto(base+'/?tree=method');await page.waitForFunction(()=>window.taskTreeBoot?.state==='ready');
+    if(await page.locator('#projectOverviewDialog').evaluate(e=>e.open))await page.locator('#projectOverviewClose').click();
+    await page.locator('[data-node-id="ROOT"] [data-action="edit-subtree"]').dispatchEvent('click');
+    await page.waitForFunction(()=>new URL(location.href).searchParams.get('subtree')==='subtrees/history.md');
+    await page.reload();await page.waitForFunction(()=>window.taskTreeBoot?.state==='ready');
+    if(await page.locator('#projectOverviewDialog').evaluate(e=>e.open))await page.locator('#projectOverviewClose').click();
+    await page.locator('#directRunReopenBtn').click();
+    await page.waitForFunction(()=>document.querySelector('#directRunTranscript').textContent.includes('甲和乙有矛盾'));
+    await page.keyboard.press('Escape');
+    await page.locator('#directRunReopenBtn').waitFor({state:'visible'});
+    await page.screenshot({path:`docs/history-entry-20261115/subtree-${width}.png`});
+    await page.locator('#workspaceBannerExitBtn').click();
+    await page.waitForFunction(()=>!new URL(location.href).searchParams.has('subtree'));
+    assert.equal(await page.locator('#directRunReopenBtn').isVisible(),true);
+  }
+});
+
 test('other-tree history is discoverable, and unsent drafts survive reload plus a fresh browser context', {timeout:45000},async t=>{
   const {base}=await fixture(t);
-  const {chromium}=createRequire(import.meta.url)('../prototype/swimlane-view/node_modules/playwright');
+  const {chromium}=createRequire(import.meta.url)('../../prototype/swimlane-view/node_modules/playwright');
   const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
   const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(base+'/?tree=people');await page.waitForFunction(()=>window.taskTreeBoot?.state==='ready');
@@ -157,6 +328,10 @@ test('other-tree history is discoverable, and unsent drafts survive reload plus 
   await other.reload();await other.waitForFunction(()=>window.taskTreeBoot?.state==='ready');
   assert.equal((await(await fetch(base+'/api/codex/runs')).json()).runs.length,0);
   assert.equal((await(await fetch(base+'/api/codex/drafts')).json()).drafts.find(d=>d.nodeId==='ROOT').text,'');
-  assert.equal(await other.locator('#directRunReopenBtn').isVisible(),false,'deleted draft must not resurrect a conversation on reload');
+  if(await other.locator('#projectOverviewDialog').evaluate(e=>e.open))await other.locator('#projectOverviewClose').click();
+  assert.equal(await other.locator('#directRunReopenBtn').isVisible(),true,'empty history keeps its navigation entry');
+  await other.locator('#directRunReopenBtn').click();
+  assert.equal(await other.locator('#directRunConversationSelect option').count(),1,'deleted history must not resurrect');
+  assert.equal(await other.locator('#directRunSendBtn').isDisabled(),true,'empty history must not invent a conversation');
   assert.deepEqual(errors,[]);
 });

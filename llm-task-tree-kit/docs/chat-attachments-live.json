@@ -1,0 +1,32 @@
+{
+  "testedAt": "2026-10-09T05:09:15.529Z",
+  "scope": "当前共享配置的真实模型请求，不执行用户节点、不调用工具",
+  "results": [
+    {
+      "kind": "text",
+      "status": "completed",
+      "elapsedMs": 4603,
+      "answer": "123",
+      "error": "",
+      "attempts": [
+        {
+          "status": 200,
+          "requestMs": 3923
+        }
+      ]
+    },
+    {
+      "kind": "image",
+      "status": "completed",
+      "elapsedMs": 5275,
+      "answer": "背景是蓝色，里面的数字是789。",
+      "error": "",
+      "attempts": [
+        {
+          "status": 200,
+          "requestMs": 4375
+        }
+      ]
+    }
+  ]
+}

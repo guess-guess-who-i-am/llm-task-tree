@@ -104,10 +104,10 @@ for (const kind of ['registry-value', 'registry-array-order', 'ordinary-json', '
 
 test('final review prompt asks only for functional verification and a short verdict', () => {
   const prompt = buildCompletionReviewPrompt('只验收一个分支');
-  assert.match(prompt, /检查目标功能/);
-  assert.match(prompt, /最多 3 条验证证据/);
+  assert.match(prompt, /先用最少的读取核对用户目标、主要交付/);
+  assert.match(prompt, /最多3条证据/);
   assert.doesNotMatch(prompt, /改动文件|执行者报告|完整差异|教程|示例/);
-  assert.match(prompt, /有缺陷就修复并复验/);
+  assert.match(prompt, /只读验收者/);
   assert.doesNotMatch(prompt, /本轮只做一个未解决的连贯工作单元/);
 });
 

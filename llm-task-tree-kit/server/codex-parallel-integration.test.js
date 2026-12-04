@@ -15,9 +15,12 @@ const deferred = () => {
   const promise = new Promise((done) => { resolve = done; });
   return { promise, resolve };
 };
+// The timer must keep the loop alive: an unref'd timer lets the harness see an
+// empty event loop and cancel the test before the deadline or the real work
+// can settle, which reported a hang that was really a racing helper.
 const within = (promise) => Promise.race([
   promise,
-  new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error("progress timed out")), 10000); timer.unref(); })
+  new Promise((_, reject) => { setTimeout(() => reject(new Error("progress timed out")), 10000); })
 ]);
 
 test('parallel final review supports deleting a migrated subtree without losing the delivered tree', {timeout:30000}, async t => {
@@ -113,8 +116,13 @@ test("real coordinator resolves shared-file and task-tree conflicts, appends imm
         nodeId: "N1", title: "追加任务", instruction: "创建 appended.txt", writeSet: ["shared.txt", "task-tree.md"], dependsOn: []
       } }) };
     }
-    if (options.prompt.includes("Merge conflict resolution")) {
-      assert.match(options.prompt, /Participant packet/);
+    // Identify the resolver by its structured mode, not by prose. The prompt
+    // wording changed and the old substring no longer appears, so the stub was
+    // treating a resolver turn as an ordinary worker.
+    if (options.executionMode === "merge-conflict" || options.executionMode === "merge-recovery") {
+      // The packet is now carried as JSON under the branch-task heading; the
+      // requirement is that every participant is named, not the English label.
+      assert.match(options.prompt, /分支任务：/);
       assert.match(options.prompt, /"taskId":"A"/);
       assert.match(options.prompt, /"taskId":"B"/);
       assert.ok(options.forkThreadId, "resolver uses the source worker's context");
@@ -180,6 +188,13 @@ test("real coordinator resolves shared-file and task-tree conflicts, appends imm
 test("eight workers share one conflict resolver packet without peer-round fanout", { timeout: 30000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "parallel-eight-conflict-"));
   await writeFile(path.join(root, "task-tree.md"), "# LLM Task Graph\n## ROOT - 八分支\n- Problem: 并行完成八项独立工作\n# GraphState\n- Current: ROOT\n- Next: ROOT\n# Edges\n");
+  // Conflict resolution is gated on real Git state, so the fixture has to be a
+  // repository with an actual unmerged path; a bare temp directory made the
+  // Git gate fail before the shared-resolver behaviour could be observed.
+  await git(root, ["init", "-q"]);
+  await writeFile(path.join(root, "shared.txt"), "line one\nline two\n");
+  await git(root, ["add", "."]);
+  await git(root, ["-c", "user.name=Fixture", "-c", "user.email=fixture@local", "commit", "-qm", "base"]);
   const total = 8;
   let startedCount = 0;
   let committedCount = 0;
@@ -193,7 +208,15 @@ test("eight workers share one conflict resolver packet without peer-round fanout
   const workspace = {
     async prepare() { return { integrationPath: root, snapshotCommit: "snapshot" }; },
     async head() { return "head"; },
-    async createWorker(_runId, taskId) { return path.join(root, `worker-${taskId}`); },
+    // A real worker checkout is a copy of the project, so the source tree is
+    // present in it. Returning a bare path made node attribution fail with
+    // "ROOT does not exist" for work that had actually landed.
+    async createWorker(_runId, taskId) {
+      const dir = path.join(root, `worker-${taskId}`);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, "task-tree.md"), await readFile(path.join(root, "task-tree.md"), "utf8"));
+      return dir;
+    },
     async inspectChanges() { return { changedFiles: ["shared.txt"], violations: [] }; },
     async commit(_workerPath, message) {
       committedCount += 1;
@@ -204,6 +227,21 @@ test("eight workers share one conflict resolver packet without peer-round fanout
       await allCommitted;
       if (!this.conflicted) {
         this.conflicted = true;
+        // A conflict is a real unmerged index entry: the Git gate reads the
+        // index, so merely throwing CHERRY_PICK_CONFLICT would let "resolved"
+        // be accepted with nothing to resolve. Build two divergent commits and
+        // leave a genuine conflict on shared.txt between them.
+        const run = (args, allowFail) => new Promise((resolve, reject) =>
+          execFile("git", args, { cwd: root }, (error, stdout) =>
+            error && !allowFail ? reject(error) : resolve(stdout)));
+        await run(["checkout", "-q", "-b", "ours"]);
+        await writeFile(path.join(root, "shared.txt"), "line one\nours\n");
+        await run(["commit", "-qam", "ours"]);
+        await run(["checkout", "-q", "-b", "theirs", "main"]);
+        await writeFile(path.join(root, "shared.txt"), "line one\ntheirs\n");
+        await run(["commit", "-qam", "theirs"]);
+        await run(["checkout", "-q", "ours"]);
+        await run(["merge", "--no-edit", "theirs"], true);
         const error = new Error("shared conflict");
         error.code = "CHERRY_PICK_CONFLICT";
         error.files = ["shared.txt"];
@@ -219,10 +257,25 @@ test("eight workers share one conflict resolver packet without peer-round fanout
     async cleanup() {}
   };
   const startTurn = async (options) => {
-    if (options.prompt.includes("Merge conflict resolution")) {
+    // Identify the resolver by its structured mode, not by prose. The prompt
+    // wording changed and the old substring no longer appears, so the stub was
+    // treating a resolver turn as an ordinary worker.
+    if (options.executionMode === "merge-conflict" || options.executionMode === "merge-recovery") {
       resolverCalls += 1;
       for (let index = 1; index <= total; index += 1) assert.match(options.prompt, new RegExp(`\\"taskId\\":\\"worker-${index}\\"`));
-      assert.match(options.prompt, /Do not start separate peer consultations/);
+      // Peer fan-out is prevented by capability, not by a sentence: the resolver
+      // receives only merge_conflict_* tools, so it has no way to open a peer
+      // round. Assert the closed tool set, which is the stronger guarantee.
+      const names = (options.tools || []).map(tool => tool.function?.name || tool.name || '');
+      assert.ok(names.length > 0, 'resolver receives its conflict tools');
+      assert.ok(names.every(name => name.startsWith('merge_conflict_')),
+        `resolver must not hold peer or business tools: ${names.join(',')}`);
+      // The host verifies the real Git index before accepting a completion, so
+      // a stub that only claims success is correctly rejected. Resolve the
+      // conflict the way the resolver's own tools would, then report.
+      await writeFile(path.join(root, "shared.txt"), "line one\nours\ntheirs\n");
+      await new Promise((resolve, reject) =>
+        execFile("git", ["add", "shared.txt"], { cwd: root }, error => error ? reject(error) : resolve()));
       return { threadId: "resolver", output: '{"event":"completed","evidence":"all eight intents supplied"}' };
     }
     const taskId = options.prompt.match(/^Task id: (.+)$/m)?.[1];

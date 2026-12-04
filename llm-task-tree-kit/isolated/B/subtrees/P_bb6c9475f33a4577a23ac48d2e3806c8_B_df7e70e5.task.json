@@ -1,0 +1,13 @@
+{
+  "sourceTree": {
+    "id": "method",
+    "title": "方法迭代",
+    "path": "task-tree.md"
+  },
+  "taskId": "B",
+  "sourceNodeId": "B",
+  "title": "B",
+  "instruction": "完成独立子任务",
+  "branchContext": "【任务树分支上下文：摘要优先】\n根目标：项目\n当前阶段（N1）：阶段\n本轮目标：并行完成两项\n本分支来源节点：B\n本分支任务：完成独立子任务\n主树地图摘要（由最新文件生成；不含折叠后代）：\n{\"schema\":\"task-tree-summary/v1\",\"treeId\":\"method\",\"treePath\":\"task-tree.md\",\"graphState\":{\"current\":\"N1\",\"next\":\"N1\"},\"nodes\":[{\"id\":\"ROOT\",\"title\":\"项目\",\"fields\":{}},{\"id\":\"N1\",\"title\":\"阶段\",\"fields\":{}},{\"id\":\"A\",\"title\":\"子任务\",\"fields\":{}},{\"id\":\"B\",\"title\":\"子任务\",\"fields\":{}},{\"id\":\"OTHER\",\"title\":\"无关\",\"fields\":{}}],\"edges\":[{\"id\":\"E1\",\"endpoints\":[\"N1\",\"A\"],\"label\":\"分支\"},{\"id\":\"E2\",\"endpoints\":[\"N1\",\"B\"],\"label\":\"分支\"}],\"readPolicy\":\"摘要只含主树地图及折叠根当前状态，不展开子树后代。需要细节时用 task_tree_read 读取完整主树，或 task_tree_subtree(action=read,path) 读取指定子树。\",\"generatedAt\":\"2026-10-14T03:01:45.941Z\",\"sources\":[{\"path\":\"task-tree.md\",\"sha256\":\"be269310e1a6b30917076876a5cd1f5eb993b1378f8453f00c28063756f133b5\"}],\"fingerprint\":\"47619bd0283f00af0f9aa1e90fe6a8c56712c1c281c5f64da8da3585957624b4\",\"mainBytes\":215,\"snapshotPath\":\".task-tree-maintenance/tree-summaries/f3ad6b93bc40cebdd56f394d96f08d1eebe0619a85c485627fe6f1114edb1642.json\"}\n最近运行结果摘要：\n(no relevant previous run)\n按需展开：task_tree_read 读完整主树；task_tree_node(nodeId) 读指定节点；task_tree_subtree(action=read,path) 读指定子树。整文件写入前先读取最新原文，字段补丁无需读全部。\n",
+  "dependsOn": []
+}

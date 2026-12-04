@@ -14,6 +14,9 @@ import { describeProjects, ensureProjectServer, stablePortFor } from "../server/
 import { diffTreeMarkdown } from "../server/tree-diff.js";
 
 const root = process.cwd();
+const projectWidget = new URL(WIDGET_URI);
+projectWidget.searchParams.set("projectRoot", root);
+const projectWidgetUri = projectWidget.href;
 const failures = [];
 
 async function runCase(name, fn) {
@@ -99,7 +102,7 @@ const call = (id, name, args) => ({
   jsonrpc: "2.0",
   id,
   method: "tools/call",
-  params: args ? { name, arguments: args } : { name }
+  params: { name, arguments: { projectRoot:root, ...args } }
 });
 
 await runCase("initialize negotiates protocol and advertises tools", async () => {
@@ -241,7 +244,7 @@ await runCase("task_tree_flow_status exposes blocks and drift", async () => {
   );
 });
 
-await runCase("project root is discovered from a subdirectory cwd", async () => {
+await runCase("explicit project root is independent of a subdirectory cwd", async () => {
   const { responses } = await mcpSession([
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
     call(2, "task_tree_focus")
@@ -556,7 +559,7 @@ await runCase("task_tree_open links a widget the host can render", async () => {
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
     { jsonrpc: "2.0", id: 2, method: "tools/list" },
     { jsonrpc: "2.0", id: 3, method: "resources/list" },
-    { jsonrpc: "2.0", id: 4, method: "resources/read", params: { uri: WIDGET_URI } },
+    { jsonrpc: "2.0", id: 4, method: "resources/read", params: { uri: projectWidgetUri } },
     call(5, "task_tree_open")
   ], {
     timeoutMs: 120000,
@@ -567,8 +570,8 @@ await runCase("task_tree_open links a widget the host can render", async () => {
   assert.ok(init.capabilities.resources, "a widget server must advertise resources");
 
   const open = responses.find((item) => item.id === 2).result.tools.find((tool) => tool.name === "task_tree_open");
-  assert.equal(open._meta.ui.resourceUri, WIDGET_URI, "the tool must link its template");
-  assert.equal(open._meta["openai/outputTemplate"], WIDGET_URI, "older hosts read the Apps SDK key");
+  assert.equal(open._meta.ui.resourceUri, projectWidgetUri, "the tool must link its template");
+  assert.equal(open._meta["openai/outputTemplate"], projectWidgetUri, "older hosts read the Apps SDK key");
 
   const listed = responses.find((item) => item.id === 3).result.resources;
   assert.equal(listed.length, 1);
@@ -583,7 +586,7 @@ await runCase("task_tree_open links a widget the host can render", async () => {
   assert.ok(contents.text.length > 200000, "a stub instead of the UI would be much smaller");
 
   const result = responses.find((item) => item.id === 5).result;
-  assert.equal(result._meta.ui.resourceUri, WIDGET_URI, "the result must link the template too");
+  assert.equal(result._meta.ui.resourceUri, projectWidgetUri, "the result must link the template too");
   assert.equal(result.structuredContent, undefined);
   assert.match(result.content[0].text, /已在桌面浏览器打开/);
   assert.match(await readFile(captureFile, "utf8"), /^http:\/\/127\.0\.0\.1:\d+\//);

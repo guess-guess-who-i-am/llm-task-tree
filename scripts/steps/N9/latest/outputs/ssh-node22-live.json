@@ -1,0 +1,56 @@
+{
+  "job": {
+    "id": "8b027e16-8e00-4bd2-9f99-4a15c00635c6",
+    "profileId": "3615795388ea70eec669",
+    "status": "completed",
+    "stage": "ready",
+    "message": "远程工作区已连接",
+    "startedAt": "2026-11-14T03:47:40.721Z",
+    "url": "http://127.0.0.1:62598",
+    "root": "/data1/hyf/毕设",
+    "hostname": "fuxin",
+    "reused": false,
+    "nodeVersion": "22.23.5",
+    "nodePath": "/data/fqd/.local/share/task-tree-remote/node/node-v22.23.5-linux-x64/bin/node",
+    "revision": "4aa1c5823b2e7757aa2fb83e",
+    "runtimeRevision": "52078e1a79127719af3357c012d5f1e7fb9d45d68ba7b29f9d84bc52b2bc02f8",
+    "desiredRevision": "4aa1c5823b2e7757aa2fb83e",
+    "desiredRuntimeRevision": "52078e1a79127719af3357c012d5f1e7fb9d45d68ba7b29f9d84bc52b2bc02f8",
+    "updatePending": false,
+    "finishedAt": "2026-11-14T03:47:51.242Z"
+  },
+  "root": "/data1/hyf/毕设",
+  "executionHost": {
+    "mode": "ssh",
+    "hostname": "fuxin",
+    "platform": "linux"
+  },
+  "pageStatus": 200,
+  "connected": true,
+  "url": "http://127.0.0.1:62598/?sshLauncher=http%3A%2F%2F127.0.0.1%3A5518&sshProfile=3615795388ea70eec669",
+  "verifiedAt": "2026-11-14T03:48:59.656392+00:00",
+  "regression": {
+    "files": [
+      "llm-task-tree-kit/server/remote-ssh.test.js",
+      "llm-task-tree-kit/server/remote-node-runtime.test.js",
+      "llm-task-tree-kit/server/remote-bootstrap-version.test.js"
+    ],
+    "passed": 21,
+    "failed": 0,
+    "seconds": 2.2796
+  },
+  "remoteNode": {
+    "systemVersionBefore": "20.20.2",
+    "systemVersionAfter": "20.20.2",
+    "privateVersion": "22.23.5",
+    "treeHashBeforeReconnect": "639beef2d45751aa58b5f111bc0d18a2c89b2e86cefa257c9427636426ca459a",
+    "treeHashAfterReconnect": "639beef2d45751aa58b5f111bc0d18a2c89b2e86cefa257c9427636426ca459a"
+  },
+  "sshListenerRepair": {
+    "scope": "fqd-owned listener on port 22222",
+    "allowTcpForwarding": "local",
+    "permitOpen": "127.0.0.1:*",
+    "authentication": "publickey only, unchanged"
+  },
+  "existingFlowDrift": "ST-P1/ST-P2 missingInFlow; unrelated, execution flow unchanged"
+}

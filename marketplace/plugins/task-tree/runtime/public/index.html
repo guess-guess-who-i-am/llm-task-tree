@@ -41,6 +41,8 @@
         <div class="toolbar" aria-label="常用操作">
           <div class="topbarGroup" aria-label="视图操作">
             <button id="projectOverviewBtn" type="button" class="projectOverviewBtn" title="查看项目决策总览">总览</button>
+            <button id="selectionHistoryBtn" type="button" title="查看本树的选文讨论与文字建议">讨论历史</button>
+            <button id="treeReadingBtn" type="button" title="连贯阅读整体设计思路">讲解</button>
             <button id="focusLensOpenBtn" type="button" class="focusLensToolbarBtn" title="对选中节点打开焦点透镜" aria-pressed="false"><span class="focusLensToolbarLabel">透镜</span></button>
             <button id="fitViewBtn" type="button" class="topbarIconBtn" title="适应画布" aria-label="适应画布"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></svg></button>
           </div>
@@ -68,6 +70,7 @@
               </section>
               <section class="topbarMenuSection" aria-labelledby="topbarSettingsHeading">
                 <h2 id="topbarSettingsHeading">设置与维护</h2>
+                <label class="toolbarEdgeOpacity" for="zoomSensitivity"><span>画布缩放灵敏度 <output id="zoomSensitivityValue">150%</output></span><input id="zoomSensitivity" type="range" min="50" max="300" step="10" value="150"></label>
                 <button id="apiConnectionsBtn" type="button" title="配置节点执行、一起想和知识库的 API">API 配置<span aria-hidden="true">↗</span></button>
                 <button id="remoteSshBtn" type="button" title="本机操作界面，在服务器读写代码和运行命令">SSH 远程工作区<span aria-hidden="true">↗</span></button>
                 <button id="chainAutoAdvanceBtn" type="button" class="chainAutoAdvanceBtn" title="Next 节点完成后自动沿执行链推进" aria-pressed="false">自动推进</button>
@@ -164,7 +167,8 @@
               <nav id="workspaceBanner" class="workspaceNavigation" aria-label="主树与子树切换" aria-busy="false">
                 <span id="workspaceSwitchStatus" role="status" hidden></span>
                 <button type="button" id="workspaceBannerEnterBtn" class="workspaceNavButton" hidden>去到子树 →</button>
-                <button type="button" id="workspaceBannerExitBtn" class="workspaceNavButton" hidden>← 返回主树</button>
+                <button type="button" id="workspaceBannerExitBtn" class="workspaceNavButton" hidden>← 返回上一层</button>
+                <span id="workspaceTopic" class="workspaceTopic" hidden></span>
               </nav>
             </div>
             <span class="graphPaneStatusRow">
@@ -185,7 +189,9 @@
               <span id="saveState">已加载</span>
               <span class="graphExportBtns">
                 <a id="workspaceBannerOpenBtn" class="graphExportBtn" target="_blank" rel="noopener" title="在独立窗口打开当前子树" aria-label="在独立窗口打开当前子树" hidden>↗</a>
-                <button type="button" id="exportTreeSvgBtn" class="graphExportBtn" title="导出关系图 SVG（自动撑高+树形排版，样式与界面一致）" aria-label="导出关系图 SVG">⤓</button>
+            <button type="button" id="exportTreeSvgBtn" class="graphExportBtn" title="导出 SVG：完整字段，可选择展开子树" aria-label="导出关系图 SVG">SVG</button>
+                <button type="button" id="exportTreeHtmlBtn" class="graphExportBtn" title="导出交互 HTML：沿用 IDE 界面，离线浏览子树、折叠和焦点透镜" aria-label="导出交互 HTML">HTML</button>
+                <button type="button" id="exportRequirementsBtn" class="graphExportBtn" aria-label="需求导出">需求导出</button>
                 <button type="button" id="exportFlowSvgBtn" class="graphExportBtn" title="导出执行流程脚本为 SVG 矢量图" aria-label="导出执行流程 SVG">⤓</button>
               </span>
             </span>
@@ -230,6 +236,7 @@
                   <button id="directRunPrevBtn" type="button" title="上一个节点对话" aria-label="上一个节点对话">←</button>
                   <select id="directRunConversationSelect" aria-label="切换节点对话"></select>
                   <button id="directRunNextBtn" type="button" title="下一个节点对话" aria-label="下一个节点对话">→</button>
+                  <button id="directRunAgentHistory" class="directRunTextBtn" type="button" data-agent-history title="查看这棵树保留的子 Agent，继续之前的工作">历史 Agent</button>
                   <button id="directRunExportBtn" class="directRunTextBtn" type="button" title="将对话全文导出到桌面" disabled>导出</button>
                   <button id="directRunDeleteBtn" class="directRunDeleteBtn" type="button" title="删除当前节点对话，不删除节点" disabled>删除</button>
                   <button id="directRunExpandBtn" type="button" title="放大对话框">⛶</button>
@@ -238,24 +245,30 @@
               </header>
               <section class="directRunProgressPanel" aria-label="本轮执行状态">
                 <div id="directRunProgress" class="directRunProgress" role="status" aria-live="polite">等待执行</div>
-                <div id="directRunError" class="directRunError" role="alert" hidden></div>
+                <details id="directRunErrorDetails" class="directRunErrorDetails" hidden>
+                  <summary id="directRunErrorSummary">查看失败原因</summary>
+                  <div id="directRunError" class="directRunError" role="alert"></div>
+                </details>
               </section>
               <div id="directRunTranscript" class="directRunTranscript" aria-live="polite"></div>
+              <section id="directRunQueue" class="chatQueue" aria-label="节点待发消息" hidden></section>
               <form id="directRunComposer" class="directRunComposer">
                 <div id="directRunEditHint" class="directRunEditHint" hidden>编辑重发将替换此消息之后的对话（原记录会备份），不会回滚文件。<button id="directRunCancelEditBtn" type="button">取消编辑</button></div>
                 <div id="directRunActionStatus" class="directRunEditHint" role="status" hidden></div>
                 <div id="directRunAttachments" class="directRunAttachments" aria-live="polite"></div>
-                <textarea id="directRunMessageInput" rows="3" placeholder="继续和当前节点对话，补充信息或要求下一步…"></textarea>
+                <textarea id="directRunMessageInput" class="directRunMessageInput" rows="3" placeholder="继续和当前节点对话，补充信息或要求下一步…"></textarea>
                 <div class="directRunComposerFooter">
-                  <button id="directRunAttachBtn" type="button" title="添加图片或文档；也可拖入或粘贴图片">＋ 附件</button>
-                  <button id="directRunMaterialsBtn" type="button">节点资料</button>
-                  <label><input id="directRunUseMaterials" type="checkbox" checked>使用节点勾选资料</label>
+                  <div class="directRunComposerTools">
+                    <button id="directRunAttachBtn" type="button" title="添加图片或文档；也可拖入或粘贴图片">＋ 附件</button>
+                    <button id="directRunMaterialsBtn" type="button">节点资料</button>
+                    <label><input id="directRunUseMaterials" type="checkbox" checked>使用节点勾选资料</label>
+                  </div>
                   <input id="directRunFileInput" type="file" hidden multiple accept=".png,.jpg,.jpeg,.webp,.pdf,.docx,.doc,.rtf,.txt,.md,.csv,.json,.yaml,.yml,.log,.js,.ts,.py,.go,.html,.css,.xml">
-                  <span id="directRunConversationMeta">同一节点会话会保留上下文</span>
-                  <button id="directRunStopBtn" type="button" hidden>停止</button>
-                  <button id="directRunSendBtn" type="submit">发送</button>
+                  <div class="directRunComposerActions">
+                    <button id="directRunStopBtn" type="button" hidden>停止</button>
+                    <button id="directRunSendBtn" type="submit">发送</button>
+                  </div>
                 </div>
-                <small class="directRunAttachmentHelp">可拖入图片、PDF、Word 或文本，也可粘贴图片 · 单个文件最多 20 MiB · 文档全文送入上下文，不截断</small>
               </form>
             </div>
           </dialog>
@@ -351,6 +364,7 @@
     <dialog id="codexParallelDialog" class="codexParallelDialog" aria-label="并行运行">
       <div class="codexParallelHeader">
         <strong>并行运行进度</strong>
+        <button type="button" id="parallelOpenSourceTree" hidden>查看成果树</button>
         <button type="button" id="parallelOpenTree" hidden>查看分支树</button>
         <button type="button" id="codexParallelClose" title="关闭">×</button>
       </div>
@@ -366,6 +380,11 @@
           <button type="button" id="codexParallelResume" title="保留已完成分支，只继续失败和被依赖阻塞的任务" hidden>继续未完成</button>
           <button type="button" id="codexParallelRegenerate" title="按本轮目标重新规划并自动执行">重新规划</button>
         </div>
+        <div id="codexParallelEvidenceControls" hidden>
+          <button type="button" id="codexParallelEvidenceReview" title="选择一份已核对、无凭据的同版本证据清单（JSON）">按证据复验</button>
+          <input type="file" id="codexParallelEvidenceFile" accept=".json,application/json" hidden>
+          <span id="codexParallelEvidenceResult" role="status"></span>
+        </div>
         <section id="codexParallelGoalReview" class="codexParallelGoalReview" hidden>
           <div>
             <span id="codexParallelGoalLabel">本轮目标</span>
@@ -374,6 +393,7 @@
           <div>
             <span id="codexParallelGoalStatus"></span>
             <p id="codexParallelGoalResult"></p>
+            <p id="codexParallelDeliveryTarget" class="codexParallelDeliveryTarget" hidden></p>
           </div>
         </section>
         <div id="codexParallelPlanTools" class="codexParallelPlanTools" hidden>
@@ -395,21 +415,31 @@
       </div>
     </dialog>
     <dialog id="parallelAgentDialog" class="parallelAgentDialog" aria-labelledby="parallelAgentHeading">
-      <header class="parallelAgentHeader"><div><strong id="parallelAgentHeading">Agent 工作台</strong><span id="parallelAgentSummary"></span></div><button id="parallelAgentClose" type="button" aria-label="关闭 Agent 工作台">×</button></header>
+      <header class="parallelAgentHeader"><div><strong id="parallelAgentHeading">Agent</strong><span id="parallelAgentSummary"></span></div><div class="parallelAgentHeaderActions"><button id="parallelAgentDelivery" type="button">成果</button><button id="parallelAgentViewConversation" type="button" aria-pressed="false">记录</button><button type="button" data-agent-history aria-label="历史 Agent" title="历史 Agent">↶</button><button id="parallelAgentClose" type="button" aria-label="关闭 Agent 工作台">×</button></div></header>
       <div class="parallelAgentWorkspace">
         <nav id="parallelAgentList" aria-label="选择 Agent"></nav>
         <section class="parallelAgentDetail" aria-label="当前 Agent">
-          <div class="parallelAgentIdentity"><strong id="parallelAgentTitle">Agent</strong><div id="parallelAgentActivity" role="status"></div></div>
+          <h2 id="parallelAgentTitle">Agent</h2>
           <div id="parallelAgentContent" class="parallelAgentContent">
-            <details><summary>完整任务说明</summary><div id="parallelAgentTask"></div></details>
-            <p id="parallelAgentError" role="alert" hidden></p>
-            <div id="parallelAgentOutput" class="directRunMarkdown"></div>
-            <section id="parallelAgentMessages" aria-label="用户指导与分支通信"></section>
+            <section id="parallelAgentOverview" aria-label="任务实况">
+              <div class="parallelAgentLive"><span id="parallelAgentGraphic" aria-hidden="true"></span><div><h3 id="parallelAgentNowTitle" role="status">读取中</h3></div></div>
+              <p id="parallelAgentBrief" aria-label="工作进展总结"></p><button id="parallelAgentSummaryRetry" type="button" hidden>重新总结</button>
+            </section>
+            <section id="parallelAgentProblem" class="parallelAgentProblem" hidden><p id="parallelAgentError" role="alert" hidden></p><button id="parallelAgentProblemDetail" type="button">查看原因</button></section>
+            <section id="parallelAgentConversation" aria-label="完整记录" hidden>
+              <section class="parallelAgentRecordMeta"><h3>任务</h3><div id="parallelAgentTask"></div><h3>运行数据</h3><div id="parallelAgentActivity"></div></section>
+              <div id="parallelAgentOutput" class="directRunMarkdown"></div>
+              <section id="parallelAgentMessages" aria-label="用户指导与分支通信"></section>
+              <details id="parallelAgentHistory" hidden><summary>以前的记录</summary><div id="parallelAgentHistoryContent"></div></details>
+            </section>
           </div>
+          <section id="parallelAgentQueue" class="chatQueue" aria-label="子 Agent 待发消息" hidden></section>
           <form id="parallelAgentForm">
-            <label for="parallelAgentInput">给当前 Agent 发消息</label>
-            <div class="parallelAgentComposer"><textarea id="parallelAgentInput" rows="3" placeholder="补充要求、纠正方向，或询问当前情况…"></textarea><button id="parallelAgentSend" type="submit" disabled>发送指导</button></div>
-            <small id="parallelAgentHint">其他分支继续正常运行。</small>
+            <label class="parallelAgentInputLabel" for="parallelAgentInput">给当前 Agent 发消息</label>
+            <select id="parallelAgentIntent" aria-label="消息用途"><option value="execute">执行修改</option><option value="consult">只读咨询</option></select>
+            <div class="parallelAgentComposer"><button id="parallelAgentAttach" type="button" aria-label="添加资料" title="添加资料">＋资料</button><input id="parallelAgentFileInput" type="file" multiple hidden><textarea id="parallelAgentInput" rows="1" placeholder="告诉它下一步…"></textarea><button id="parallelAgentSend" type="submit" disabled>发送</button><button id="parallelAgentPause" type="button" disabled>暂停</button></div>
+            <div id="parallelAgentAttachments" class="parallelAgentAttachments" aria-label="待发送资料"></div>
+            <small id="parallelAgentHint" hidden></small>
             <div id="parallelAgentNotice" role="status"></div>
           </form>
         </section>

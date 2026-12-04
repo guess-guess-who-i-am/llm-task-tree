@@ -50,7 +50,8 @@ async function readSharedKitDir() {
   const configPath = path.join(projectRoot, "llm-task-tree", "task-tree.config.json");
   if (!existsSync(configPath)) return "";
   try {
-    return String(JSON.parse((await readFile(configPath, "utf8")).replace(/^\uFEFF/, "")).sharedKitDir || "");
+    const shared=String(JSON.parse((await readFile(configPath, "utf8")).replace(/^\uFEFF/, "")).sharedKitDir || "");
+    return shared?path.resolve(path.dirname(configPath),shared):"";
   } catch {
     return "";
   }

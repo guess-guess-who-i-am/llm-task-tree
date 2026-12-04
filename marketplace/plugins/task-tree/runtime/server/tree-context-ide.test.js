@@ -22,7 +22,7 @@ test('real node IDE starts with a map, supports optional full reads, and persist
     const body = JSON.parse(raw); captured.push(body);
     if (body.tool_choice === 'required' && body.tools?.some(t => t.function.name === 'task_tree_continue_single')) {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ id: 'mode', type: 'function', function: { name: 'task_tree_continue_single', arguments: JSON.stringify({ reason: '定点树回写回归，无独立分支', nextCheckpoint: '读取并保存指定节点' }) } }] } }] })); return;
+      res.end(JSON.stringify({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ id: 'mode', type: 'function', function: { name: 'task_tree_continue_single', arguments: JSON.stringify({ category:'tiny_mechanical',scope:'定点回写一个既有节点字段',evidence:['夹具已给定节点和唯一字段值'],reason: '定点树回写回归，无独立分支', nextCheckpoint: '读取并保存指定节点' }) } }] } }] })); return;
     }
     const content = body.messages.map(message => typeof message.content === 'string' ? message.content : '').join('\n');
     if (content.includes('【功能验收】')) {
@@ -83,10 +83,10 @@ test('real node IDE starts with a map, supports optional full reads, and persist
   assert.deepEqual(run.treeChanges.map(t => [t.treePath,t.changes.map(c => [c.nodeId,c.field,c.before,c.after])]),
     [['subtrees/N1.md',[['N1','CurrentResult','开始之前','本轮实际保存的新结果']]]]);
   assert.match(run.messages.at(-1).content,/主项目：[\s\S]*subtrees\/N1.md[\s\S]*N1 · CurrentResult：开始之前 → 本轮实际保存的新结果/);
-  const fullRead = captured.find(body => body.messages.at(-1)?.name === 'task_tree_read');
+  const fullRead = captured.flatMap(body=>body.messages).find(message=>message.role==='tool'&&message.name==='task_tree_read');
   assert.ok(fullRead, 'the optional full-tree read must reach the model');
-  assert.equal(JSON.parse(fullRead.messages.at(-1).content).markdown, main);
-  assert.match(captured.find(body => body.messages.at(-1)?.name === 'task_tree_subtree').messages.at(-1).content, /ONLY_FULL_SUBTREE/);
+  assert.equal(JSON.parse(fullRead.content).markdown, main);
+  assert.match(captured.flatMap(body=>body.messages).find(message=>message.role==='tool'&&message.name==='task_tree_subtree').content, /ONLY_FULL_SUBTREE/);
   const directory = path.join(cwd, '.task-tree-maintenance/tree-summaries');
   const saved = JSON.parse(await readFile(path.join(directory, (await readdir(directory))[0]), 'utf8'));
   assert.equal(saved.nodes.find(n => n.id === 'N1').fields.CurrentResult, '本轮实际保存的新结果');

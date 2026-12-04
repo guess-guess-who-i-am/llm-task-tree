@@ -1,6 +1,62 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { executionProgress, recordRunDuration, readableExecutionError, recordCompactionProgress, recordIntegrationProgress } from './execution-progress.js';
+import { executionProgress, recordRunDuration, readableExecutionError, recordCompactionProgress, recordIntegrationProgress, recordParallelExecutionPhase, recordWorkerIntegrationPhase } from './execution-progress.js';
+
+test('integration phases retain elapsed time without changing scheduler or acceptance status',()=>{
+  const job={status:'running',workerCompleted:true,acceptanceStatus:'pending'};
+  recordWorkerIntegrationPhase(job,'integrating','准备整合',1000);
+  recordWorkerIntegrationPhase(job,'merging','两个冲突',3000);
+  recordWorkerIntegrationPhase(job,'merging','一个冲突',6000);
+  assert.equal(job.integrationPhase.startedAt,new Date(3000).toISOString());
+  recordWorkerIntegrationPhase(job,'completed','已整合，等待验收',8000);
+  assert.deepEqual(job.integrationPhase.durationsMs,{integrating:2000,merging:5000});
+  assert.equal(job.status,'running');assert.equal(job.acceptanceStatus,'pending');
+});
+
+test('delegation preparation and its failure are not presented as running parallel workers',()=>{
+  const run={status:'running',phase:'model',executionMode:'single',parallel:{jobs:[]}};
+  recordParallelExecutionPhase(run,{status:'preparing',phase:'checkpoint',message:'保存已有成果后拆分剩余工作'});
+  assert.equal(run.phase,'delegating');assert.equal(run.executionMode,'single');
+  assert.match(executionProgress(run).label,/子任务尚未启动/);
+  recordParallelExecutionPhase(run,{status:'failed',event:'delegation_preparation_failed',message:'存储失败，成果保留'});
+  assert.equal(run.phase,'delegation-failed');assert.equal(run.status,'running');
+  assert.match(executionProgress(run).label,/分工准备失败/);
+  recordParallelExecutionPhase(run,{id:'actual',status:'running',jobs:[{taskId:'a'},{taskId:'b'}]});
+  assert.equal(run.executionMode,'parallel');assert.equal(run.phase,'parallel');
+});
+
+test('parallel handback displays execution repair through worker notifications until fresh review',()=>{
+  const run={status:'running',phase:'checking',output:'原成果',reviewActivity:{message:'验收调用 read_file'},parallel:{coordination:{phase:'repairing'}}};
+  recordParallelExecutionPhase(run,{status:'checking',event:'review_repair_started',detail:{taskIds:['a','b']}});
+  assert.equal(run.phase,'repairing');assert.match(run.reviewActivity.message,/退回.*执行阶段/);
+  recordParallelExecutionPhase(run,{event:'review_repair_progress',detail:{taskId:'a',notification:{method:'tool/started',params:{toolName:'exec_commands'}}}});
+  assert.equal(run.phase,'repairing');assert.match(run.reviewActivity.message,/执行阶段修复.*exec_commands/);
+  recordParallelExecutionPhase(run,{notification:{method:'model/request-started'},taskId:'a'});
+  assert.equal(run.phase,'repairing');
+  recordParallelExecutionPhase(run,{event:'final_review_phase',detail:{phase:'checking',message:'执行阶段修复已保存，重新只读验收。'}});
+  assert.equal(run.phase,'checking');assert.match(run.reviewActivity.message,/重新只读验收/);
+  recordParallelExecutionPhase(run,{status:'checking',event:'final_review_progress',detail:{notification:{method:'tool/started'}}});
+  assert.equal(run.phase,'checking');assert.equal(run.output,'原成果');assert.equal(run.status,'running');
+});
+
+test('live branch evidence overrides stale delegation checkpoint activity',()=>{
+  const run={status:'running',phase:'delegating',delegationActivity:{status:'preparing'},parallel:{id:'started',status:'running',jobs:[{taskId:'a',status:'running'},{taskId:'b',status:'queued'}]}};
+  const progress=executionProgress(run);
+  assert.equal(progress.phase,'parallel');assert.match(progress.label,/正在执行拆分任务/);
+  assert.doesNotMatch(progress.label,/尚未启动/);
+  run.phase='checking';assert.match(executionProgress(run).label,/最终验收/,'review phase remains authoritative');
+  run.updatedAt='2000-01-01T00:00:00Z';
+  recordParallelExecutionPhase(run,{taskId:'a',notification:{method:'tool/completed'}});
+  assert.ok(Date.parse(run.updatedAt)>Date.parse('2000-01-01T00:00:00Z'),'child activity refreshes the parent last-activity timestamp');
+});
+
+test('direct handback notifications describe execution repair rather than reviewer tool calls',()=>{
+  const run={status:'running',phase:'repairing',output:'保留答案'};
+  recordIntegrationProgress(run,{method:'tool/started',params:{toolName:'exec_commands'}});
+  assert.match(run.reviewActivity.message,/执行阶段修复.*exec_commands/);
+  assert.doesNotMatch(run.reviewActivity.message,/验收调用/);
+  assert.equal(run.output,'保留答案');assert.equal(run.phase,'repairing');
+});
 
 test('review continuation exposes receipt repair and retains round diagnostics, not private model content',()=>{
   const run={status:'running',phase:'checking',output:'执行者产物'};
@@ -79,6 +135,25 @@ test('parallel progress exposes failed and blocked branches instead of counting 
     {status:'completed'},{status:'completed'},{status:'failed'},{status:'blocked'},{status:'running'}
   ]}});
   assert.match(progress.label,/2\/5 完成，1 失败，1 阻塞，1 进行中/);
+});
+
+test('all delivery-waiting branches are shown as waiting while task wall time remains explicit',()=>{
+  const now=Date.now();
+  const progress=executionProgress({status:'running',phase:'parallel',createdAt:new Date(now-60000).toISOString(),parallel:{jobs:[
+    {status:'running',deliveryActivity:{status:'waiting'}},
+    {status:'running',deliveryActivity:{status:'waiting'}}
+  ]}},[],now);
+  assert.match(progress.label,/等待用户补充或交付条件变化/);
+  assert.match(progress.label,/0 进行中，2 等待/);
+  assert.equal(progress.waitingBranches,2);
+  assert.equal(progress.elapsedMs,60000,'elapsed remains total wall-clock time, not active model time');
+});
+
+test('handed-off coordinators never enter the business delivery denominator',()=>{
+  const progress=executionProgress({status:'running',phase:'parallel',createdAt:new Date().toISOString(),parallel:{jobs:[
+    {taskId:'parent',status:'delegated',splitChildren:['a','b']},{taskId:'a',status:'completed'},{taskId:'b',status:'running'}
+  ]}});
+  assert.match(progress.label,/1\/2 完成/);assert.match(progress.label,/1 已交棒/);
 });
 
 test('integration, independent check and repair remain visible running phases', () => {
@@ -174,4 +249,15 @@ test('recovery is a running phase; exhausted retries are explicit and terminal',
   assert.match(executionProgress({...run,retryAt:now+120000},[],now).label,/120 秒后再次请求/);
   assert.match(executionProgress({...run,retryAt:now+120000},[],now+30000).label,/90 秒后再次请求/);
   assert.match(readableExecutionError('DeepSeek HTTP 502（已重试 2 次）: <html>'),/已自动重试 2 次，仍失败/);
+});
+
+
+test('resumed run elapsed excludes days between turns but includes final review',()=>{
+  const run={id:'resumed',treeId:'method',nodeId:'ROOT',status:'failed',phase:'tool',
+    createdAt:new Date(1000).toISOString(),updatedAt:new Date(300067344).toISOString(),
+    timing:{startedAt:new Date(300000000).toISOString(),totalMs:65000}};
+  assert.equal(executionProgress(run,[],400000000).elapsedMs,67344);
+  assert.equal(executionProgress({...run,status:'running'},[],300020000).elapsedMs,20000);
+  const samples=[];recordRunDuration(samples,{...run,status:'completed'});
+  assert.equal(samples[0].totalMs,67344,'review and saving remain included');
 });

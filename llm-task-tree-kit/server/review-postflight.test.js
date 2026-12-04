@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,readFile,copyFile,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,copyFile,rm,access} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
@@ -26,9 +26,9 @@ async function fixture(t) {
   return root;
 }
 
-for(const verdict of ['pass','failed'])test(`real Stop records ${verdict} after review repair with one model request`,async t=>{
+for(const verdict of ['pass','failed','blocked'])test(`real Stop preserves ${verdict} without step records or extra model requests`,async t=>{
   const root=await fixture(t),requests=[];
-  const review={verdict,reason:verdict==='pass'?'修复与测试通过':'修复后断言失败',evidence:['实际断言结果'],...(verdict==='failed'?{rootCause:'接口值仍错误'}:{})};
+  const review={verdict,reason:verdict==='pass'?'修复与测试通过':verdict==='blocked'?'外部服务离线，待恢复后核验':'修复后断言失败',evidence:['实际断言结果'],...(verdict==='failed'?{rootCause:'接口值仍错误',issues:[{id:'value',problem:'接口值仍错误'}]}:{})};
   t.mock.method(globalThis,'fetch',async(_url,init)=>{
     requests.push(JSON.parse(init.body));
     // A real on-disk repair, after UserPromptSubmit recorded the baseline.
@@ -42,17 +42,14 @@ for(const verdict of ['pass','failed'])test(`real Stop records ${verdict} after 
   assert.equal(result.status,'completed',result.error?.message);
   assert.equal(JSON.parse(result.structuredOutput).verdict,verdict,'failed verdict must remain failed for the applying consumer');
   assert.equal(requests.length,1,'no acknowledgement, retry or extra checker LLM call');
-  const status=JSON.parse(await readFile(path.join(root,'.task-tree-maintenance/latest/status.json'),'utf8'));
-  assert.equal(status.ok,true,JSON.stringify(status.issues));
-  assert.ok(status.repairs.some(r=>r.code==='STEP_EVIDENCE_CREATED'));
-  const step=JSON.parse(await readFile(path.join(root,'scripts/steps/N1/latest/step.json'),'utf8'));
-  assert.deepEqual(step.substeps.at(-1).completionReview,review);
-  assert.equal(step.substeps.at(-1).outputs[0].path,'result.js');
+  await access(path.join(root,'.task-tree-maintenance/latest/status.json'));
+  await assert.rejects(access(path.join(root,'scripts/steps')),{code:'ENOENT'});
+  assert.ok(result.timing.hooks.flatMap(h=>h.reports).every(r=>r.ok&&!r.skipped));
 });
 
-for(const verdict of ['pass','failed'])test(`real Stop accepts document-only correction with tree consistency and preserves ${verdict} in one request`,async t=>{
+for(const verdict of ['pass','failed','blocked'])test(`real Stop accepts document-only correction with tree consistency and preserves ${verdict} in one request`,async t=>{
   const root=await fixture(t);let requests=0;
-  const review={verdict,reason:'已修正文献获取方式',evidence:['PDF已存在且方案引用一致'],treeState:{status:'consistent',reason:'N1已记录交付物与缺口，此次勘误不改变任务进度'}};
+  const review={verdict,reason:verdict==='blocked'?'必要外部来源离线，待恢复后续接':'已修正文献获取方式',evidence:['PDF已存在且方案引用一致'],...(verdict==='failed'?{issues:[{id:'reference',problem:'必要来源结论与原文不符'}]}:{}),treeState:{status:'consistent',reason:'N1已记录交付物与缺口，此次勘误不改变任务进度'}};
   t.mock.method(globalThis,'fetch',async()=>{
     requests++;
     await mkdir(path.join(root,'knowledge-base'),{recursive:true});
@@ -66,11 +63,11 @@ for(const verdict of ['pass','failed'])test(`real Stop accepts document-only cor
   assert.equal(JSON.parse(result.structuredOutput).verdict,verdict);
   assert.equal(requests,1,'no extra confirmation or reviewer');
   assert.equal(await readFile(path.join(root,'task-tree.md'),'utf8'),tree);
-  const status=JSON.parse(await readFile(path.join(root,'.task-tree-maintenance/latest/status.json'),'utf8'));
-  assert.equal(status.ok,true,JSON.stringify(status.issues));
+  await access(path.join(root,'.task-tree-maintenance/latest/status.json'));
+  await assert.rejects(access(path.join(root,'scripts/steps')),{code:'ENOENT'});
 });
 
-test('real reviewer Stop remains blocked on repeated unresolved maintenance instead of silently passing',async t=>{
+test('real reviewer Stop needs no activity diary and preserves the business verdict',async t=>{
   const root=await fixture(t);
   const runtime=await createAgentRuntime({cwd:root,homeDir:root,codexHome:path.join(root,'absent-home'),treeBridgeFactory:async()=>({tools:[],instructions:'',close:async()=>{}})});
   try{
@@ -79,37 +76,32 @@ test('real reviewer Stop remains blocked on repeated unresolved maintenance inst
     await writeFile(path.join(root,'result.js'),'export const value=42;');
     for(const stop_hook_active of [false,true]){
       const stop=await runtime.hooks('Stop',{...input,stop_hook_active});
-      assert.equal(stop.blocked,true,'second attempt must not waive tree maintenance');
-      assert.equal(stop.maintenanceOnly,true);
+      assert.equal(stop.blocked,false,'routine maintenance must not buy another model turn');
+      if(!stop_hook_active)assert.doesNotMatch(stop.context,/TREE_NOT_UPDATED/);
     }
   }finally{await runtime.close();}
 });
 
-test('legacy final verdict receives real maintenance feedback and continues without rerunning verification',async t=>{
-  const root=await fixture(t);let requests=0,repairs=0;
+test('review without tree mutation preserves the successful verdict in one model request',async t=>{
+  const root=await fixture(t);let requests=0;
   const review={verdict:'pass',reason:'真实验证已通过',evidence:['返回42已断言']};
-  t.mock.method(globalThis,'fetch',async(_url,init)=>{
+  t.mock.method(globalThis,'fetch',async()=>{
     requests++;
-    if(requests===1){
-      await writeFile(path.join(root,'result.js'),'export const value=42;\n');
-    }else{
-      assert.match(JSON.parse(init.body).messages.at(-1).content,/只补齐.*维护/);
-    }
-    assert.ok(requests<=2,'must not add another checker or repeat artifact work');
-    const args=requests===1?review:{...review,treeState:{status:'consistent',reason:'N1已有结论与实际一致，修改只纠正文档事实'}};
-    return new Response(JSON.stringify({choices:[{message:{tool_calls:[{id:'submit',type:'function',function:{name:'completion_review_submit',arguments:JSON.stringify(args)}}]},finish_reason:'tool_calls'}]}),{headers:{'content-type':'application/json'}});
+    await writeFile(path.join(root,'result.js'),'export const value=42;\n');
+    return new Response(JSON.stringify({choices:[{message:{tool_calls:[{id:'submit',type:'function',function:{name:'completion_review_submit',arguments:JSON.stringify(review)}}]},finish_reason:'tool_calls'}]}),{headers:{'content-type':'application/json'}});
   });
   const result=await startDeepSeekTurn({cwd:root,prompt:'最后核对',completionReview:true,stopHookPolicy:'fail',waitForCompletion:true,
     environment:{TASK_TREE_GLOBAL_ENV_FILE:path.join(root,'absent.env'),MODEL_AGENT_MAIN_BASE_URL:'https://fixture.invalid',MODEL_AGENT_MAIN_API_KEY:'fixture',MODEL_AGENT_MAIN_MODEL:'fixture',TASK_TREE_CONTEXT_NODE_ID:'N1'},
     runtimeFactory:args=>createAgentRuntime({...args,homeDir:root,codexHome:path.join(root,'absent-home'),treeBridgeFactory:async()=>({tools:[],instructions:'',close:async()=>{}})})});
-  assert.equal(result.status,'completed',result.error?.message);assert.equal(requests,2);
-  const status=JSON.parse(await readFile(path.join(root,'.task-tree-maintenance/latest/status.json'),'utf8'));
-  assert.equal(status.ok,true,JSON.stringify(status.issues));
-  assert.deepEqual(status.substantiveFiles,['result.js'],'backups must not count as new work');
+  assert.equal(result.status,'completed',result.error?.message);assert.equal(requests,1);
+  assert.equal(JSON.parse(result.structuredOutput).verdict,'pass');
+  await access(path.join(root,'.task-tree-maintenance/latest/status.json'));
+  await assert.rejects(access(path.join(root,'scripts/steps')),{code:'ENOENT'});
   assert.equal(await readFile(path.join(root,'task-tree.md'),'utf8'),tree);
+  assert.equal(await readFile(path.join(root,'result.js'),'utf8'),'export const value=42;\n');
 });
 
-test('real Stop retains ordinary engineering obligations without a host review verdict',async t=>{
+test('real Stop does not request ordinary bookkeeping',async t=>{
   const root=await fixture(t);
   const runtime=await createAgentRuntime({cwd:root,homeDir:root,codexHome:path.join(root,'absent-home'),treeBridgeFactory:async()=>({tools:[],instructions:'',close:async()=>{}})});
   try {
@@ -117,8 +109,9 @@ test('real Stop retains ordinary engineering obligations without a host review v
     await runtime.hooks('UserPromptSubmit',input);
     await writeFile(path.join(root,'result.js'),'export const value=42;');
     const stop=await runtime.hooks('Stop',input);
-    assert.equal(stop.blocked,true);
-    assert.match(stop.context,/STEP_EVIDENCE_MISSING/);
+    assert.equal(stop.blocked,false);
+    assert.doesNotMatch(stop.context,/TREE_NOT_UPDATED/);
+    assert.doesNotMatch(stop.context,/STEP_EVIDENCE_MISSING|FLOW_DRIFT/);
   } finally {await runtime.close();}
 });
 
@@ -141,8 +134,7 @@ test('reviewing another registered tree uses its node, not the global active tre
     const status=JSON.parse(await readFile(path.join(root,'.task-tree-maintenance/latest/status.json'),'utf8'));
     assert.equal(status.activeTree.id,'work');
     assert.equal(await readFile(path.join(root,'task-tree.md'),'utf8'),tree);
-    const step=JSON.parse(await readFile(path.join(root,'scripts/steps/N9/latest/step.json'),'utf8'));
-    assert.equal(step.nodeId,'N9');
+    await assert.rejects(access(path.join(root,'scripts/steps')),{code:'ENOENT'});
   }finally{await runtime.close();}
 });
 
@@ -174,13 +166,11 @@ for(const updateTree of [true,false])test(`real checker repair and evidence reac
   assert.equal(receipt.status,'completed');
   assert.equal(checks,1);assert.equal(requests,1);
   assert.equal(await readFile(path.join(root,'result.js'),'utf8'),'export const value=42;\n');
-  const step=JSON.parse(await readFile(path.join(root,'scripts/steps/N1/latest/step.json'),'utf8'));
-  assert.equal(step.substeps.at(-1).completionReview.verdict,'pass');
-  assert.match(await readFile(path.join(root,'scripts/steps/N1/latest/report.zh.md'),'utf8'),/修复并验证返回42/);
+  await assert.rejects(access(path.join(root,'scripts/steps')),{code:'ENOENT'});
   if(!updateTree)assert.equal(await readFile(path.join(root,'task-tree.md'),'utf8'),tree);
 });
 
-test('six isolated final reviewers save their own receipts concurrently without cross-node pollution',async t=>{
+test('six isolated final reviewers finish without generating step records or cross-node pollution',async t=>{
   const roots=await Promise.all(Array.from({length:6},()=>fixture(t)));
   await Promise.all(roots.map(async(root,index)=>{
     const runtime=await createAgentRuntime({cwd:root,homeDir:root,codexHome:path.join(root,'absent-home'),treeBridgeFactory:async()=>({tools:[],instructions:'',close:async()=>{}})});
@@ -192,9 +182,25 @@ test('six isolated final reviewers save their own receipts concurrently without 
       const review={verdict:'pass',reason:`独立节点${index}完成`,evidence:[`实际结果${index}`],...(index%2?{treeState:{status:'consistent',reason:'当前结论与缺口准确'}}:{})};
       const stop=await runtime.hooks('Stop',{...input,completion_review:review});
       assert.equal(stop.blocked,false,stop.context);
-      const step=JSON.parse(await readFile(path.join(root,'scripts/steps/N1/latest/step.json'),'utf8'));
-      assert.deepEqual(step.substeps.at(-1).completionReview,review);
-      assert.deepEqual(step.substeps.at(-1).outputs,[{path:`result-${index}.js`}]);
+      const status=JSON.parse(await readFile(path.join(root,'.task-tree-maintenance/latest/status.json'),'utf8'));
+      assert.equal(status.ok,true,JSON.stringify(status.issues));
+      assert.deepEqual(status.substantiveFiles,[]);assert.equal(status.observationScope,'execution-tree');
+      await assert.rejects(access(path.join(root,'scripts/steps')),{code:'ENOENT'});
     }finally{await runtime.close();}
   }));
+});
+
+test('real worker lifecycle accepts host-owned reporting without changing its tree',async t=>{
+ const root=await fixture(t);let requests=0;
+ t.mock.method(globalThis,'fetch',async()=>{
+  requests++;await writeFile(path.join(root,'result.js'),'export const value=42;\n');
+  return new Response(JSON.stringify({choices:[{message:{content:'实际产物已保存'},finish_reason:'stop'}]}),{headers:{'content-type':'application/json'}});
+ });
+ const result=await startDeepSeekTurn({cwd:root,prompt:'交付result.js',stopHookPolicy:'fail',waitForCompletion:true,
+  environment:{TASK_TREE_GLOBAL_ENV_FILE:path.join(root,'absent.env'),MODEL_AGENT_MAIN_BASE_URL:'https://fixture.invalid',MODEL_AGENT_MAIN_API_KEY:'fixture',MODEL_AGENT_MAIN_MODEL:'fixture',TASK_TREE_CONTEXT_NODE_ID:'N1',TASK_TREE_CONTEXT_TREE_FILE:'task-tree.md',TASK_TREE_MAINTENANCE_OWNER:'host'},
+  runtimeFactory:args=>createAgentRuntime({...args,homeDir:root,codexHome:path.join(root,'absent-home'),treeBridgeFactory:async()=>({tools:[],instructions:'',close:async()=>{}})})});
+ assert.equal(result.status,'completed',result.error?.message);assert.equal(requests,1);
+ assert.equal(await readFile(path.join(root,'task-tree.md'),'utf8'),tree);
+ const status=JSON.parse(await readFile(path.join(root,'.task-tree-maintenance/latest/status.json'),'utf8'));
+ assert.equal(status.ok,true,JSON.stringify(status.issues));assert.deepEqual(status.substantiveFiles,[]);assert.equal(status.observationScope,'execution-tree');
 });

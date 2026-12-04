@@ -10,13 +10,70 @@ test('warm worker identity follows actual executable revision rather than a manu
   const digest=createHash('sha256').update(`${home}:runtime:${revision}`).digest('hex').slice(0,20);
   assert.ok(sharedAgentSocket(home).includes(digest),'updated clients must not silently reuse an older loaded runtime');
 });
+
+test('shared worker exits after its last client closes instead of becoming an orphan', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'shared-worker-idle-'));
+  const socketPath = path.join(root, 'worker.sock');
+  const previousGrace = process.env.TASK_TREE_WORKER_IDLE_GRACE_MS;
+  process.env.TASK_TREE_WORKER_IDLE_GRACE_MS = '250';
+  let runtime;
+  t.after(async () => {
+    if (previousGrace === undefined) delete process.env.TASK_TREE_WORKER_IDLE_GRACE_MS;
+    else process.env.TASK_TREE_WORKER_IDLE_GRACE_MS = previousGrace;
+    await runtime?.close().catch(() => {});
+    if (runtime?.worker?.pid) try { process.kill(runtime.worker.pid, 'SIGTERM'); } catch {}
+    await rm(root, { recursive: true, force: true });
+  });
+  runtime = await createSharedAgentRuntime({ cwd: root, socketPath });
+  const pid = runtime.worker.pid;
+  await runtime.close();
+  for (let i = 0; i < 80; i++) {
+    try { process.kill(pid, 0); } catch (error) {
+      if (error.code === 'ESRCH') return;
+      throw error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.fail(`worker ${pid} remained alive after its last client closed`);
+});
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createSharedAgentRuntime } from './shared-agent-worker.js';
 import { randomUUID } from 'node:crypto';
 import net from 'node:net';
+import {spawn} from 'node:child_process';
 import { historySnapshot } from './history-retrieval.js';
+
+test('a broker whose startup caller disappears exits even before its first client connects',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'shared-worker-unclaimed-'));
+  const child=spawn(process.execPath,[path.join(import.meta.dirname,'shared-agent-worker.js'),'--serve',path.join(root,'worker.sock')],{
+    stdio:'ignore',env:{...process.env,TASK_TREE_WORKER_IDLE_GRACE_MS:'250'}
+  });
+  t.after(async()=>{if(child.exitCode===null)child.kill('SIGTERM');await rm(root,{recursive:true,force:true});});
+  const exited=new Promise(resolve=>child.once('exit',(code,signal)=>resolve({code,signal})));
+  let timer;
+  const outcome=await Promise.race([exited,new Promise(resolve=>{timer=setTimeout(()=>resolve('still-running'),2000);})]);
+  clearTimeout(timer);
+  assert.notEqual(outcome,'still-running','an unclaimed worker must not remain resident forever');
+  assert.equal(outcome.code,0);
+});
+
+test('yielded command sessions cross shared RPC but cannot be stopped by a sibling Agent',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'shared-command-session-'));
+  const socketPath=path.join(root,'worker.sock');let runtimes=[];
+  t.after(async()=>{await Promise.all(runtimes.map(r=>r.close()));if(runtimes[0])try{process.kill(runtimes[0].worker.pid,'SIGTERM');}catch{}await rm(root,{recursive:true,force:true});});
+  runtimes=await Promise.all([0,1].map(()=>createSharedAgentRuntime({cwd:root,homeDir:root,codexHome:path.join(root,'home'),socketPath})));
+  const first=await runtimes[0].call('exec_command',{command:`"${process.execPath}" -e 'console.log("alive");for(;;){}'`,yieldMs:100});
+  assert.equal(first.running,true);
+  assert.equal((await runtimes[0].pendingCommands())[0].sessionId,first.sessionId);
+  assert.deepEqual(await runtimes[1].pendingCommands(),[]);
+  await assert.rejects(runtimes[1].call('command_session',{sessionId:first.sessionId,action:'stop'}),/session|会话/);
+  const stop=await runtimes[0].call('command_session',{sessionId:first.sessionId,action:'stop'});
+  assert.equal(stop.cancelled,true);assert.equal(stop.running,false);
+  assert.deepEqual(await runtimes[0].pendingCommands(),[]);
+  assert.equal((await runtimes[1].call('exec_command',{command:'echo sibling-alive'})).ok,true);
+});
 
 test('concurrent worker sessions resolve relative skills and keep caller command paths with bundled rg',async t=>{
   const root=await mkdtemp(path.join(os.tmpdir(),'shared-worker-tools-'));
@@ -187,4 +244,43 @@ test('warm MCP transports are isolated by quality mode for both arrival orders',
   const warm=await createSharedAgentRuntime({cwd:path.join(root,'a'),codexHome:home,homeDir:home,socketPath,environment:{TASK_TREE_QUALITY_MODE:'strict'}});
   runtimes.push(warm);
   assert.equal(warm.worker.bridgeStarts,4,'two projects times two policies; same policy stays warm');
+});
+
+
+test('closing a shared Agent reclaims completed-shell background children without stopping a sibling', {
+  timeout: 8000, skip: process.platform === 'win32'
+}, async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'shared-background-cleanup-'));
+  const socketPath = path.join(root, 'worker.sock');
+  const runtimes = [];
+  let backgroundPid;
+  t.after(async () => {
+    await Promise.all(runtimes.map(runtime => runtime.close()));
+    if (backgroundPid) try { process.kill(backgroundPid, 'SIGKILL'); } catch {}
+    if (runtimes[0]) try { process.kill(runtimes[0].worker.pid, 'SIGTERM'); } catch {}
+    await rm(root, { recursive: true, force: true });
+  });
+  runtimes.push(...await Promise.all([0, 1].map(() => createSharedAgentRuntime({
+    cwd: root, homeDir: root, codexHome: path.join(root, 'home'), socketPath
+  }))));
+  const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
+  const source = `const {spawn}=require('node:child_process');
+    const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});
+    require('node:fs').writeFileSync('background.pid',String(child.pid));child.unref();`;
+  const result = await runtimes[0].call('exec_command', {
+    command: `${quote(process.execPath)} -e ${quote(source)}`
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.running, false);
+  backgroundPid = Number(await readFile(path.join(root, 'background.pid'), 'utf8'));
+  process.kill(backgroundPid, 0);
+  await runtimes[0].close();
+  let alive = true;
+  for (let i = 0; i < 100 && alive; i++) {
+    try { process.kill(backgroundPid, 0); }
+    catch (error) { if (error.code === 'ESRCH') alive = false; else throw error; }
+    if (alive) await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal(alive, false, 'RPC close must reclaim descendants even after a successful command receipt');
+  assert.equal((await runtimes[1].call('exec_command', { command: 'echo sibling-preserved' })).stdout, 'sibling-preserved\n');
 });

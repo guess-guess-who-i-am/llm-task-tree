@@ -1,7 +1,9 @@
 import path from 'node:path';
 import { readFileSync, existsSync } from 'node:fs';
 import { mkdir, writeFile, rename, rmdir, stat } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { REASONING_EFFORTS, REASONING_LABELS, normalizeReasoningEffort } from './model-reasoning.js';
 
 export const API_CONNECTION_KINDS = ['execution', 'collaboration', 'knowledge'];
 
@@ -24,9 +26,33 @@ export function resolveGlobalEnvFile(moduleRoot, environment = process.env) {
   return path.join(apiDirectory || directories[0], '.env');
 }
 
-export function apiConnectionsFile(globalEnvFile, environment = process.env) {
-  return environment.TASK_TREE_API_CONNECTIONS_FILE || path.join(path.dirname(path.resolve(globalEnvFile)), 'api-connections.json');
+// Per-request state never mutates process.env; concurrent trees cannot select
+// each other's connection. Durable jobs also carry these identifiers explicitly.
+export const apiTreeContext = new AsyncLocalStorage();
+export function apiTreeEnvironment(projectRoot, treeId) {
+  return { TASK_TREE_API_PROJECT_ROOT: projectRoot, TASK_TREE_API_TREE_ID: treeId || '' };
 }
+export function treeApiConnectionsFile(sharedFile, projectRoot, treeId) {
+  if (!projectRoot || typeof treeId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(treeId)) throw new Error('本树 API 配置需要有效树 ID 和来源项目');
+  const project = createHash('sha256').update(path.resolve(projectRoot)).digest('hex');
+  return path.join(path.dirname(sharedFile), 'api-tree-connections', project, treeId + '.json');
+}
+export function treeApiMode(file) {
+  if (!existsSync(file)) return 'inherit';
+  const mode = JSON.parse(readFileSync(file, 'utf8'))._mode;
+  if (!['inherit', 'tree'].includes(mode)) throw new Error('本树 API 配置模式无效');
+  return mode;
+}
+export function apiConnectionsFile(globalEnvFile, environment = process.env) {
+  const shared = environment.TASK_TREE_API_CONNECTIONS_FILE || path.join(path.dirname(path.resolve(globalEnvFile)), 'api-connections.json');
+  const context = apiTreeContext.getStore();
+  const treeId = environment.TASK_TREE_API_TREE_ID ?? context?.treeId;
+  const projectRoot = environment.TASK_TREE_API_PROJECT_ROOT || context?.projectRoot;
+  if (!treeId) return shared;
+  const own = treeApiConnectionsFile(shared, projectRoot, treeId);
+  return treeApiMode(own) === 'tree' ? own : shared;
+}
+
 
 export function normalizeApiBaseUrl(value) {
   if (!String(value || '').trim()) return '';
@@ -42,6 +68,9 @@ export function connectionDefaults(env = {}) {
   const execution = {
     baseUrl: env.MODEL_AGENT_MAIN_BASE_URL || '', apiKey: env.MODEL_AGENT_MAIN_API_KEY || '',
     model: env.MODEL_AGENT_MAIN_MODEL || 'glm-5.3', reuseExecution: false,
+    reasoningEffort: env.MODEL_AGENT_MAIN_REASONING_EFFORT || 'auto',
+    plannerReasoningEffort: env.TASK_TREE_PLANNER_REASONING_EFFORT || 'inherit',
+    reviewReasoningEffort: env.TASK_TREE_REVIEW_REASONING_EFFORT || 'inherit',
     models: [], checkedAt: '', error: ''
   };
   return {
@@ -80,15 +109,19 @@ export function publicApiConnections(config) {
     const effective = resolveApiConnection(config, kind);
     return [kind, { ...own, hasApiKey: Boolean(apiKey), effective: {
       baseUrl: effective.baseUrl, hasApiKey: Boolean(effective.apiKey), model: effective.model,
+      reasoningEffort: effective.reasoningEffort,
       embeddingModel: effective.embeddingModel || '', models: effective.models,
       checkedAt: effective.checkedAt, error: effective.error
-    } }];
+    }, reasoningOptions: REASONING_EFFORTS.map((value, index) => ({ value, label: REASONING_LABELS[index] })) }];
   }));
 }
 
 export function configuredConnection(file, kind, defaults = connectionDefaults()) {
   if (!existsSync(file)) return null;
   const saved = JSON.parse(readFileSync(file, 'utf8'));
+  // A dedicated tree must never silently inherit shared credentials, even when
+  // its configuration is incomplete or the user explicitly cleared a key.
+  if (saved._mode === 'tree') return resolveApiConnection(readApiConnections(file, connectionDefaults()), kind);
   // A default shared consumer must follow the saved execution connection, exactly as
   // displayed in the settings UI. A separately configured consumer remains independent.
   if (!saved[kind] && !(kind !== 'execution' && saved.execution && defaults[kind]?.reuseExecution)) return null;
@@ -141,13 +174,22 @@ export function createApiConnectionsStore({ file, getDefaults = () => connection
     const explicit = Object.fromEntries(API_CONNECTION_KINDS.filter(kind => kinds.has(kind)).map(kind => [kind, config[kind]]));
     await mkdir(path.dirname(file), { recursive: true });
     const temp = file + '.' + randomUUID() + '.tmp';
-    await writeFile(temp, JSON.stringify(explicit, null, 2) + '\n', { mode: 0o600 });
+    await writeFile(temp, JSON.stringify({ ...(previous._mode ? { _mode: previous._mode } : {}), ...explicit }, null, 2) + '\n', { mode: 0o600 });
     await rename(temp, file);
   };
   const fingerprint = item => JSON.stringify([item.baseUrl, item.apiKey]);
   return {
     file,
     async get() { return publicApiConnections(await load()); },
+    setMode(mode) {
+      if (!['inherit', 'tree'].includes(mode)) return Promise.reject(new Error('API 模式必须为 inherit 或 tree'));
+      return locked(async () => {
+        const previous = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+        const temp = file + '.' + randomUUID() + '.tmp';
+        await writeFile(temp, JSON.stringify({ ...previous, _mode: mode }, null, 2) + '\n', { mode: 0o600 });
+        await rename(temp, file);
+      });
+    },
     async resolve(kind) { return resolveApiConnection(await load(), kind); },
     save(input) {
       return locked(async () => {
@@ -158,6 +200,11 @@ export function createApiConnectionsStore({ file, getDefaults = () => connection
           const patch = input[kind];
           if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('API 配置必须是对象');
           const before = fingerprint(config[kind]);
+          for (const field of ['reasoningEffort', 'plannerReasoningEffort', 'reviewReasoningEffort']) {
+            if (patch[field] === undefined) continue;
+            if (field !== 'reasoningEffort' && kind !== 'execution') throw new Error('只有节点执行可配置 Planner / 检查 Agent 的推理强度');
+            config[kind][field] = normalizeReasoningEffort(patch[field], { inherit: field !== 'reasoningEffort' });
+          }
           for (const field of ['baseUrl', 'apiKey', 'model', 'embeddingModel']) {
             if (patch[field] === undefined) continue;
             if (typeof patch[field] !== 'string') throw new Error(`${field} 必须是字符串`);

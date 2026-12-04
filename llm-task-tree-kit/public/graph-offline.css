@@ -1,0 +1,24 @@
+/* Only remove unavailable actions; every card, lens and navigation style is the IDE's. */
+.offlineMode .projectSwitch,.offlineMode .treeSwitcher,.offlineMode .codexLaunch,
+.offlineMode #saveBtn,.offlineMode #embedExpandBtn,.offlineMode #createTreeQuickBtn,
+.offlineMode #addChildBtn,.offlineMode #createTreeBtn,.offlineMode #setActiveMethodBtn,
+.offlineMode #apiConnectionsBtn,.offlineMode #remoteSshBtn,.offlineMode #chainAutoAdvanceBtn,
+.offlineMode #reloadBtn,.offlineMode .topbarMenuStatus,.offlineMode .topbarMenuDanger,
+.offlineMode .workspaceSummaryBar,.offlineMode .knowledgePane,.offlineMode .versionPane,
+.offlineMode .chainDock,.offlineMode .graphViewTabs,.offlineMode [data-graph-view="flow"],
+.offlineMode .graphExportBtns,.offlineMode .nodeEditorMaterials,.offlineMode .focusLensHeaderActions button,
+.offlineMode .focusLensActionsMenu,.offlineMode .nodeResizeHandle,.offlineMode .connector,
+.offlineMode .resizeHandle,.offlineMode .subtreeWorkerPromptBox,.offlineMode .modelCollabBar,
+.offlineMode .nodeTaskDetail,.offlineMode [data-file-path],.offlineMode .ioFileSnapshots,
+.offlineMode .nodeRunBtn,.offlineMode .chainAddBtn,.offlineMode [data-action="materials"],
+.offlineMode [data-action="run-direct"],.offlineMode [data-action="model-panel"],
+.offlineMode [data-action="toggle-complete"],.offlineMode [data-action="set-current"],
+.offlineMode [data-action="set-next"],.offlineMode [data-action="add-node"],.offlineMode [data-action="delete"],
+.offlineMode [data-action="open-skill-panel"],.offlineMode [data-edge-action],.offlineMode [data-io-editor]
+{display:none!important}
+.offlineMode .layout{grid-template-columns:minmax(0,1fr)!important}
+.offlineMode .focusLensNextIdeaInput{cursor:text}
+.offlineMode #saveState{color:var(--muted,#62746b)}
+.offlineMode .layout{grid-template-rows:minmax(0,1fr)!important}
+.offlineMode .graphPane{grid-column:1!important;grid-row:1!important}
+.offlineMode .graphPaneStatusRow{overflow-y:hidden}

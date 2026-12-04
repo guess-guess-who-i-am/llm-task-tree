@@ -1,0 +1,315 @@
+{
+  "testedAt": "2026-10-09T06:56:20.053Z",
+  "scope": "合成绿色背景数字246的JPEG；首轮路径预载及常驻共享Worker原图工具；真实当前网关、全局配置和Hook；不运行用户节点",
+  "results": [
+    {
+      "kind": "first-request-path",
+      "status": "completed",
+      "elapsedMs": 48147,
+      "answer": "背景颜色：绿色；数字：246（白色）。\n\n本轮已完成：只读识图，未修改任何文件、未调用 shell、未编辑任务树。",
+      "error": "",
+      "timing": {
+        "startedAt": "2026-10-09T06:55:32.207Z",
+        "requestMs": 31162,
+        "totalMs": 47704,
+        "provider": "deepseek",
+        "rounds": [
+          {
+            "round": 1,
+            "startedAt": "2026-10-09T06:55:34.354Z",
+            "requestMs": 29015,
+            "streamMs": 423,
+            "totalMs": 29438,
+            "toolCalls": 1,
+            "requestBytes": 67467,
+            "model": "deepseek-v4.1-flash",
+            "attempts": [
+              {
+                "attempt": 1,
+                "endpoint": "https://api.yujianwudi.top/v1",
+                "startedAt": "2026-10-09T06:55:34.354Z",
+                "status": 200,
+                "requestMs": 29015,
+                "responseHeaders": {
+                  "server": "nginx"
+                }
+              }
+            ],
+            "finishReason": "tool_calls"
+          },
+          {
+            "round": 2,
+            "startedAt": "2026-10-09T06:56:03.800Z",
+            "requestMs": 15577,
+            "streamMs": 526,
+            "totalMs": 16103,
+            "toolCalls": 0,
+            "requestBytes": 74616,
+            "model": "deepseek-v4.1-flash",
+            "attempts": [
+              {
+                "attempt": 1,
+                "endpoint": "https://api.yujianwudi.top/v1",
+                "startedAt": "2026-10-09T06:56:03.801Z",
+                "status": 200,
+                "requestMs": 15576,
+                "responseHeaders": {
+                  "server": "nginx"
+                }
+              }
+            ],
+            "finishReason": "stop"
+          }
+        ],
+        "tools": [
+          {
+            "round": 0,
+            "toolCallId": "host-0-f02d8d57-66ab-456a-b54a-1fbf366a088b",
+            "toolName": "task_tree_focus",
+            "startedAt": "2026-10-09T06:55:34.348Z",
+            "preHookMs": 1,
+            "executeMs": 2,
+            "postHookMs": 1,
+            "durationMs": 4,
+            "endedAt": "2026-10-09T06:55:34.352Z"
+          },
+          {
+            "round": 0,
+            "toolCallId": "host-1-f02d8d57-66ab-456a-b54a-1fbf366a088b",
+            "toolName": "task_tree_summary",
+            "startedAt": "2026-10-09T06:55:34.348Z",
+            "preHookMs": 2,
+            "executeMs": 3,
+            "postHookMs": 0,
+            "durationMs": 5,
+            "endedAt": "2026-10-09T06:55:34.353Z"
+          },
+          {
+            "round": 1,
+            "toolCallId": "call_00_Eo1eodZgePOE30c35Qib7435",
+            "toolName": "view_image",
+            "startedAt": "2026-10-09T06:56:03.792Z",
+            "preHookMs": 5,
+            "executeMs": 1,
+            "postHookMs": 2,
+            "durationMs": 8,
+            "endedAt": "2026-10-09T06:56:03.800Z"
+          }
+        ],
+        "runtimeMs": 66,
+        "workerPid": 14536,
+        "hooks": [
+          {
+            "event": "SessionStart",
+            "toolCallId": null,
+            "durationMs": 110
+          },
+          {
+            "event": "UserPromptSubmit",
+            "toolCallId": null,
+            "durationMs": 1962
+          },
+          {
+            "event": "PreToolUse",
+            "toolCallId": "host-0-f02d8d57-66ab-456a-b54a-1fbf366a088b",
+            "durationMs": 1
+          },
+          {
+            "event": "PreToolUse",
+            "toolCallId": "host-1-f02d8d57-66ab-456a-b54a-1fbf366a088b",
+            "durationMs": 2
+          },
+          {
+            "event": "PostToolUse",
+            "toolCallId": "host-0-f02d8d57-66ab-456a-b54a-1fbf366a088b",
+            "durationMs": 1
+          },
+          {
+            "event": "PostToolUse",
+            "toolCallId": "host-1-f02d8d57-66ab-456a-b54a-1fbf366a088b",
+            "durationMs": 0
+          },
+          {
+            "event": "PreToolUse",
+            "toolCallId": "call_00_Eo1eodZgePOE30c35Qib7435",
+            "durationMs": 5
+          },
+          {
+            "event": "PostToolUse",
+            "toolCallId": "call_00_Eo1eodZgePOE30c35Qib7435",
+            "durationMs": 2
+          },
+          {
+            "event": "Stop",
+            "toolCallId": null,
+            "durationMs": 4
+          }
+        ],
+        "readWaves": [
+          {
+            "round": 0,
+            "wave": 1,
+            "width": 2,
+            "itemIds": [
+              "host-0-f02d8d57-66ab-456a-b54a-1fbf366a088b",
+              "host-1-f02d8d57-66ab-456a-b54a-1fbf366a088b"
+            ],
+            "startedAt": "2026-10-09T06:55:34.347Z",
+            "endedAt": "2026-10-09T06:55:34.353Z",
+            "durationMs": 6.082625000000007,
+            "failed": 0,
+            "executions": [
+              {
+                "itemId": "host-0-f02d8d57-66ab-456a-b54a-1fbf366a088b",
+                "index": 0,
+                "startedAt": "2026-10-09T06:55:34.347Z",
+                "endedAt": "2026-10-09T06:55:34.352Z",
+                "durationMs": 4.57162500000004,
+                "failed": false,
+                "status": "fulfilled"
+              },
+              {
+                "itemId": "host-1-f02d8d57-66ab-456a-b54a-1fbf366a088b",
+                "index": 1,
+                "startedAt": "2026-10-09T06:55:34.348Z",
+                "endedAt": "2026-10-09T06:55:34.353Z",
+                "durationMs": 5.616083000000344,
+                "failed": false,
+                "status": "fulfilled"
+              }
+            ]
+          },
+          {
+            "round": 1,
+            "wave": 1,
+            "width": 1,
+            "itemIds": [
+              "call_00_Eo1eodZgePOE30c35Qib7435"
+            ],
+            "startedAt": "2026-10-09T06:56:03.792Z",
+            "endedAt": "2026-10-09T06:56:03.800Z",
+            "durationMs": 8.078874999999243,
+            "failed": 0,
+            "executions": [
+              {
+                "itemId": "call_00_Eo1eodZgePOE30c35Qib7435",
+                "index": 0,
+                "startedAt": "2026-10-09T06:56:03.792Z",
+                "endedAt": "2026-10-09T06:56:03.800Z",
+                "durationMs": 8.042042000000947,
+                "failed": false,
+                "status": "fulfilled"
+              }
+            ]
+          }
+        ]
+      },
+      "attachmentCount": 1
+    },
+    {
+      "kind": "runtime-view-image",
+      "status": "completed",
+      "elapsedMs": 27814,
+      "answer": "背景颜色：绿色（纯绿底色）。数字：246。\n\n本轮完成，未修改任何文件，未调用 shell。无待解决事项。",
+      "error": "",
+      "timing": {
+        "startedAt": "2026-10-09T06:55:31.910Z",
+        "requestMs": 27468,
+        "totalMs": 27814,
+        "provider": "deepseek",
+        "rounds": [
+          {
+            "round": 1,
+            "startedAt": "2026-10-09T06:55:33.548Z",
+            "requestMs": 25830,
+            "streamMs": 340,
+            "totalMs": 26170,
+            "toolCalls": 0,
+            "requestBytes": 44363,
+            "model": "deepseek-v4.1-flash",
+            "attempts": [
+              {
+                "attempt": 1,
+                "endpoint": "https://api.yujianwudi.top/v1",
+                "startedAt": "2026-10-09T06:55:33.548Z",
+                "status": 200,
+                "requestMs": 25830,
+                "responseHeaders": {
+                  "server": "nginx"
+                }
+              }
+            ],
+            "finishReason": "stop"
+          }
+        ],
+        "tools": [
+          {
+            "round": 0,
+            "toolCallId": "host-view-original-jpeg",
+            "toolName": "view_image",
+            "startedAt": "2026-10-09T06:55:33.543Z",
+            "preHookMs": 2,
+            "executeMs": 1,
+            "postHookMs": 1,
+            "durationMs": 5,
+            "endedAt": "2026-10-09T06:55:33.548Z"
+          }
+        ],
+        "runtimeMs": 68,
+        "workerPid": 14536,
+        "hooks": [
+          {
+            "event": "SessionStart",
+            "toolCallId": null,
+            "durationMs": 117
+          },
+          {
+            "event": "UserPromptSubmit",
+            "toolCallId": null,
+            "durationMs": 1444
+          },
+          {
+            "event": "PreToolUse",
+            "toolCallId": "host-view-original-jpeg",
+            "durationMs": 2
+          },
+          {
+            "event": "PostToolUse",
+            "toolCallId": "host-view-original-jpeg",
+            "durationMs": 1
+          },
+          {
+            "event": "Stop",
+            "toolCallId": null,
+            "durationMs": 4
+          }
+        ],
+        "readWaves": [
+          {
+            "round": 0,
+            "wave": 1,
+            "width": 1,
+            "itemIds": [
+              "host-view-original-jpeg"
+            ],
+            "startedAt": "2026-10-09T06:55:33.543Z",
+            "endedAt": "2026-10-09T06:55:33.548Z",
+            "durationMs": 4.925958000000037,
+            "failed": 0,
+            "executions": [
+              {
+                "itemId": "host-view-original-jpeg",
+                "index": 0,
+                "startedAt": "2026-10-09T06:55:33.543Z",
+                "endedAt": "2026-10-09T06:55:33.548Z",
+                "durationMs": 4.814458000000059,
+                "failed": false,
+                "status": "fulfilled"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

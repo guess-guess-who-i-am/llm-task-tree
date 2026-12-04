@@ -1,0 +1,143 @@
+{
+  "testedAt": "2026-10-09T06:58:02.863Z",
+  "scope": "合成绿色背景数字246的JPEG；首轮路径预载及常驻共享Worker原图工具；真实当前网关、全局配置和Hook；不运行用户节点",
+  "results": [
+    {
+      "kind": "first-request-path",
+      "status": "completed",
+      "elapsedMs": 33177,
+      "answer": "背景颜色：绿色（纯绿 #008000 附近）；数字：246。\n\n本轮已完成：只读识图，未改文件、未调用 shell、未改任务树。",
+      "error": "",
+      "timing": {
+        "startedAt": "2026-10-09T06:57:30.000Z",
+        "requestMs": 31958,
+        "totalMs": 32675,
+        "provider": "deepseek",
+        "rounds": [
+          {
+            "round": 1,
+            "startedAt": "2026-10-09T06:57:31.624Z",
+            "requestMs": 30334,
+            "streamMs": 714,
+            "totalMs": 31048,
+            "toolCalls": 0,
+            "requestBytes": 67396,
+            "model": "deepseek-v4.1-flash",
+            "attempts": [
+              {
+                "attempt": 1,
+                "endpoint": "https://api.yujianwudi.top/v1",
+                "startedAt": "2026-10-09T06:57:31.624Z",
+                "status": 200,
+                "requestMs": 30334,
+                "responseHeaders": {
+                  "server": "nginx"
+                }
+              }
+            ],
+            "finishReason": "stop"
+          }
+        ],
+        "tools": [
+          {
+            "round": 0,
+            "toolCallId": "host-0-781a2923-81a2-4ff2-ac59-e48b9fb4e6ac",
+            "toolName": "task_tree_focus",
+            "startedAt": "2026-10-09T06:57:31.618Z",
+            "preHookMs": 2,
+            "executeMs": 1,
+            "postHookMs": 1,
+            "durationMs": 4,
+            "endedAt": "2026-10-09T06:57:31.622Z"
+          },
+          {
+            "round": 0,
+            "toolCallId": "host-1-781a2923-81a2-4ff2-ac59-e48b9fb4e6ac",
+            "toolName": "task_tree_summary",
+            "startedAt": "2026-10-09T06:57:31.618Z",
+            "preHookMs": 3,
+            "executeMs": 2,
+            "postHookMs": 1,
+            "durationMs": 6,
+            "endedAt": "2026-10-09T06:57:31.624Z"
+          }
+        ],
+        "runtimeMs": 61,
+        "workerPid": 14536,
+        "hooks": [
+          {
+            "event": "SessionStart",
+            "toolCallId": null,
+            "durationMs": 112
+          },
+          {
+            "event": "UserPromptSubmit",
+            "toolCallId": null,
+            "durationMs": 1443
+          },
+          {
+            "event": "PreToolUse",
+            "toolCallId": "host-0-781a2923-81a2-4ff2-ac59-e48b9fb4e6ac",
+            "durationMs": 2
+          },
+          {
+            "event": "PreToolUse",
+            "toolCallId": "host-1-781a2923-81a2-4ff2-ac59-e48b9fb4e6ac",
+            "durationMs": 3
+          },
+          {
+            "event": "PostToolUse",
+            "toolCallId": "host-0-781a2923-81a2-4ff2-ac59-e48b9fb4e6ac",
+            "durationMs": 1
+          },
+          {
+            "event": "PostToolUse",
+            "toolCallId": "host-1-781a2923-81a2-4ff2-ac59-e48b9fb4e6ac",
+            "durationMs": 0
+          },
+          {
+            "event": "Stop",
+            "toolCallId": null,
+            "durationMs": 2
+          }
+        ],
+        "readWaves": [
+          {
+            "round": 0,
+            "wave": 1,
+            "width": 2,
+            "itemIds": [
+              "host-0-781a2923-81a2-4ff2-ac59-e48b9fb4e6ac",
+              "host-1-781a2923-81a2-4ff2-ac59-e48b9fb4e6ac"
+            ],
+            "startedAt": "2026-10-09T06:57:31.618Z",
+            "endedAt": "2026-10-09T06:57:31.624Z",
+            "durationMs": 5.622458999999935,
+            "failed": 0,
+            "executions": [
+              {
+                "itemId": "host-0-781a2923-81a2-4ff2-ac59-e48b9fb4e6ac",
+                "index": 0,
+                "startedAt": "2026-10-09T06:57:31.618Z",
+                "endedAt": "2026-10-09T06:57:31.623Z",
+                "durationMs": 4.537583000000041,
+                "failed": false,
+                "status": "fulfilled"
+              },
+              {
+                "itemId": "host-1-781a2923-81a2-4ff2-ac59-e48b9fb4e6ac",
+                "index": 1,
+                "startedAt": "2026-10-09T06:57:31.618Z",
+                "endedAt": "2026-10-09T06:57:31.624Z",
+                "durationMs": 5.293292000000065,
+                "failed": false,
+                "status": "fulfilled"
+              }
+            ]
+          }
+        ]
+      },
+      "attachmentCount": 1
+    }
+  ]
+}

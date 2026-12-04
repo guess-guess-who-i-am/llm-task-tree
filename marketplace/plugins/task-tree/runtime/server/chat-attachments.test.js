@@ -39,6 +39,31 @@ async function fixture(t) {
   t.after(() => rm(projectRoot, { recursive: true, force: true }));
   return { projectRoot, treeId: 'method', nodeId: 'N1' };
 }
+test('repeated document uploads expand once at the latest reference without changing dialogue or originals', async t => {
+  const scope = await fixture(t), full = '完整需求正文\n'.repeat(1000) + 'END_UNIQUE_DOCUMENT';
+  const first = await saveAttachment({ ...scope, name: '需求.md', bytes: Buffer.from(full) });
+  const duplicate = await saveAttachment({ ...scope, name: '需求副本.md', bytes: Buffer.from(full) });
+  const changed = await saveAttachment({ ...scope, name: '需求.md', bytes: Buffer.from(full + '\n新增要求') });
+  const messages = [
+    { role: 'user', content: '第一次要求', attachments: [first] },
+    { role: 'assistant', content: '之前的答复' },
+    { role: 'user', content: '继续要求', attachments: [first, duplicate, changed] }
+  ];
+  const original = structuredClone(messages);
+  const model = await materializeAttachments(messages, scope);
+  const serialized=JSON.stringify(model);
+  assert.ok(Buffer.byteLength(serialized)<10000);
+  assert.equal((serialized.match(/完整文字：/g)||[]).length,2,'same bytes under different IDs emitted once; changed version independently retained');
+  assert.match(model.at(-1).content,/继续要求/);
+  assert.match(model[0].content,/第一次要求/);
+  for(const [ref,text] of [[first,full],[changed,full+'\n新增要求']]) {
+    const {file}=await loadAttachment({...scope,id:ref.id});
+    assert.equal(await readFile(path.join(path.dirname(file),'extracted.txt'),'utf8'),text);
+  }
+  assert.deepEqual(messages, original);
+  assert.equal((await loadAttachment({ ...scope, id: first.id })).meta.text, full);
+  assert.equal((await loadAttachment({ ...scope, id: duplicate.id })).meta.text, full);
+});
 test('literal image paths handle apostrophes, spaces, Chinese suffixes, quotes and multiple files without interpreting URLs or shell syntax', async t => {
   const scope = await fixture(t);
   const first = path.join(scope.projectRoot, "Tiger'e 图片 $(touch never).jpg");
@@ -53,13 +78,15 @@ test('literal image paths handle apostrophes, spaces, Chinese suffixes, quotes a
   const refs = await attachPromptImages(prompt, scope);
   assert.equal(refs.length, 2);
   const [model] = await materializeAttachments([{ role: 'user', content: prompt, attachments: refs }], scope);
-  assert.equal(model.content.filter(c => c.type === 'image_url').length, 2);
-  assert.ok(model.content.some(c => c.image_url?.url === 'data:image/jpeg;base64,' + jpeg.toString('base64')));
+  assert.equal(typeof model.content, 'string');
+  assert.doesNotMatch(model.content, /data:image|image_url/);
+  assert.match(model.content, /view_image/);
   await rm(first); await rm(second);
-  assert.equal((await materializeAttachments([{ role: 'user', content: prompt, attachments: refs }], scope))[0].content.filter(c => c.type === 'image_url').length, 2, 'stored snapshots survive removal of source files');
+  assert.match((await materializeAttachments([{ role: 'user', content: prompt, attachments: refs }], scope))[0].content, /view_image/, 'stored snapshots survive removal of source files');
+  assert.deepEqual(await readFile((await loadAttachment({...scope,id:refs[0].id})).file),jpeg);
   assert.deepEqual(await attachPromptImages('/this-file-does-not-exist.jpg', scope), []);
 });
-test('text, PDF and Word reach model context in full, survive restart, retain originals privately', async t => {
+test('text, PDF and Word remain fully readable after restart without replaying large documents', async t => {
   const scope = await fixture(t), full = '不截断内容\n'.repeat(20000) + 'END_MARKER_456';
   const inputs = [{ name: '../../完整.md', bytes: Buffer.from(full) }, { name: '资料.pdf', bytes: pdfFixture() }, { name: '资料.docx', bytes: await docxFixture('DOCX_MARKER_ABC') }];
   const attachments = await Promise.all(inputs.map(input => saveAttachment({ ...scope, ...input })));
@@ -68,9 +95,13 @@ test('text, PDF and Word reach model context in full, survive restart, retain or
   const restored = restoreDialogueState(serializeDialogueState({ conversations: [{ id: 'c', messages: durable }] }));
   assert.deepEqual(restored.conversations[0].messages, durable);
   const model = await materializeAttachments(restored.conversations[0].messages, scope);
-  assert.equal(model[0].content[1].text.split('【附件：完整.md】\n')[1], full);
-  assert.match(model[0].content[2].text, /PDF_MARKER_123/);
-  assert.match(model[0].content[3].text, /DOCX_MARKER_ABC/);
+  assert.match(model[0].content,/extracted.txt/);
+  assert.ok(Buffer.byteLength(JSON.stringify(model))<10000);
+  assert.doesNotMatch(model[0].content,/PDF_MARKER_123|DOCX_MARKER_ABC/);
+  assert.match((await loadAttachment({...scope,id:attachments[1].id})).meta.text,/PDF_MARKER_123/);
+  assert.match((await loadAttachment({...scope,id:attachments[2].id})).meta.text,/DOCX_MARKER_ABC/);
+  const {file}=await loadAttachment({...scope,id:attachments[0].id});
+  assert.equal(await readFile(path.join(path.dirname(file),'extracted.txt'),'utf8'),full);
   assert.deepEqual(await readFile((await loadAttachment({ ...scope, id: attachments[0].id })).file), inputs[0].bytes);
 });
 test('reject empty, unsupported, binary text, corrupt PDF, forged images, oversize and cross-node references', async t => {
@@ -83,13 +114,15 @@ test('reject empty, unsupported, binary text, corrupt PDF, forged images, oversi
   await assert.rejects(loadAttachment({ ...scope, id: '../secret' }), /非法/);
   await assert.rejects(loadAttachment({ ...scope, treeId: 'other', id: ref.id }), /不属于/);
 });
-test('image payload carries original bytes and real macOS OCR, not just its name', async t => {
+test('image reference keeps original bytes and OCR available without automatic vision input', async t => {
   const scope = await fixture(t), bytes = imageFixture();
   const ref = await saveAttachment({ ...scope, name: '标记.png', bytes });
   const { meta } = await loadAttachment({ ...scope, id: ref.id });
   if (process.platform === 'darwin') assert.match(meta.text, /IMAGE MARKER 789/);
   const [message] = await materializeAttachments([{ role: 'user', content: '看图片', attachments: [ref] }], scope);
-  assert.equal(message.content.at(-1).image_url.url, 'data:image/png;base64,' + bytes.toString('base64'));
+  assert.doesNotMatch(message.content,/data:image|image_url/);
+  assert.match(message.content,/view_image/);
+  assert.deepEqual(await readFile((await loadAttachment({...scope,id:ref.id})).file),bytes);
 });
 test('provider preserves native image input; explicit capability rejection falls back once to OCR and persists refs only', async t => {
   const scope = await fixture(t), requests = [], events = [];
@@ -104,7 +137,7 @@ test('provider preserves native image input; explicit capability rejection falls
   await new Promise(resolve => gateway.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => gateway.close(resolve)));
   let saved;
-  const result = await startDeepSeekTurn({ cwd: scope.projectRoot, messages: await materializeAttachments(durable, scope), dialogueContext: durable, waitForCompletion: true,
+  const result = await startDeepSeekTurn({ cwd: scope.projectRoot, messages: [{role:'user',content:[{type:'text',text:'用户请求看图。图片文字识别（可能有误）：IMAGE MARKER 789'},{type:'image_url',image_url:{url:'data:image/png;base64,'+imageFixture().toString('base64')}}]}], dialogueContext: durable, waitForCompletion: true,
     environment: { MODEL_AGENT_MAIN_BASE_URL: `http://127.0.0.1:${gateway.address().port}`, MODEL_AGENT_MAIN_API_KEY: 'fixture', MODEL_AGENT_MAIN_MODEL: 'fixture' },
     onNotification: event => events.push(event),
     runtimeFactory: async () => ({ systemPrompt: '', tools: [], hookSources: [], hooks: async () => ({}), saveDialogue: async (_, messages) => { saved = messages; } }) });

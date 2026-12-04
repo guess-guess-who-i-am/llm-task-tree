@@ -41,7 +41,7 @@ test('coordinator allows existing nested node jobs without replaying or recreati
     workers++;
     return {status:'completed',output:JSON.stringify({event:'completed',evidence:'实际子树节点存在，分析结论已记录'})};
   },reviewTurn:async()=>({status:'completed',output:JSON.stringify({verdict:'pass',reason:'已核对两项分析',evidence:['无实现改动']})})});
-  const run=await coordinator.start(['cert','projects'].map(taskId=>({taskId,nodeId:'LEAF',instruction:'分析已有功能，不改业务代码'})),{nodeId:'LEAF',treeId:'method',subtree:'task-tree.md',objective:'并行分析机构功能',incremental:true,finalReviewOnly:true});
+  const run=await coordinator.start(['cert','projects'].map(taskId=>({taskId,nodeId:'LEAF',instruction:taskId==='cert'?'分析已有认证功能，不改业务代码':'分析已有项目列表功能，不改业务代码'})),{nodeId:'LEAF',treeId:'method',subtree:'task-tree.md',objective:'并行分析机构功能',incremental:true,finalReviewOnly:true});
   await coordinator.wait(run.id);await coordinator.drain();
   const done=await coordinator.get(run.id);
   assert.equal(done.status,'accepted',done.error);

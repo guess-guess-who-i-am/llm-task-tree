@@ -1,0 +1,32 @@
+// Resume exactly archived experiment code without substituting today's strategy.
+import {readFile,mkdtemp,writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {pathToFileURL} from 'node:url';
+import path from 'node:path';
+const root=path.resolve(import.meta.dirname,'..');
+const version=process.argv.find(a=>a.startsWith('--version='))?.slice(10);
+if(!['v4','v5'].includes(version))throw Error('Specify --version=v4 or --version=v5');
+const bundle=JSON.parse(await readFile(path.join(root,'docs/agent-context-research/ide-memory-frozen-sources.json'),'utf8'));
+const frozen=bundle.versions[version];
+const hash=createHash('sha256').update(frozen.script).update(frozen.strategy).digest('hex');
+if(hash!==frozen.hash||hash!==frozen.recordedHash)throw Error('Frozen source integrity failure');
+const args=process.argv.slice(2).filter(a=>!a.startsWith('--version='));
+const outArg=args.find(a=>a.startsWith('--out='));
+if(!outArg)throw Error('Specify original --out filename; no implicit destination');
+const out=path.join(root,'docs/agent-context-research',outArg.slice(6));
+const saved=JSON.parse(await readFile(out,'utf8'));
+if(saved.version!==hash)throw Error('Destination is not this experiment version');
+// Do not run alongside the original worker: rows share one checkpoint writer.
+if(!args.includes('--confirm-original-stopped'))throw Error('Confirm original process has stopped before resuming');
+const temp=await mkdtemp(path.join(root,'scripts/.memory-frozen-'));
+await writeFile(path.join(temp,'strategies.mjs'),frozen.strategy);
+let script=frozen.script.replaceAll("'../server/", "'"+pathToFileURL(path.join(root,'server')).href+'/');
+script=script.replace(pathToFileURL(path.join(root,'server/handoff-memory-strategies.js')).href,pathToFileURL(path.join(temp,'strategies.mjs')).href);
+const line="const version = createHash('sha256').update(await readFile(import.meta.filename)).update(await readFile(path.join(root,'server/handoff-memory-strategies.js'))).digest('hex');";
+if(!script.includes(line))throw Error('Unknown hash expression; refusing an uncontrolled transform');
+script=script.replace(line,`const version = ${JSON.stringify(hash)}; // verified archived canonical sources`);
+await writeFile(path.join(temp,'runner.mjs'),script);
+await writeFile(path.join(temp,'manifest.json'),JSON.stringify({version,hash,root,out,changes:['absolute production adapter imports','frozen strategy import','verified canonical hash literal']},null,2));
+const child=spawn(process.execPath,[path.join(temp,'runner.mjs'),...args.filter(a=>a!=='--confirm-original-stopped')],{cwd:root,stdio:'inherit',env:process.env});
+process.exitCode=await new Promise(resolve=>child.once('close',resolve));

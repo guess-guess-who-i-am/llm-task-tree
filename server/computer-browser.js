@@ -1,6 +1,6 @@
 import {spawn,execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {chmod,copyFile,mkdir,open,readdir,rm,stat,writeFile} from 'node:fs/promises';
+import {chmod,copyFile,mkdir,open,readFile,readdir,rename,rm,stat,unlink,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createDecipheriv,createHash,pbkdf2Sync,randomUUID} from 'node:crypto';
@@ -110,7 +110,24 @@ export function decryptCookieValue(key, host, encrypted) {
   return value.toString('utf8');
 }
 
+// Cache path: re-derived from the same keychain password on the same macOS
+// boot, so it is stable until the user logs out or changes the password.
+// Storing only the 16-byte derived key (not the plaintext password) in a
+// mode-0600 file limits the damage if something unexpected reads it.
+function safeStorageKeyCachePath() {
+  const uid = process.getuid?.() ?? createHash('sha256').update(os.homedir()).digest('hex').slice(0, 16);
+  return path.join(os.tmpdir(), `task-tree-chrome-key-${uid}.bin`);
+}
+
 async function defaultReadSafeStorageKey() {
+  const cachePath = safeStorageKeyCachePath();
+  // Try the cached key first so we do not ask the user to approve the
+  // keychain access more than once per boot.
+  try {
+    const cached = await readFile(cachePath);
+    if (Buffer.isBuffer(cached) && cached.length === 16) return cached;
+  } catch { /* cache miss or stale — fall through */ }
+
   const {stdout} = await execFileAsync('security',
     ['find-generic-password', '-w', '-s', 'Chrome Safe Storage', '-a', 'Chrome'],
     {timeout: 15000, maxBuffer: 1024 * 1024});
@@ -119,7 +136,14 @@ async function defaultReadSafeStorageKey() {
     throw Object.assign(new Error('钥匙串里没有 Chrome Safe Storage，无法复用 Chrome 的登录态'),
       {code: 'COMPUTER_LOGIN_KEY_MISSING'});
   }
-  return pbkdf2Sync(password, CHROME_KEY_SALT, CHROME_KEY_ITERATIONS, 16, 'sha1');
+  const key = pbkdf2Sync(password, CHROME_KEY_SALT, CHROME_KEY_ITERATIONS, 16, 'sha1');
+  // Write atomically so a concurrent process never reads a partial key.
+  const tmp = `${cachePath}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, key, {flag: 'wx', mode: 0o600});
+    await rename(tmp, cachePath);
+  } catch { await unlink(tmp).catch(() => {}); /* non-fatal: next call will retry */ }
+  return key;
 }
 
 function runSqlite(dbPath, sql) {

@@ -1,0 +1,20 @@
+{
+  "root": "/Library/hyf/并行ide/llm-task-tree-macos",
+  "files": [
+    "server/maintenance.test.js",
+    "server/review-postflight.test.js",
+    "server/deepseek-run.test.js",
+    "server/node-completion-review.test.js",
+    "server/direct-node-workspace.test.js",
+    "server/codex-coordinator.test.js",
+    "server/codex-parallel-integration.test.js",
+    "server/agent-runtime.test.js",
+    "server/shared-agent-worker.test.js",
+    "server/rolling-read-pool.test.js"
+  ],
+  "exitCode": 0,
+  "durationMs": 20160,
+  "tests": 177,
+  "pass": 177,
+  "fail": 0
+}

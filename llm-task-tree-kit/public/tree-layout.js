@@ -8,23 +8,56 @@
  * widthOf/heightOf callbacks.
  */
 (function (root) {
+  const naturalOrder = new Intl.Collator("zh-CN", { numeric: true });
+
   function compareNodeIds(a, b) {
+    if (a === b) return 0;
     if (a === "ROOT") return -1;
     if (b === "ROOT") return 1;
-    const ma = a.match(/^N(\d+)(.*)$/i);
-    const mb = b.match(/^N(\d+)(.*)$/i);
-    if (ma && mb) {
-      const da = Number(ma[1]);
-      const db = Number(mb[1]);
-      if (da !== db) return da - db;
-      return ma[2].localeCompare(mb[2], "zh-CN");
+    return naturalOrder.compare(String(a), String(b));
+  }
+
+  function nodeNumber(node) {
+    const title = String(node?.title || "").normalize("NFKC").trim();
+    const match = title.match(/^(\d+(?:\.\d+)*)(?=[\s、:：.)）_-]|$)/);
+    return match?.[1] || (/^[A-Za-z_]*\d+(?:[_.-]\d+)*$/.test(node?.id || "") ? node.id : "");
+  }
+
+  function compareNodes(a, b) {
+    const aNumber = nodeNumber(a), bNumber = nodeNumber(b);
+    if (aNumber && bNumber) return naturalOrder.compare(aNumber, bNumber) || compareNodeIds(a.id, b.id);
+    if (aNumber || bNumber) return aNumber ? -1 : 1;
+    return compareNodeIds(a.id, b.id);
+  }
+
+  // Repair old coordinates only when explicitly numbered siblings contradict
+  // their reading sequence. Unnumbered/manual layouts remain untouched.
+  function hasNumberedOrderConflict({ nodes, adjacency }) {
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    for (const children of adjacency.values()) {
+      const numbered = children.map(id => byId.get(id)).filter(node => nodeNumber(node));
+      for (let i = 1; i < numbered.length; i += 1) {
+        const a = numbered[i - 1], b = numbered[i];
+        if (Number.isFinite(a.x) && Number.isFinite(b.x)
+          && (Number.isFinite(a.y) && Number.isFinite(b.y) && Math.abs(a.y-b.y)>2 ? a.y>b.y : a.x>=b.x)) return true;
+      }
     }
-    return a.localeCompare(b, "zh-CN");
+    return false;
   }
 
   function isHyperedge(edge, nodeIds) {
     const known = (edge.endpoints || []).filter((endpointId) => nodeIds.has(endpointId));
     return known.length > 2;
+  }
+
+  function hasOverlappingPositions({nodes,widthOf,heightOf}) {
+    for(let i=0;i<nodes.length;i++)for(let j=i+1;j<nodes.length;j++){
+      const a=nodes[i],b=nodes[j];
+      if(!Number.isFinite(a.x)||!Number.isFinite(a.y)||!Number.isFinite(b.x)||!Number.isFinite(b.y))continue;
+      if(Math.min(a.x+widthOf(a.id),b.x+widthOf(b.id))-Math.max(a.x,b.x)>2
+        &&Math.min(a.y+heightOf(a.id),b.y+heightOf(b.id))-Math.max(a.y,b.y)>2)return true;
+    }
+    return false;
   }
 
   /** Horizontal gap between two neighbouring cards. */
@@ -41,7 +74,9 @@
    * Picks one parent per node (BFS over non-hyper edges) so the graph can be laid out
    * as a tree; nodes with no usable edge are attached to the root.
    */
-  function buildSpanningTreeAdjacency({ nodeIds, edges, rootId }) {
+  function buildSpanningTreeAdjacency({ nodeIds, nodes = [], edges, rootId }) {
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    const compare = (a, b) => compareNodes(byId.get(a) || { id: a }, byId.get(b) || { id: b });
     const ids = [...nodeIds];
     const idSet = new Set(ids);
     const adjacency = new Map(ids.map((id) => [id, []]));
@@ -70,7 +105,7 @@
       }
     }
 
-    const orphans = ids.filter((id) => id !== rootId && !parentOf.has(id)).sort(compareNodeIds);
+    const orphans = ids.filter((id) => id !== rootId && !parentOf.has(id)).sort(compare);
     for (const orphanId of orphans) {
       let attached = false;
       for (const edge of layoutEdges) {
@@ -91,7 +126,7 @@
     }
 
     for (const [id, targets] of adjacency) {
-      adjacency.set(id, [...new Set(targets)].sort(compareNodeIds));
+      adjacency.set(id, [...new Set(targets)].sort(compare));
     }
     return adjacency;
   }
@@ -158,11 +193,61 @@
   }
 
   /** Returns top-left coordinates per node id. */
-  function layoutContourTree({ rootId, adjacency, widthOf, heightOf, left = 70, top = 70, defaults = {} }) {
+  function layoutContourTree({ rootId, adjacency, widthOf, heightOf, left = 70, top = 70, defaults = {}, aspectRatio = 1.7 }) {
     const fallbackWidth = defaults.width || 520;
     const fallbackHeight = defaults.height || 720;
     const width = (id) => Number(widthOf(id)) || fallbackWidth;
     const height = (id) => Number(heightOf(id)) || fallbackHeight;
+
+    // A tidy level cannot fit a high-fanout star: every sibling occupies the
+    // same row. Pack whole child subtrees in reading order instead. These are
+    // layout rows, never invented semantic parents or changed relationships.
+    if ([...adjacency.values()].some(children => children.length > 6)) {
+      const ids=new Set([rootId,...adjacency.keys()]);
+      const area=[...ids].reduce((sum,id)=>sum+(width(id)+24)*(height(id)+64),0);
+      const target=Math.max(...[...ids].map(width),Math.sqrt(area*Math.max(.5,Math.min(3,aspectRatio))));
+      function pack(id,ancestors=new Set()) {
+        const ownW=width(id),ownH=height(id);
+        if(ancestors.has(id))return {width:ownW,height:ownH,positions:new Map()};
+        const children=(adjacency.get(id)||[]).filter(child=>!ancestors.has(child));
+        if(!children.length)return {width:ownW,height:ownH,positions:new Map([[id,{x:0,y:0}]])};
+        const boxes=children.map(child=>pack(child,new Set([...ancestors,id])));
+        function rowsFor(limit) {
+          const rows=[];let row={items:[],width:0,height:0};
+          for(const box of boxes){
+            if(row.items.length&&row.width+24+box.width>limit){rows.push(row);row={items:[],width:0,height:0};}
+            const x=row.width+(row.items.length?24:0);
+            row.items.push({box,x});row.width=x+box.width;row.height=Math.max(row.height,box.height);
+          }
+          if(row.items.length)rows.push(row);
+          return rows;
+        }
+        let rows=rowsFor(target);
+        if(children.length>6){
+          // Evaluate actual packed extents against the viewport, rather than
+          // rounding sqrt(area) down to a column count and wasting half a page.
+          let best=Infinity;
+          const maxBox=Math.max(...boxes.map(box=>box.width));
+          for(let cols=1;cols<=children.length;cols++){
+            const candidate=rowsFor(cols*maxBox+(cols-1)*24);
+            const w=Math.max(ownW,...candidate.map(row=>row.width));
+            const h=ownH+layerGap(ownH)+candidate.reduce((sum,row)=>sum+row.height+64,0)-64;
+            const score=Math.max(w/aspectRatio,h);
+            if(score<best){best=score;rows=candidate;}
+          }
+        }
+        const fullW=Math.max(ownW,...rows.map(r=>r.width));
+        const positions=new Map([[id,{x:(fullW-ownW)/2,y:0}]]);
+        let y=ownH+layerGap(ownH);
+        for(const r of rows){
+          for(const {box,x} of r.items)for(const [child,p] of box.positions)
+            positions.set(child,{x:p.x+x+(fullW-r.width)/2,y:p.y+y});
+          y+=r.height+64;
+        }
+        return {width:fullW,height:y-64,positions};
+      }
+      return new Map([...pack(rootId).positions].map(([id,p])=>[id,{x:p.x+left,y:p.y+top}]));
+    }
 
     const layout = buildContourSubtree(rootId, adjacency, width, new Set());
     const minLeft = Math.min(...layout.contours.map((item) => item.left));
@@ -209,6 +294,9 @@
 
   root.TaskTreeLayout = {
     compareNodeIds,
+    compareNodes,
+    hasNumberedOrderConflict,
+    hasOverlappingPositions,
     isHyperedge,
     edgeGap,
     layerGap,

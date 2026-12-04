@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 
@@ -113,8 +114,10 @@ try {
   assert.match(opened, /^http:\/\/127\.0\.0\.1:\d+$/);
   port = Number(new URL(opened).port);
   const serverPid = (await readFile(path.join(project, ".task-tree-server.pid"), "utf8")).trim();
-  const processGroup = await run("ps", ["-o", "pgid=", "-p", serverPid]);
-  assert.equal(processGroup.stdout.trim(), serverPid, "the IDE must have its own process group so closing the launcher cannot terminate it");
+  const serviceLabel = 'local.task-tree.project-' + createHash('sha256').update(project).digest('hex').slice(0,16);
+  assert.equal((await run('launchctl',['print',`gui/${process.getuid()}/${serviceLabel}`])).code,0,
+    'launchd must own the IDE lifetime independently of the launcher');
+  assert.ok(Number(serverPid)>1);
 
   const generatedLauncher = path.join(stub, "open-task-tree.command");
   const reopened = await run(generatedLauncher, [], {
@@ -135,6 +138,26 @@ try {
   assert.equal(focus.graphState.current, "ROOT");
   console.log("macOS kit e2e: install, launcher, browser handoff, project API, MCP and cleanup passed");
 } finally {
-  if (port) await fetch(`http://127.0.0.1:${port}/api/shutdown`, { method: "POST" }).catch(() => {});
+  // Finder setup starts a second managed service, and assertions may fail
+  // before `port` is populated. Clean both exact fixture identities first;
+  // never remove a directory while its launchd job can restart against it.
+  const failures=[];
+  for(const fixture of [project,finderProject]){
+    const label='local.task-tree.project-'+createHash('sha256').update(fixture).digest('hex').slice(0,16);
+    const target=`gui/${process.getuid()}/${label}`;
+    try{
+      if((await run('launchctl',['print',target])).code===0){
+        const stopped=await run('launchctl',['bootout',target]);
+        assert.equal(stopped.code,0,`fixture service cleanup failed: ${stopped.stderr || target}`);
+        const deadline=Date.now()+5000;
+        while((await run('launchctl',['print',target])).code===0){
+          assert.ok(Date.now()<deadline,`fixture service still registered: ${target}`);
+          await new Promise(resolve=>setTimeout(resolve,50));
+        }
+      }
+      await rm(path.join(os.homedir(),'Library/LaunchAgents',label+'.plist'),{force:true});
+    }catch(error){failures.push(error);}
+  }
+  if(failures.length)throw new AggregateError(failures,'测试服务尚未清理，保留临时项目供排查');
   await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

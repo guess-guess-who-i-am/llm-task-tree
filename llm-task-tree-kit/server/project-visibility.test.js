@@ -64,3 +64,31 @@ test('a project-local marker also opts out when no current workspace is supplied
   await mkdir(path.dirname(f.file),{recursive:true});await writeFile(f.file,JSON.stringify([internal]));
   assert.deepEqual(describeProjects({file:f.file,homeDir:f.homeDir,searchRoots:[]}),[]);
 });
+
+test('IDE reserve workspaces never register, but ordinary backup folders remain user projects',async t=>{
+  const f=await fixture(t);
+  const real=await f.project('user-project');
+  const worker=await f.project('user-project/备用/IDE分支/工作区/contexts/root-context');
+  const repair=await f.project('user-project/备用/IDE分支/工作区/review-repairs/run/worker-review');
+  const ordinary=await f.project('备用/my-project');
+  const similar=await f.project('user-project/备用/IDE分支资料/my-project');
+  for(const root of [real,worker,repair,ordinary,similar])registerProject(root,{file:f.file});
+  assert.deepEqual(new Set(readRegistry(f.file)),new Set([real,ordinary,similar]));
+});
+
+test('reserve entries from old records, services, discovery and aliases stay out of the project menu',async t=>{
+  const f=await fixture(t),real=await f.project('user-project');
+  const worker=await f.project('user-project/备用/IDE分支/工作区/contexts/root-context');
+  const repair=await f.project('user-project/备用/IDE分支/工作区/review-repairs/run/worker-review');
+  const alias=path.join(f.base,'workspace-alias');await symlink(worker,alias,'dir');
+  await mkdir(path.dirname(f.file),{recursive:true});
+  const original=JSON.stringify([real,worker,alias]);await writeFile(f.file,original);
+  const services=path.join(f.homeDir,'Library/LaunchAgents');await mkdir(services,{recursive:true});
+  await writeFile(path.join(services,'local.task-tree.project-repair.plist'),`<key>WorkingDirectory</key><string>${repair}</string>`);
+  const options={file:f.file,homeDir:f.homeDir,currentRoot:real,searchRoots:[path.dirname(worker)]};
+  assert.deepEqual(describeProjects(options).map(p=>p.root),[real]);
+  assert.deepEqual(describeProjects({...options,currentRoot:worker}).map(p=>p.root),[real],
+    'opening an internal workspace directly must not promote it into a user project');
+  assert.equal(await readFile(f.file,'utf8'),original);
+  assert.equal(await readFile(path.join(worker,'task-tree.md'),'utf8'),'# LLM Task Graph');
+});

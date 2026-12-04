@@ -87,7 +87,7 @@ test('two running workers stay concurrent; only the addressed worker receives gu
   assert.equal(result.status,'accepted',result.error);assert.equal(calls,2,'no extra task/model turn for steering');
   assert.match(mail.get('a')[0].content,/保留边界检查/);assert.deepEqual(mail.get('b'),[]);
   assert.equal(result.userMessages[0].status,'delivered');
-  await assert.rejects(coordinator.sendAgentMessage(run.id,{...body,clientMessageId:'late'}),{code:'AGENT_NOT_RUNNING'});
+  await assert.rejects(coordinator.sendAgentMessage(run.id,{...body,clientMessageId:'late'}),{code:'FOLLOWUP_CONFIRMATION_REQUIRED'});
   await assert.rejects(coordinator.sendAgentMessage('missing',body),{code:'RUN_NOT_FOUND'});
 });
 

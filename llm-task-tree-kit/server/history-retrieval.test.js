@@ -67,3 +67,29 @@ test('sources replaced by a handoff summary become retrievable again',()=>{
   assert.equal(read('history_search',{query:'CSV'}).sources.length,0);
   assert.ok(read('history_search',{query:'CSV'},[]).sources.some(m=>m.content===archive[1].content));
 });
+
+test('large search keeps all matches discoverable while exact pages preserve Unicode and source scope',()=>{
+  const original='API 交付接口\n'+'验收正文😀'.repeat(8000)+'最后一个交付要求';
+  const read=createHistorySession(historySnapshot([
+    {role:'user',content:original},{role:'assistant',content:'API 接口调用用只读凭据。'},
+    {role:'user',content:'确认 API 接口要求。'}
+  ],{node:'final'}));
+  const result=read('history_search',{query:'API 接口'});
+  assert.ok(Buffer.byteLength(JSON.stringify(result))<34*1024);
+  assert.equal(result.sourceIds.length,3);
+  assert.ok(result.sources.some(s=>s.content==='API 接口调用用只读凭据。'));
+  const [source]=result.deferredSources;
+  assert.equal(source.id,result.sourceIds[0]);
+  assert.equal(source.chars,original.length);
+  let offset=0,recovered='';
+  while(offset!==null){
+    const result=read('history_read',{sourceIds:[source.id],range:{offset,limit:3000}});
+    assert.equal(result.sources.length,0,'partial reads must not mark the full source present');
+    assert.ok(!/[\uD800-\uDBFF]$/u.test(result.page.content));
+    recovered+=result.page.content;offset=result.page.nextOffset;
+  }
+  assert.equal(recovered,original);
+  assert.throws(()=>read('history_read',{all:true,range:{offset:0,limit:10}}),/HISTORY_READ_INVALID_RANGE/);
+  assert.throws(()=>read('history_read',{sourceIds:[source.id],range:{offset:0,limit:0}}),/HISTORY_READ_INVALID_RANGE/);
+  assert.throws(()=>read('history_read',{sourceIds:[source.id],range:{offset:original.indexOf('😀')+1,limit:10}}),/HISTORY_READ_INVALID_RANGE/);
+});

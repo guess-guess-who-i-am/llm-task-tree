@@ -31,4 +31,4 @@ echo "Kit:       $KIT_DIR"
 echo "Press Ctrl+C to stop."
 
 cd "$KIT_DIR"
-exec node server.js
+exec node scripts/project-service.mjs

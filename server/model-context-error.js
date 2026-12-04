@@ -1,5 +1,6 @@
 // Classify the complete provider error before display truncation. Compatible
 // gateways often JSON-encode their upstream error inside error.message.
+import {providerFailureKind} from './provider-circuit.js';
 export function contextLimitDetails(value) {
   const texts=[], seen=new Set();
   const visit=(item,depth=0)=>{
@@ -27,5 +28,11 @@ export function modelHttpError(status,model,detail) {
   const capacity=[400,413,422].includes(status) && contextLimitDetails(detail);
   if(capacity) return Object.assign(new Error(`模型 HTTP ${status}（${model}）：上下文超过模型容量${capacity.inputTokens?`，输入 ${capacity.inputTokens} token，窗口 ${capacity.windowTokens} token`:''}；正在尝试整理后继续。`),
     {code:'MODEL_CONTEXT_REJECTED',stage:'context-recovery',...capacity});
-  return new Error(`模型 HTTP ${status}（${model}）: ${detail.slice(0,500)}`);
+  // Preserve the legacy 401 shape for ordinary authentication diagnostics;
+  // account quota needs structured routing because it is otherwise reported
+  // as a generic final-review failure. HTTP 401 remains diagnosable from the
+  // original message without changing the older contract.
+  const kind=providerFailureKind(status,detail)==='quota'?'quota':'';
+  return Object.assign(new Error(`模型 HTTP ${status}（${model}）: ${detail.slice(0,500)}`),
+    {httpStatus:status,stage:'model-request',...(kind?{code:'MODEL_PROVIDER_UNAVAILABLE',failureCategory:'provider',providerFailureKind:kind}:{})});
 }

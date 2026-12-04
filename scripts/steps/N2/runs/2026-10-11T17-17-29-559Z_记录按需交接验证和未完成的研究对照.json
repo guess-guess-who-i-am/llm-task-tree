@@ -1,0 +1,356 @@
+{
+  "schema": "flow-step/v1",
+  "nodeId": "N2",
+  "title": "实现可视化图谱编辑器",
+  "reportZh": "report.zh.md",
+  "updatedAt": "2026-10-11",
+  "substeps": [
+    {
+      "title": "流式上下文摘要、软失败继续与请求/流中断分阶段计时",
+      "functions": [
+        { "path": "server/deepseek-context.js", "name": "createDeepSeekContext" },
+        { "path": "server/deepseek-run.js", "name": "requestModel" },
+        { "path": "server/deepseek-run.js", "name": "startDeepSeekTurn" },
+        { "path": "server/execution-progress.js", "name": "recordCompactionProgress" }
+      ],
+      "outputs": [
+        { "path": "docs/deepseek-context-lifecycle.zh.md" },
+        { "path": "docs/summary-recovery-live.json" },
+        { "path": "scripts/test-summary-recovery-live.mjs" }
+      ]
+    },
+    {
+      "title": "取消累计任务与工具执行限制，分离API响应停滞监测",
+      "functions": [
+        { "path": "server/deepseek-run.js", "name": "startDeepSeekTurn" },
+        { "path": "server/deepseek-run.js", "name": "responseChunks" },
+        { "path": "server/shared-agent-worker.js", "name": "rpc" },
+        { "path": "scripts/mcp-server.mjs", "name": "localApiFetch" }
+      ],
+      "outputs": [
+        { "path": "docs/long-task-limits.zh.md" },
+        { "path": "server/deepseek-run.test.js" },
+        { "path": "server/task-tree-agent-tools.test.js" },
+        { "path": "server/shared-agent-worker.test.js" }
+      ]
+    },
+    {
+      "title": "累计超时真实计时诊断与原发送按钮空输入续接",
+      "functions": [
+        { "path": "public/app.js", "name": "continueDirectRun" },
+        { "path": "server/deepseek-run.js", "name": "startDeepSeekTurn" },
+        { "path": "server/execution-progress.js", "name": "readableExecutionError" }
+      ],
+      "outputs": [
+        { "path": "docs/turn-timeout-resume.zh.md" },
+        { "path": "scripts/test-timeout-resume-live-ui.mjs" },
+        { "path": "server/deepseek-run.test.js" },
+        { "path": "server/execution-progress.test.js" },
+        { "path": "server/subtree-workspace-ui.test.js" }
+      ]
+    },
+    {
+      "title": "项目菜单直接切树、保存失败保护与目录降级",
+      "functions": [
+        { "path": "public/app.js", "name": "renderProjectMenu" },
+        { "path": "public/app.js", "name": "switchViewedTree" }
+      ],
+      "outputs": [
+        { "path": "docs/topbar-design.zh.md" },
+        { "path": "scripts/test-project-tree-menu.mjs" },
+        { "path": "artifacts/project-tree-menu-1440.png" },
+        { "path": "artifacts/project-tree-menu-320.png" }
+      ]
+    },
+    {
+      "title": "顶栏统一尺寸、常用操作分组与更多菜单收纳",
+      "functions": [
+        { "path": "public/app.js", "name": "installTopbarMenu" }
+      ],
+      "outputs": [
+        { "path": "docs/topbar-design.zh.md" },
+        { "path": "scripts/test-topbar-ui.mjs" },
+        { "path": "artifacts/topbar-1440.png" },
+        { "path": "artifacts/topbar-menu-1440.png" },
+        { "path": "artifacts/topbar-390.png" },
+        { "path": "artifacts/topbar-menu-390.png" }
+      ]
+    },
+    {
+      "title": "三套API配置、自动模型列表与真实调用路由",
+      "functions": [
+        { "path": "public/app.js", "name": "installApiConnectionsDialog" },
+        { "path": "server/api-connections.js", "name": "createApiConnectionsStore" },
+        { "path": "server/deepseek-run.js", "name": "loadDeepSeekConfig" }
+      ],
+      "outputs": [
+        { "path": "docs/api-connections.zh.md" },
+        { "path": "server/api-connections.test.js" },
+        { "path": "server/api-connections-integration.test.js" },
+        { "path": "scripts/test-api-connections-live-ui.mjs" },
+        { "path": "artifacts/api-connections-live-5518.png" }
+      ]
+    },
+    {
+      "title": "本地页面资源恢复与macOS工程服务守护",
+      "functions": [
+        { "path": "public/page-boot.js", "name": "loadAsset" },
+        { "path": "public/app.js", "name": "initializeTreeView" },
+        { "path": "server.js", "name": "serveStatic" },
+        { "path": "scripts/project-service-macos.mjs", "name": "start/serve" }
+      ],
+      "outputs": [
+        { "path": "docs/page-loading-reliability.zh.md" },
+        { "path": "scripts/test-page-loading-ui.mjs" },
+        { "path": "scripts/test-project-service-macos.mjs" },
+        { "path": "scripts/test-deployed-page-loading.mjs" },
+        { "path": "artifacts/page-loading-webkit-main.png" }
+      ]
+    },
+    {
+      "title": "节点对话真正停止、编辑重发及桌面导出",
+      "functions": [
+        { "path": "public/app.js", "name": "stopDirectRun" },
+        { "path": "public/app.js", "name": "continueDirectRun" },
+        { "path": "server/deepseek-run.js", "name": "startDeepSeekTurn" },
+        { "path": "server/dialogue-actions.js", "name": "exportDialogueToDesktop" }
+      ],
+      "outputs": [
+        { "path": "docs/dialogue-actions.zh.md" },
+        { "path": "server/dialogue-actions.test.js" },
+        { "path": "server/subtree-workspace-ui.test.js" },
+        { "path": "artifacts/dialogue-actions-desktop.png" },
+        { "path": "artifacts/dialogue-actions-mobile.png" }
+      ]
+    },
+    {
+      "title": "子树切换按钮收进原有图谱标题栏",
+      "functions": [
+        { "path": "public/app.js", "name": "renderWorkspaceBanner" }
+      ],
+      "outputs": [
+        { "path": "docs/subtree-workspace.zh.md" },
+        { "path": "server/subtree-workspace-ui.test.js" },
+        { "path": "artifacts/compact-subtree-navigation-1440.png" },
+        { "path": "artifacts/compact-subtree-navigation-390.png" }
+      ]
+    },
+    {
+      "title": "底部复制与可折叠紧凑执行链",
+      "functions": [
+        { "path": "public/app.js", "name": "renderChainDock" },
+        { "path": "public/app.js", "name": "applyChainDockCollapseState" },
+        { "path": "public/app.js", "name": "copyChainLoopPrompt" }
+      ],
+      "outputs": [
+        { "path": "docs/compact-chain.zh.md" },
+        { "path": "server/subtree-workspace-ui.test.js" },
+        { "path": "artifacts/compact-chain-desktop.png" },
+        { "path": "artifacts/compact-chain-mobile.png" }
+      ]
+    },
+    {
+      "title": "节点编辑框直接拖入粘贴及本地路径资料导入",
+      "functions": [
+        { "path": "public/app.js", "name": "addEditorNodeMaterials" },
+        { "path": "public/app.js", "name": "attachmentTransfer" },
+        { "path": "server/chat-attachments.js", "name": "importLocalAttachment" }
+      ],
+      "outputs": [
+        { "path": "docs/node-materials.zh.md" },
+        { "path": "server/subtree-workspace-ui.test.js" },
+        { "path": "artifacts/node-editor-materials.png" }
+      ]
+    },
+    {
+      "title": "节点资料纳入Git及克隆恢复验证",
+      "functions": [
+        { "path": "server/chat-attachments.js", "name": "saveAttachment" }
+      ],
+      "outputs": [
+        { "path": "server/attachment-git.test.js" },
+        { "path": "llm-task-tree-kit/templates/gitignore.append" },
+        { "path": "docs/node-materials.zh.md" }
+      ]
+    },
+    {
+      "title": "节点持久资料、选择与直接及并行执行接入",
+      "functions": [
+        { "path": "server/node-materials.js", "name": "nodeMaterialContext" },
+        { "path": "public/app.js", "name": "openNodeMaterials" },
+        { "path": "server/codex-coordinator.js", "name": "plannerMaterialContext" }
+      ],
+      "outputs": [
+        { "path": "docs/node-materials.zh.md" },
+        { "path": "server/node-materials.test.js" },
+        { "path": "server/subtree-workspace-ui.test.js" },
+        { "path": "artifacts/node-materials.png" }
+      ]
+    },
+    {
+      "title": "修复本地JPEG原图通道、首轮路径附件与宏观编辑态",
+      "functions": [
+        { "path": "server/image-input.js", "name": "imageResult" },
+        { "path": "server/chat-attachments.js", "name": "attachPromptImages" },
+        { "path": "server/deepseek-run.js", "name": "executeCalls" }
+      ],
+      "outputs": [
+        { "path": "docs/local-image-input.zh.md" },
+        { "path": "docs/local-image-live.json" },
+        { "path": "docs/local-image-live-path-final.json" },
+        { "path": "server/image-input.test.js" }
+      ]
+    },
+    {
+      "title": "节点图片文档附件与鱼眼右上角执行小图标",
+      "functions": [
+        { "path": "public/app.js", "name": "addDirectRunAttachments" },
+        { "path": "server/chat-attachments.js", "name": "materializeAttachments" },
+        { "path": "public/app.js", "name": "renderFocusLens" }
+      ],
+      "outputs": [
+        { "path": "docs/chat-attachments.zh.md" },
+        { "path": "docs/chat-attachments-live.json" },
+        { "path": "server/chat-attachments.test.js" },
+        { "path": "artifacts/chat-attachments.png" }
+      ]
+    },
+    {
+      "title": "紧凑自动整理",
+      "functions": [
+        { "path": "public/app.js", "name": "buildContourSubtreeLayout" },
+        { "path": "public/app.js", "name": "placeContourTree" }
+      ],
+      "inputs": [{ "path": "task-tree.md", "line": 38 }],
+      "outputs": [{ "path": "public/app.js" }]
+    },
+    {
+      "title": "节点卡片摘要模式与活树精炼",
+      "functions": [
+        { "path": "public/app.js", "line": 2143, "name": "syncNodeCardCompactButton" },
+        { "path": "public/app.js", "line": 2163, "name": "toggleNodeCardCompact" },
+        { "path": "public/app.js", "line": 4980, "name": "displayNodeHeight" }
+      ],
+      "inputs": [{ "path": "task-tree.md", "line": 1 }],
+      "outputs": [
+        { "path": "task-tree.md", "line": 1 },
+        { "path": "public/index.html", "line": 1 },
+        { "path": "versions/202607220946224_精炼节点可读性.md", "line": 1 }
+      ]
+    },
+    {
+      "title": "图谱编辑与自动保存",
+      "functions": [
+        { "path": "public/app.js", "line": 4093, "name": "saveTree" }
+      ],
+      "promptZh": "prompts/01.zh.md",
+      "inputs": [{ "path": "task-tree.md", "line": 38 }],
+      "outputs": [{ "path": "task-tree.md", "line": 67 }]
+    },
+    {
+      "title": "关系图与执行流程双视图",
+      "functions": [
+        { "path": "public/app.js", "line": 5088, "name": "initFlowView" },
+        { "path": "public/flow-view.js", "line": 448, "name": "initFlowView" }
+      ],
+      "outputs": [{ "path": "public/flow-view.js", "line": 435 }]
+    },
+    {
+      "title": "I/O 文件路径预览",
+      "functions": [
+        { "path": "server.js", "line": 1, "name": "GET /api/file preview" }
+      ],
+      "inputs": [{ "path": "AGENTS.md", "line": 1 }],
+      "outputs": [{ "path": "task-tree.md", "line": 58 }]
+    },
+    {
+      "title": "焦点透镜保持完整工作台能力并使用顶部单一入口",
+      "functions": [
+        { "path": "public/app.js", "name": "renderFocusLens" },
+        { "path": "public/app.js", "name": "runFocusLensNode" },
+        { "path": "public/app.js", "name": "syncFocusLensToolbarButton" },
+        { "path": "public/app.js", "name": "setGraphView" }
+      ],
+      "inputs": [
+        { "path": "public/index.html" },
+        { "path": "public/styles.css" }
+      ],
+      "outputs": [
+        { "path": "scripts/test-focus-lens-integration.mjs" },
+        { "path": "artifacts/focus-lens-desktop.png" },
+        { "path": "artifacts/focus-lens-mobile.png" }
+      ]
+    },
+    {
+      "title": "让摘要节点按内容自适应宽高",
+      "functions": [
+        { "path": "public/app.js", "line": 3763, "name": "layoutNodeHeightById" },
+        { "path": "public/app.js", "line": 5511, "name": "compactNodeAutoWidth" },
+        { "path": "public/app.js", "line": 5589, "name": "measureRenderedCompactNodes" },
+        { "path": "public/app.js", "line": 5639, "name": "updateGraphCanvasSize" }
+      ],
+      "inputs": [
+        { "path": "task-tree.md", "line": 38 }
+      ],
+      "outputs": [
+        { "path": "scripts/test-content-sized-nodes.mjs" },
+        { "path": "artifacts/content-sized-nodes-macro.png" },
+        { "path": "artifacts/content-sized-nodes-detail.png" },
+        { "path": "artifacts/content-sized-nodes-mobile.png" }
+      ]
+    },
+    {
+      "title": "鱼眼显式单节点执行按钮",
+      "functions": [
+        { "path": "public/app.js", "name": "renderFocusLens" },
+        { "path": "public/app.js", "name": "runFocusLensNode" },
+        { "path": "public/app.js", "name": "runDirectNode" }
+      ],
+      "outputs": [
+        { "path": "server/subtree-workspace-ui.test.js" },
+        { "path": "artifacts/focus-lens-direct-main.png" },
+        { "path": "artifacts/focus-lens-direct-subtree.png" },
+        { "path": "artifacts/focus-lens-direct-reference.png" }
+      ]
+    },
+    {
+      "title": "明显的主子树导航与短过渡",
+      "functions": [
+        { "path": "public/app.js", "name": "workspaceEntryNode" },
+        { "path": "public/app.js", "name": "switchWorkspace" },
+        { "path": "public/app.js", "name": "animateWorkspaceChange" }
+      ],
+      "outputs": [
+        { "path": "server/subtree-workspace-ui.test.js" },
+        { "path": "docs/subtree-workspace.zh.md" },
+        { "path": "artifacts/subtree-navigation-1440.png" },
+        { "path": "artifacts/subtree-navigation-390.png" }
+      ]
+    },
+    {
+      "title": "子树独立画布与主树读写隔离",
+      "functions": [
+        { "path": "public/app.js", "name": "enterSubtreeWorkspace" },
+        { "path": "public/app.js", "name": "workspaceSaveRequest" },
+        { "path": "public/app.js", "name": "workspaceFocusStorageKey" },
+        { "path": "public/app.js", "name": "runFocusLensNode" }
+      ],
+      "outputs": [
+        { "path": "server/subtree-workspace-ui.test.js" },
+        { "path": "docs/subtree-workspace.zh.md" },
+        { "path": "artifacts/subtree-independent-desktop.png" },
+        { "path": "artifacts/subtree-independent-mobile.png" }
+      ]
+    },
+    {
+      "title": "平衡节点标签轨道与操作栏尺寸",
+      "inputs": [
+        { "path": "public/styles.css", "line": 3604 }
+      ],
+      "outputs": [
+        { "path": "scripts/test-node-core-summary-ui.mjs" },
+        { "path": "artifacts/inspect-node-columns.png" }
+      ]
+    }
+  ]
+}

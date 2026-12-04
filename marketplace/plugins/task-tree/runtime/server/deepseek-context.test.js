@@ -4,6 +4,88 @@ import { createDeepSeekContext, estimateContextTokens } from './deepseek-context
 
 const history = () => Array.from({ length: 12 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `消息${i}：` + '历史正文'.repeat(450) }));
 
+test('rolling summary packs the measured payload instead of halving safe transport capacity', async () => {
+  const original = {role:'assistant',content:'x'.repeat(534000)+'末尾约束：保留候选，不重放写入'};
+  const source=[original,{role:'user',content:'继续验收'}];
+  const pieces=[];
+  const context=createDeepSeekContext({summarize:async (batch,previous)=>{
+    pieces.push(batch);
+    assert.ok(estimateContextTokens([{role:'system',content:'摘要规则'.repeat(400)},
+      {role:'user',content:`前段摘要：${previous}\n历史：${batch}`}]) <= 270000-6000);
+    return '原成果已保存；验收候选，不重放写入。';
+  }});
+  const result=await context.prepare(source,{handoff:true});
+  assert.equal(pieces.length,2,'the observed 534 KB history needs two safe requests, not three');
+  assert.equal(pieces.join(''),JSON.stringify(original),'every source character reaches the summarizer in order');
+  assert.ok(result.includes(source.at(-1)));
+});
+
+test('summary packing charges JSON escaping and preserves all source boundaries', async () => {
+  const original={role:'assistant',content:'"\\\n'.repeat(60000)+'尾部事实'};
+  const pieces=[];
+  const context=createDeepSeekContext({summarize:async(batch,previous)=>{
+    pieces.push(batch);
+    assert.ok(estimateContextTokens([{role:'system',content:'摘要规则'.repeat(400)},
+      {role:'user',content:`前段摘要：${previous}\n历史：${batch}`}])<=270000-6000);
+    return '保留尾部事实和已保存成果。';
+  }});
+  await context.prepare([original,{role:'user',content:'继续'}],{handoff:true});
+  assert.equal(pieces.join(''),JSON.stringify(original));
+  assert.ok(pieces.length>=2,'escaping must count against the actual request budget');
+});
+
+test('changing host investigation notices keeps accepted usage but still charges all new content', async () => {
+  const rules = {role:'system',content:'全局规则'.repeat(34000)};
+  const request = {role:'user',content:'完成节点，不重做已保存操作'};
+  const notice = {role:'system',content:'【首轮调查】先读当前文件'};
+  const source = [rules,request,notice];
+  let summaries=0;
+  const context=createDeepSeekContext({summarize:async()=>{summaries++;return '进度摘要';}});
+  context.observeUsage([...source,{role:'system',content:'【本轮工具能力】read_file'}],[],{inputTokens:75000},{conversationMessages:source});
+  const next=[rules,request,{role:'assistant',tool_calls:[{id:'r'}]},
+    {role:'tool',tool_call_id:'r',content:'文件原文'.repeat(1000)},
+    {role:'system',content:'【调查完成后的执行方式选择】按实际依赖选择'}];
+  assert.ok(estimateContextTokens(next)>200000);
+  assert.equal(context.measure(next).basis,'accepted-usage-plus-estimated-delta');
+  assert.equal(await context.prepare(next),next);
+  assert.equal(summaries,0);
+  assert.equal(context.measure([{...rules,content:rules.content+'新规则'},...next.slice(1)]).basis,'local-estimate');
+});
+
+test('a useful summary above its prose target is accepted when the actual handoff has capacity', async () => {
+  let calls=0;
+  const source=[{role:'assistant',content:'历史'.repeat(6000)},{role:'user',content:'继续验证'}];
+  const useful='已保存接口v2，继续验证，不重放。'.repeat(300);
+  assert.ok(Buffer.byteLength(useful)>12000);
+  const events=[];
+  const context=createDeepSeekContext({windowTokens:64000,onCompaction:e=>events.push(e),summarize:async()=>{
+    calls++;return calls===1?useful:'已保存接口v2；继续验证。';
+  }});
+  const result=await context.prepare(source,{handoff:true});
+  assert.ok(estimateContextTokens(result)<60000);
+  assert.equal(calls,1,'do not run another high-effort model request just to enforce a soft prose size');
+  assert.ok(!events.some(e=>e.reason==='summary-output'));
+  assert.ok(result.some(m=>String(m.content).includes(useful)));
+});
+
+for(const force of [false,true])test(`large protected input uses ${force?'strict provider recovery':'remaining real capacity'} for tool summary acceptance`,async()=>{
+  const current={role:'user',content:'用户原文'.repeat(35000)};
+  const assistant={role:'assistant',tool_calls:[{id:'source',type:'function',function:{name:'read_file',arguments:'{"path":"source.md"}'}}]};
+  const receipt={role:'tool',tool_call_id:'source',content:'完整资料'.repeat(15000)+'尾部事实：两支独立调查，不重放已保存成果。'};
+  const source=[current,assistant,receipt],original=JSON.stringify(source),calls=[];
+  const useful='已核验独立范围；保留来源证据。'.repeat(150);
+  assert.ok(Buffer.byteLength(useful)>4000);
+  const context=createDeepSeekContext({protectedMessages:[current],summarize:async(batch,previous,options)=>{
+    calls.push({batch,options});return calls.length===1?useful:'已核验独立范围；保留来源证据。';
+  }});
+  const result=await context.prepare(source,{force});
+  assert.ok(estimateContextTokens(result)<266000);
+  assert.equal(calls.length,force?2:1,'an advisory prose target must not trigger an unnecessary paid repair');
+  assert.ok(calls[0].batch.includes('尾部事实'));
+  assert.ok(result.includes(current));assertCompletedToolGroup(result,['source']);
+  assert.equal(JSON.stringify(source),original);
+});
+
 function historyNearTokens(target) {
   const messages = [{ role: 'system', content: '保留固定规则' }];
   let index = 0;
@@ -116,19 +198,19 @@ test('an oversized rolling memory is condensed before retrying the failed delta'
   assert.equal(repairs[0],memory,'the exact prior memory is refined, not discarded');
 });
 
-test('improving oversized drafts continue semantic repair rather than stopping at two attempts',async()=>{
+test('forced provider recovery: improving oversized drafts continue semantic repair rather than stopping at two attempts',async()=>{
   let calls=0;const seen=[];
   const drafts=[1000,950,900].map(n=>'超长有效草稿'.repeat(n)+'末尾：已保存，不能重放。');
   const context=createDeepSeekContext({windowTokens:64000,summarize:async(batch,previous,options)=>{
     seen.push({batch,previous,options});return drafts[calls++]||'接口v2；已保存，不重放；继续验收。';
   }});
   const source=[{role:'assistant',content:'完整原历史。'.repeat(400)},{role:'user',content:'继续'}];
-  const result=await context.prepare(source,{initial:true,handoff:true});
+  const result=await context.prepare(source,{initial:true,handoff:true,force:true});
   assert.ok(estimateContextTokens(result)<estimateContextTokens(source));
   assert.equal(calls,4);assert.ok(seen.slice(1).every((s,i)=>s.options.purpose==='summary-repair'&&s.batch===drafts[i]));
 });
 
-test('consecutive over-budget summaries progressively tighten the semantic target while preserving complete drafts',async()=>{
+test('forced provider recovery: consecutive over-budget summaries progressively tighten the semantic target while preserving complete drafts',async()=>{
   const seen=[];
   const tail='末尾约束：接口v2；已保存操作不能重放；保留未验证状态。';
   const drafts=[13661,13307,12546].map(bytes=>'正文'.repeat(Math.ceil(bytes/6))+tail);
@@ -137,9 +219,9 @@ test('consecutive over-budget summaries progressively tighten the semantic targe
     return drafts[seen.length-1]||'接口v2；已保存操作不能重放；产物仍未验证，继续最终验收。';
   }});
   const source=[{role:'assistant',content:'原始历史材料。'.repeat(400)},{role:'user',content:'继续验收'}];
-  const snapshot=JSON.stringify(source),result=await context.prepare(source,{initial:true,handoff:true});
+  const snapshot=JSON.stringify(source),result=await context.prepare(source,{initial:true,handoff:true,force:true});
   assert.equal(seen.length,4);
-  assert.deepEqual(seen.map(s=>s.options.maxOutputBytes),[12000,8400,5880,4116],
+  assert.deepEqual(seen.map(s=>s.options.maxOutputBytes),[9600,6720,4704,3292],
     'a repeated oversized draft must not receive the same ineffective 8400-byte target');
   for(let i=1;i<seen.length;i++){
     assert.equal(seen[i].batch,drafts[i-1],'each repair consumes the complete latest draft, including tail constraints');
@@ -150,7 +232,22 @@ test('consecutive over-budget summaries progressively tighten the semantic targe
   assert.equal(JSON.stringify(source),snapshot,'raw history is never modified');
 });
 
-test('transient summary retries retain the semantic target until actual oversized output supplies feedback',async()=>{
+test('first summary target leaves headroom for byte-budget variance without a repair request',async()=>{
+  let calls=0;
+  const context=createDeepSeekContext({windowTokens:64000,summarize:async(_batch,_prior,options)=>{
+    calls++;
+    // A model overshoots its requested target by 15%, a transport-independent
+    // reproduction of summaries narrowly exceeding the acceptance budget.
+    return 'x'.repeat(Math.floor(options.maxOutputBytes*1.15))+'保留尾部约束：不重放已保存操作。';
+  }});
+  const source=[{role:'assistant',content:'完整历史资料。'.repeat(1000)},{role:'user',content:'继续'}];
+  const result=await context.prepare(source,{initial:true,handoff:true});
+  assert.equal(calls,1,'a small target overshoot should not cost another model call');
+  assert.ok(result.some(message=>message.content?.includes('保留尾部约束')));
+  assert.ok(source[0].content.endsWith('完整历史资料。'),'raw archive remains intact');
+});
+
+test('forced provider recovery: transient summary retries retain the semantic target until actual oversized output supplies feedback',async()=>{
   const seen=[];
   const draft='超长有效草稿。'.repeat(1000)+'末尾：已保存，不重放。';
   const context=createDeepSeekContext({windowTokens:64000,summarize:async(batch,previous,options)=>{
@@ -159,8 +256,8 @@ test('transient summary retries retain the semantic target until actual oversize
     if(seen.length<=3)return seen.length===1?draft:draft.replace('超长有效草稿。','精炼草稿。');
     return '已保存，不重放；继续验收。';
   }});
-  await context.prepare([{role:'assistant',content:'原始历史。'.repeat(400)},{role:'user',content:'继续'}],{initial:true,handoff:true});
-  assert.deepEqual(seen.map(s=>s.options.maxOutputBytes),[12000,8400,8400,5880]);
+  await context.prepare([{role:'assistant',content:'原始历史。'.repeat(400)},{role:'user',content:'继续'}],{initial:true,handoff:true,force:true});
+  assert.deepEqual(seen.map(s=>s.options.maxOutputBytes),[9600,6720,6720,4704]);
   assert.equal(seen[1].batch,seen[2].batch,'a transport retry must not lose or replace the failed draft');
 });
 
@@ -206,7 +303,7 @@ test('oversize Chinese summaries are re-condensed from the draft with an explici
   assert.equal(seen[1].batch,draft,'repair operates on the complete draft, including tail constraints');
   assert.equal(seen[1].previous,'','draft already incorporates previous memory');
   assert.equal(seen[1].options.purpose,'summary-repair');
-  assert.equal(seen[0].options.maxOutputBytes,12000,'budget uses the same byte unit as validation');
+  assert.equal(seen[0].options.maxOutputBytes,9600,'requested byte target leaves 20% headroom below the 12000-byte acceptance limit');
   assert.ok(seen[1].options.maxOutputBytes<seen[0].options.maxOutputBytes,'repair asks for headroom');
   assert.equal(JSON.stringify(source),original);
 });

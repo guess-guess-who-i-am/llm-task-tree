@@ -59,7 +59,7 @@
 | `scripts/steps/<nodeId>/latest/report.zh.md` | **中文审计主入口**（UI 步骤详情可点） |
 | `prompts/*.en.md` / `*.zh.md` | 英文原文 + 中文备份 |
 
-完成某步或方法变更后：`GET /api/flow-script/drift` → 更新 blocks → `PUT /api/flow-step`。详见 **`scripts/steps/README.md`**。
+步骤记录不再自动生成或强制要求。树表示问题逻辑，不必与执行流程一致；只有明确要求编辑流程时才使用流程工具。已有记录保留。
 
 ## Schema：`flow-script/v1`
 

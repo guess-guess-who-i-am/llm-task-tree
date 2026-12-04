@@ -7,6 +7,7 @@
 .task-tree-dialogue-drafts.json.*.tmp
 .task-tree-direct-state.json.*.tmp
 .task-tree-dialogue-backups/
+.task-tree-diagnostics/
 .task-tree-direct-timing.json
 .task-tree-direct-timing.json.*.tmp
 .task-tree-server.pid
@@ -66,3 +67,8 @@ open-webSearch/
 # Node images/documents and their manifests travel with the project.
 !.task-tree-attachments/
 !.task-tree-attachments/**
+
+api-tree-connections/
+
+.task-tree-chat-queue.json
+.task-tree-chat-queue.json.tmp

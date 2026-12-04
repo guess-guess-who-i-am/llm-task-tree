@@ -1,0 +1,13 @@
+import fs from 'node:fs/promises';
+const base=process.env.DOCTOR_IDE_URL||'http://127.0.0.1:33283';
+const {markdown}=await(await fetch(base+'/api/tree?tree=doctor-workflow')).json();
+if(!/^# Edges\s*$/m.test(markdown))throw new Error('新树缺少边区段');
+const original=await fs.readFile('docs/doctor-workflow/initial-tree.md','utf8');
+const originalEdges=original.match(/^# Edges[^]*$/m)?.[0];
+if(!originalEdges||!/^## E_DOC_1 /m.test(originalEdges))throw new Error('原始业务关系缺失');
+if(/^## /m.test(markdown.split(/^# Edges\s*$/m)[1]||''))throw new Error('树已有关系，不覆盖');
+const response=await fetch(base+'/api/tree',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({treeId:'doctor-workflow',markdown:markdown.replace(/^# Edges[^]*$/m,originalEdges),reason:'修复旧前端未识别业务关系ID导致的连线丢失'})});
+const receipt=await response.json();
+await fs.writeFile('docs/doctor-workflow/edge-repair-receipt.json',JSON.stringify(receipt,null,2)+'\n');
+if(!response.ok)throw new Error(JSON.stringify(receipt));
+console.log(JSON.stringify({ok:receipt.ok,edges:[...originalEdges.matchAll(/^## /gm)].length,changes:receipt.changes}));

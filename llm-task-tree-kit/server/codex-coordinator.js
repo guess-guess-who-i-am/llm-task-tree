@@ -452,6 +452,7 @@ const PLANNER_OUTPUT_SCHEMA = {
   properties: {
     summary: { type: "string", minLength: 1 },
     sharedContract: { type: 'string' },
+    ensureSourceTreeDelivery: {type:'boolean',description:'仅在用户本轮要求把最终成果写回当前来源节点时为 true。'},
     acceptanceCriteria: JOB_DELIVERY_PROPERTIES.acceptanceCriteria,
     coverage: {
       type: "array",
@@ -1173,8 +1174,9 @@ export function buildPlannerPrompt(markdown, objective = "", history = [], treeS
     ALLOCATION_GUIDANCE,
     CONTENT_TREE_OWNERSHIP,
     "覆盖：把本轮每个明确目标或验收条件写进 coverage，映射到真正交付该能力的 taskId；研究或中间文件不是能力完成。",
-    "粒度：一步对应一个用户可观察的结果，太小会拖慢、太大必跳步；按最终成果和耦合关系分组，不按文件数平均；独立成果可用 task_tree_compare_execution 的 partition生成平衡分组，与一人整体方案比较；把选定分组逐项转成jobs，各支自己查证、实现、测试并回写最终节点。已就绪的独立成果可与等待链并行。",
-    "字段：title 用简短中文，purpose 写这一步服务用户的哪个最终结果、为什么必须有它、成功时用户能看到什么；instruction 写清输入、成果、边界、完成依据和回写节点，并说清现状与目标的具体差距，避免只有“研究/优化/完善”这类没有判据的说法；为实际文件或树改动填 deliverables（path、mode、可选的 nodeIds），只读论证不必造文件。acceptanceCriteria 写可观察的业务完成依据。",
+    '仅在用户要求将本轮最终成果写回当前来源节点时设置 ensureSourceTreeDelivery=true。选中节点作为上下文不等于要求写回；其他明确要求的树文件或节点放进实际责任人的 deliverables。',
+    "粒度：一步对应一个用户可观察的结果，太小会拖慢、太大必跳步；按最终成果和耦合关系分组，不按文件数平均；独立成果可用 task_tree_compare_execution 的 partition生成平衡分组，与一人整体方案比较；把选定分组逐项转成jobs，各支自己查证、实现、测试并直接交付。已就绪的独立成果可与等待链并行。",
+    "字段：title 用简短中文，purpose 写这一步服务用户的哪个最终结果、为什么必须有它、成功时用户能看到什么；instruction 写清输入、成果、边界和完成依据，并说清现状与目标的具体差距，避免只有“研究/优化/完善”这类没有判据的说法；为实际文件或树改动填 deliverables（path、mode、可选的 nodeIds），只读论证不必造文件。acceptanceCriteria 写可观察的业务完成依据。",
     "依赖：真实产物依赖用 inputPaths + dependsOn 指向本轮生产者的 taskId，生产者在 deliverables 声明同一路径；非文件型强依赖写 dependencyReason。已有输入不必等待重新生产，泛泛的“先研究再实现”不构成依赖。",
     "边界：只拆本轮目标直接需要的交付物；writeSet 只是提示，可重叠，可包含 task-tree.md、项目元数据和任务明确要求的外部路径。删除或移动已有文件时在 deliverables 声明旧路径。job.nodeId 必须是来源树中已存在的节点。",
     "共享接口：sharedContract 只补用户未定的跨分支调用形状、字段和失败语义，不改写已明确接口或示例；相同原文发给全部 Worker。",
@@ -1520,6 +1522,7 @@ function normalizePlan(output, markdown, objective = "", { minimum = 1, availabl
   return {
     summary: String(parsed.summary || "自动生成的并行计划").trim(),
     sharedContract: String(parsed.sharedContract || ''),
+    ...(parsed.ensureSourceTreeDelivery===true?{ensureSourceTreeDelivery:true}:{}),
     acceptanceCriteria: normalizeDeliveryContract({acceptanceCriteria:parsed.acceptanceCriteria}).acceptanceCriteria,
     jobs,
     coverage: Array.isArray(parsed.coverage) ? parsed.coverage : [],
@@ -2628,7 +2631,10 @@ export function createParallelCodexCoordinator({
       if(createdWorker&&seededFiles.length){
         // This is before model execution. Do not redefine the base of a dirty
         // resumed worker: its existing report is already an output to preserve.
-        job.sourceCommit=await workspace.seedWorkerBaseline(job.workerPath,job.sourceCommit,seededFiles);
+        job.sourceBaselineCheckpoint=await workspace.seedWorkerBaseline(job.workerPath,job.sourceCommit,seededFiles,{
+          owner:`${run.id}/${job.taskId}/baseline`,signal:workerSignal
+        });
+        job.sourceCommit=job.sourceBaselineCheckpoint.commit;
         event(run,'worker_execution_inputs_seeded',{taskId:job.taskId,files:seededFiles,sourceCommit:job.sourceCommit});
         await persist(run);
       }
@@ -3919,6 +3925,7 @@ export function createParallelCodexCoordinator({
         history: run.goal.history, treeSummary
       });
       run.sharedContract = plan.sharedContract;
+      run.ensureSourceTreeDelivery ||= plan.ensureSourceTreeDelivery===true;
       const sourceNodeId=run.sourceSelection?.nodeId||run.goal?.stageNodeId;
       const sourceLocation=run.ensureSourceTreeDelivery?await findLinkedTreeNode({projectRoot,treeFile:source.tree.path,markdown:source.markdown},sourceNodeId):null;
       if(run.ensureSourceTreeDelivery&&!sourceLocation)throw Object.assign(new Error(`选中来源树中不存在节点：${source.tree.path} · ${sourceNodeId}；请刷新节点后执行。`),{code:'SOURCE_TREE_NODE_NOT_FOUND',stage:'source-tree-delivery'});
@@ -4409,6 +4416,7 @@ export function createParallelCodexCoordinator({
         }
         if(workspace.releaseCheckpoint)for(const job of run.jobs){
           await workspace.releaseCheckpoint(job.workspaceCheckpoint);
+          await workspace.releaseCheckpoint(job.sourceBaselineCheckpoint);
           await workspace.releaseCheckpoint(job.dependencyRefreshCheckpoint);
           await workspace.releaseCheckpoint(job.workerDelivery);
         }

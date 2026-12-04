@@ -1,68 +1,53 @@
-import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {createGlobalMcp, GLOBAL_MCP_TOOLS} from './global-mcp.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const protocols = ['2025-06-18', '2025-03-26', '2024-11-05'];
+const server = 'workspace-tree';
+const sessionName = 'task_tree_session';
 
-export async function createTaskTreeAgentTools({ cwd, environment = {}, signal } = {}) {
-  const child = spawn(process.execPath, [path.join(root, 'scripts', 'mcp-server.mjs'), '--project-root', path.resolve(cwd || process.cwd())], {
-    cwd: root, env: { ...process.env, ...environment }, stdio: ['pipe', 'pipe', 'pipe']
-  });
-  let id = 0;
-  let buffer = '', stderr = '', closed = false;
-  const pending = new Map();
-  function rejectAll(error) { for (const item of pending.values()) item.reject(error); pending.clear(); }
-  const close = async () => { closed = true; signal?.removeEventListener('abort', abort); rejectAll(new Error('任务树 MCP 已关闭')); try { child.stdin.end(); child.kill('SIGTERM'); } catch {} };
-  const abort = () => { void close(); };
-  signal?.addEventListener('abort', abort, { once: true });
-  child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
-  child.stdout.setEncoding('utf8').on('data', chunk => {
-    buffer += chunk;
-    for (;;) {
-      const i = buffer.indexOf('\n'); if (i < 0) break;
-      const line = buffer.slice(0, i).trim(); buffer = buffer.slice(i + 1);
-      if (!line) continue;
-      let message;
-      try { message = JSON.parse(line); } catch { continue; }
-      const item = pending.get(message.id);
-      if (!item) continue;
-      pending.delete(message.id);
-      if (message.error) item.reject(new Error(message.error.message || JSON.stringify(message.error)));
-      else item.resolve(message.result);
-    }
-  });
-  child.once('error', error => { closed = true; rejectAll(error); });
-  child.once('close', code => { closed = true; signal?.removeEventListener('abort', abort); rejectAll(new Error(`任务树 MCP 退出（${code}）：${stderr.slice(-500)}`)); });
-  child.stdin.on('error', error => rejectAll(error));
-  const request = (method, params = {}) => new Promise((resolve, reject) => {
-    if (closed || signal?.aborted) return reject(new Error('任务树 MCP 已关闭'));
-    const requestId = ++id;
-    pending.set(requestId, { resolve, reject });
-    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params })}\n`);
-  });
+// Use the same SDK transport, deadline-free execution and isolated cancellation
+// as global MCP. A wait budget yields control; it never retries/cancels a write.
+export async function createTaskTreeAgentTools({cwd, environment = {}, signal, yieldMs = 10000} = {}) {
+  const mcp = createGlobalMcp({cwd, environment:{...process.env,...environment}, signal,
+    loadServers:async()=>[{name:server,enabled:true,transport:{type:'stdio',command:process.execPath,
+      args:[path.join(root,'scripts','mcp-server.mjs'),'--project-root',path.resolve(cwd || process.cwd())],
+      cwd:root,env:environment}}]});
+  const project = result => {
+    if(result.running || result.alreadyDelivered)return {...result,next:result.running
+      ? '调用仍在执行；使用 task_tree_session poll 查看进度和最终回执，疑似挂起时先诊断再 stop；不要重复发起相同操作。'
+      : undefined};
+    const text = result?.content?.filter(item=>item.type==='text').map(item=>item.text).join('\n');
+    if(result?.isError)throw new Error(text || '任务树工具失败');
+    // Preserve the full multimodal envelope and metadata, also on a late poll.
+    if(result?.content?.some(item=>item.type!=='text'))return result;
+    let value;
+    try{value=text?JSON.parse(text):result;}catch{return result;}
+    return value && typeof value==='object' && !Array.isArray(value)
+      ? {...value,sessionId:result.sessionId,running:false,cancelled:result.cancelled} : value;
+  };
   try {
-    const initialize = await request('initialize', { protocolVersion: protocols[0], capabilities: {}, clientInfo: { name: 'deepseek-agent', version: '1' } });
-    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {}})}\n`);
-    const listed = await request('tools/list');
-    const tools = (listed.tools || []).map(item => ({ type: 'function', function: { name: item.name, description: item.description || '', parameters: item.inputSchema || { type: 'object', properties: {} } } }));
-    return {
-      tools,
-      instructions: initialize.instructions || '',
-      serverInfo: initialize.serverInfo || {},
-      call: async (name, args = {}) => {
-        const result = await request('tools/call', { name, arguments: args });
-        const text = result?.content?.filter(item => item.type === 'text').map(item => item.text).join('\n');
-        if (result?.isError) throw new Error(text || `任务树工具失败：${name}`);
-        // A JSON caption does not replace companion images/resources. The model
-        // transport owns native multimodal projection of the complete envelope.
-        if(result?.content?.some(item=>item.type!=='text'))return result;
-        try { return text ? JSON.parse(text) : result; } catch { return result; }
-      },
-      close
+    const listed=await mcp.call('mcp_list_tools',{server});
+    const session=GLOBAL_MCP_TOOLS.find(tool=>tool.function.name==='mcp_session');
+    const tools=listed.tools.map(item=>({type:'function',function:{name:item.name,
+      description:item.description||'',
+      parameters:item.inputSchema || {type:'object',properties:{}}}}));
+    tools.push({...session,function:{...session.function,name:sessionName,
+      description:'查询本 Agent 本地任务树长调用的最终回执或停止单个调用。poll/stop，waitMs 默认10000、最多30000；running不是成功；不重发原调用，停止后核对写入副作用。',
+      parameters:session.function.parameters}});
+    const instructions=[listed.instructions || '', '任务树工具长调用等待10秒后返回 running 和 sessionId，原调用仍执行；用 task_tree_session poll 取最终回执，疑似卡住先诊断再 stop。不要重发写入。例：{"sessionId":"返回的sessionId","action":"poll","waitMs":10000}。重复等待没有进展时检查工具子进程或服务；不能把 running 当成功，停止后核对已有写入。'].join('\n');
+    const createSession=({signal:ownerSignal}={})=>{
+      const owner=Symbol('tree-session');
+      const controller=new AbortController();
+      const combined=AbortSignal.any([ownerSignal,controller.signal].filter(Boolean));
+      let closing;
+      return {tools,instructions,serverInfo:listed.serverInfo || '',
+        pending:()=>mcp.pending(owner).map(item=>({...item,tool:sessionName})),
+        call:async(name,args={})=>project(name===sessionName
+          ? await mcp.call('mcp_session',args,{owner,signal:combined})
+          : await mcp.call('mcp_call_tool',{server,name,arguments:args,yieldMs},{owner,signal:combined})),
+        close:()=>{controller.abort(new Error('Agent session closed'));return closing ||= mcp.release(owner);}};
     };
-  } catch (error) {
-    await close();
-    throw error;
-  }
+    return {...createSession({signal}),createSession,close:()=>mcp.close()};
+  }catch(error){await mcp.close();throw error;}
 }

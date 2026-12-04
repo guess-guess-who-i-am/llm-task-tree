@@ -26,9 +26,9 @@ async function fixture(t) {
   return root;
 }
 
-for(const verdict of ['pass','failed'])test(`real Stop records ${verdict} after review repair with one model request`,async t=>{
+for(const verdict of ['pass','failed','blocked'])test(`real Stop records ${verdict} after review repair with one model request`,async t=>{
   const root=await fixture(t),requests=[];
-  const review={verdict,reason:verdict==='pass'?'修复与测试通过':'修复后断言失败',evidence:['实际断言结果'],...(verdict==='failed'?{rootCause:'接口值仍错误'}:{})};
+  const review={verdict,reason:verdict==='pass'?'修复与测试通过':verdict==='blocked'?'外部服务离线，待恢复后核验':'修复后断言失败',evidence:['实际断言结果'],...(verdict==='failed'?{rootCause:'接口值仍错误',issues:[{id:'value',problem:'接口值仍错误'}]}:{})};
   t.mock.method(globalThis,'fetch',async(_url,init)=>{
     requests.push(JSON.parse(init.body));
     // A real on-disk repair, after UserPromptSubmit recorded the baseline.
@@ -50,9 +50,9 @@ for(const verdict of ['pass','failed'])test(`real Stop records ${verdict} after 
   assert.equal(step.substeps.at(-1).outputs[0].path,'result.js');
 });
 
-for(const verdict of ['pass','failed'])test(`real Stop accepts document-only correction with tree consistency and preserves ${verdict} in one request`,async t=>{
+for(const verdict of ['pass','failed','blocked'])test(`real Stop accepts document-only correction with tree consistency and preserves ${verdict} in one request`,async t=>{
   const root=await fixture(t);let requests=0;
-  const review={verdict,reason:'已修正文献获取方式',evidence:['PDF已存在且方案引用一致'],treeState:{status:'consistent',reason:'N1已记录交付物与缺口，此次勘误不改变任务进度'}};
+  const review={verdict,reason:verdict==='blocked'?'必要外部来源离线，待恢复后续接':'已修正文献获取方式',evidence:['PDF已存在且方案引用一致'],...(verdict==='failed'?{issues:[{id:'reference',problem:'必要来源结论与原文不符'}]}:{}),treeState:{status:'consistent',reason:'N1已记录交付物与缺口，此次勘误不改变任务进度'}};
   t.mock.method(globalThis,'fetch',async()=>{
     requests++;
     await mkdir(path.join(root,'knowledge-base'),{recursive:true});

@@ -12,20 +12,10 @@ scripts/steps/<nodeId>/latest/
   outputs/           # 本步产出文件
 ```
 
-## 何时写入（Agent）
+## 使用范围
 
-**同一轮完成某 flow 步骤后**（改代码、跑命令、链式推进）：
-
-1. 更新 `scripts/steps/<nodeId>/latest/step.json`
-2. 写/更新 `report.zh.md`（中文索引，链到 prompt 与产出）
-3. 英文 prompt 单独放 `prompts/*.en.md`；中文放 `*.zh.md`
-4. 同步该块 `status`（`PUT /api/flow-script/sync-status` 或手动改 `project.json`）
-
-**方法/顺序变更时**（Problem、Approach、增删步骤）：
-
-1. `GET /api/flow-script/drift`
-2. 更新 `scripts/project.json` 的 `blocks` 或 `POST /api/flow-script/rebuild`
-3. 为新增 nodeId 创建空 `step.json` 骨架
+不再自动生成或要求步骤记录。已有记录保留；只有用户明确要求整理某份记录时才手动编辑。
+任务树按问题和解决思路组织，不必与执行流程的块、顺序或状态一致。交付是否有效由真实测试和验收判断。
 
 ## step.json 最小示例
 

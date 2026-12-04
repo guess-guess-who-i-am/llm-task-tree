@@ -1,0 +1,294 @@
+{
+  "testedAt": "2026-10-09T06:54:58.405Z",
+  "scope": "合成绿色背景数字246的JPEG；首轮路径预载及常驻共享Worker原图工具；真实当前网关、全局配置和Hook；不运行用户节点",
+  "results": [
+    {
+      "kind": "first-request-path",
+      "status": "completed",
+      "elapsedMs": 44127,
+      "answer": "背景颜色：绿色（深/中绿），数字：246。本轮已完成（只读识图，未修改任何文件）。",
+      "error": "",
+      "timing": {
+        "startedAt": "2026-10-09T06:54:14.607Z",
+        "requestMs": 42040,
+        "totalMs": 43540,
+        "provider": "deepseek",
+        "rounds": [
+          {
+            "round": 1,
+            "startedAt": "2026-10-09T06:54:17.327Z",
+            "requestMs": 39320,
+            "streamMs": 1495,
+            "totalMs": 40815,
+            "toolCalls": 0,
+            "requestBytes": 67470,
+            "model": "deepseek-v4.1-flash",
+            "attempts": [
+              {
+                "attempt": 1,
+                "endpoint": "https://api.yujianwudi.top/v1",
+                "startedAt": "2026-10-09T06:54:17.327Z",
+                "status": null,
+                "requestMs": 10532,
+                "responseHeaders": {},
+                "errorCode": "UND_ERR_CONNECT_TIMEOUT",
+                "totalMs": 10532,
+                "retryDelayMs": 442
+              },
+              {
+                "attempt": 2,
+                "endpoint": "https://yujianwudi.top/v1",
+                "startedAt": "2026-10-09T06:54:28.305Z",
+                "status": null,
+                "requestMs": 10517,
+                "responseHeaders": {},
+                "errorCode": "UND_ERR_CONNECT_TIMEOUT",
+                "totalMs": 10517,
+                "retryDelayMs": 735
+              },
+              {
+                "attempt": 3,
+                "endpoint": "https://yujianwudi.net/v1",
+                "startedAt": "2026-10-09T06:54:39.559Z",
+                "status": 200,
+                "requestMs": 17088,
+                "responseHeaders": {
+                  "server": "cloudflare",
+                  "cf-ray": "a47b79bd6ecbcb9c-LAX"
+                }
+              }
+            ],
+            "finishReason": "stop"
+          }
+        ],
+        "tools": [
+          {
+            "round": 0,
+            "toolCallId": "host-0-f4257b37-42b5-4196-9920-bb9b25562c23",
+            "toolName": "task_tree_focus",
+            "startedAt": "2026-10-09T06:54:17.321Z",
+            "preHookMs": 1,
+            "executeMs": 1,
+            "postHookMs": 1,
+            "durationMs": 4,
+            "endedAt": "2026-10-09T06:54:17.325Z"
+          },
+          {
+            "round": 0,
+            "toolCallId": "host-1-f4257b37-42b5-4196-9920-bb9b25562c23",
+            "toolName": "task_tree_summary",
+            "startedAt": "2026-10-09T06:54:17.322Z",
+            "preHookMs": 1,
+            "executeMs": 3,
+            "postHookMs": 1,
+            "durationMs": 5,
+            "endedAt": "2026-10-09T06:54:17.327Z"
+          }
+        ],
+        "runtimeMs": 58,
+        "workerPid": 14536,
+        "hooks": [
+          {
+            "event": "SessionStart",
+            "toolCallId": null,
+            "durationMs": 93
+          },
+          {
+            "event": "UserPromptSubmit",
+            "toolCallId": null,
+            "durationMs": 2561
+          },
+          {
+            "event": "PreToolUse",
+            "toolCallId": "host-0-f4257b37-42b5-4196-9920-bb9b25562c23",
+            "durationMs": 1
+          },
+          {
+            "event": "PreToolUse",
+            "toolCallId": "host-1-f4257b37-42b5-4196-9920-bb9b25562c23",
+            "durationMs": 1
+          },
+          {
+            "event": "PostToolUse",
+            "toolCallId": "host-0-f4257b37-42b5-4196-9920-bb9b25562c23",
+            "durationMs": 1
+          },
+          {
+            "event": "PostToolUse",
+            "toolCallId": "host-1-f4257b37-42b5-4196-9920-bb9b25562c23",
+            "durationMs": 1
+          },
+          {
+            "event": "Stop",
+            "toolCallId": null,
+            "durationMs": 3
+          }
+        ],
+        "readWaves": [
+          {
+            "round": 0,
+            "wave": 1,
+            "width": 2,
+            "itemIds": [
+              "host-0-f4257b37-42b5-4196-9920-bb9b25562c23",
+              "host-1-f4257b37-42b5-4196-9920-bb9b25562c23"
+            ],
+            "startedAt": "2026-10-09T06:54:17.321Z",
+            "endedAt": "2026-10-09T06:54:17.327Z",
+            "durationMs": 5.479000000000269,
+            "failed": 0,
+            "executions": [
+              {
+                "itemId": "host-0-f4257b37-42b5-4196-9920-bb9b25562c23",
+                "index": 0,
+                "startedAt": "2026-10-09T06:54:17.321Z",
+                "endedAt": "2026-10-09T06:54:17.325Z",
+                "durationMs": 3.753791999999976,
+                "failed": false,
+                "status": "fulfilled"
+              },
+              {
+                "itemId": "host-1-f4257b37-42b5-4196-9920-bb9b25562c23",
+                "index": 1,
+                "startedAt": "2026-10-09T06:54:17.322Z",
+                "endedAt": "2026-10-09T06:54:17.327Z",
+                "durationMs": 5.08179199999995,
+                "failed": false,
+                "status": "fulfilled"
+              }
+            ]
+          }
+        ]
+      },
+      "attachmentCount": 1
+    },
+    {
+      "kind": "runtime-view-image",
+      "status": "completed",
+      "elapsedMs": 33005,
+      "answer": "背景颜色：绿色（纯绿色底色）。数字：246。\n\n本轮已完成：只回答，未改任何文件、未调用 shell。",
+      "error": "",
+      "timing": {
+        "startedAt": "2026-10-09T06:54:14.292Z",
+        "requestMs": 25113,
+        "totalMs": 33005,
+        "provider": "deepseek",
+        "rounds": [
+          {
+            "round": 1,
+            "startedAt": "2026-10-09T06:54:16.084Z",
+            "requestMs": 23321,
+            "streamMs": 7882,
+            "totalMs": 31203,
+            "toolCalls": 0,
+            "requestBytes": 44363,
+            "model": "deepseek-v4.1-flash",
+            "attempts": [
+              {
+                "attempt": 1,
+                "endpoint": "https://api.yujianwudi.top/v1",
+                "startedAt": "2026-10-09T06:54:16.084Z",
+                "status": null,
+                "requestMs": 343,
+                "responseHeaders": {},
+                "errorCode": "ECONNRESET",
+                "totalMs": 343,
+                "retryDelayMs": 392
+              },
+              {
+                "attempt": 2,
+                "endpoint": "https://yujianwudi.top/v1",
+                "startedAt": "2026-10-09T06:54:16.820Z",
+                "status": null,
+                "requestMs": 10446,
+                "responseHeaders": {},
+                "errorCode": "UND_ERR_CONNECT_TIMEOUT",
+                "totalMs": 10446,
+                "retryDelayMs": 632
+              },
+              {
+                "attempt": 3,
+                "endpoint": "https://yujianwudi.net/v1",
+                "startedAt": "2026-10-09T06:54:27.901Z",
+                "status": 200,
+                "requestMs": 11504,
+                "responseHeaders": {
+                  "server": "cloudflare",
+                  "cf-ray": "a47b79866e5bcb82-LAX"
+                }
+              }
+            ],
+            "finishReason": "stop"
+          }
+        ],
+        "tools": [
+          {
+            "round": 0,
+            "toolCallId": "host-view-original-jpeg",
+            "toolName": "view_image",
+            "startedAt": "2026-10-09T06:54:16.081Z",
+            "preHookMs": 1,
+            "executeMs": 1,
+            "postHookMs": 0,
+            "durationMs": 2,
+            "endedAt": "2026-10-09T06:54:16.083Z"
+          }
+        ],
+        "runtimeMs": 55,
+        "workerPid": 14536,
+        "hooks": [
+          {
+            "event": "SessionStart",
+            "toolCallId": null,
+            "durationMs": 102
+          },
+          {
+            "event": "UserPromptSubmit",
+            "toolCallId": null,
+            "durationMs": 1625
+          },
+          {
+            "event": "PreToolUse",
+            "toolCallId": "host-view-original-jpeg",
+            "durationMs": 1
+          },
+          {
+            "event": "PostToolUse",
+            "toolCallId": "host-view-original-jpeg",
+            "durationMs": 0
+          },
+          {
+            "event": "Stop",
+            "toolCallId": null,
+            "durationMs": 7
+          }
+        ],
+        "readWaves": [
+          {
+            "round": 0,
+            "wave": 1,
+            "width": 1,
+            "itemIds": [
+              "host-view-original-jpeg"
+            ],
+            "startedAt": "2026-10-09T06:54:16.081Z",
+            "endedAt": "2026-10-09T06:54:16.084Z",
+            "durationMs": 3.042708000000175,
+            "failed": 0,
+            "executions": [
+              {
+                "itemId": "host-view-original-jpeg",
+                "index": 0,
+                "startedAt": "2026-10-09T06:54:16.081Z",
+                "endedAt": "2026-10-09T06:54:16.083Z",
+                "durationMs": 2.9311250000000655,
+                "failed": false,
+                "status": "fulfilled"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createGitWorkspaceManager, gitCommand } from './parallel-worktree.js';
 
 const runId = '73d2d385-453e-4e31-90db-fd6643c27983';
-const hostFiles = [`.task-tree-runs/${runId}.json`, `.task-tree-runs/${runId}/execution-tree.json`, '.task-tree-runs/context-index.json'];
+const hostFiles = [`.task-tree-runs/${runId}.json`, `.task-tree-runs/${runId}/execution-tree.json`, '.task-tree-runs/context-index.json', '.task-tree-diagnostics/old-turn.jsonl'];
 const durableFile = '.task-tree-runs/handoffs/keep.json';
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'parallel-runtime-state-'));

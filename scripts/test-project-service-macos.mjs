@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ensureProjectServer } from '../server/projects.js';
+import { runtimeRevision } from '../server/runtime-revision.js';
 
 if (process.platform !== 'darwin') throw new Error('Run this operational test on macOS');
 const run = promisify(execFile);
@@ -55,8 +56,13 @@ try {
   await writeFile(plist, refreshedPlist.replace(/(<key>TASK_TREE_RUNTIME_REVISION<\/key><string>)[a-f0-9]{64}/, '$1' + '0'.repeat(64)));
   const switched = await ensureProjectServer(fixture, {fallbackKitDir:path.join(root,'llm-task-tree-kit')});
   assert.equal(switched.url, url);
+  assert.equal(switched.runtimeRevision,await runtimeRevision(path.join(root,'llm-task-tree-kit')));
+  assert.equal(switched.updatePending,false,'the loaded process, rather than an old plist marker, proves adoption');
   killedPid = Number((await readFile(path.join(fixture, '.task-tree-server.pid'), 'utf8')).trim());
-  assert.notEqual(killedPid, refreshedPid, 'the project menu also updates an idle stale service');
+  assert.equal(killedPid, refreshedPid, 'project switching must reuse a verified current process');
+  await start();
+  killedPid = Number((await readFile(path.join(fixture, '.task-tree-server.pid'), 'utf8')).trim());
+  assert.notEqual(killedPid,refreshedPid,'the desktop launcher reconciles a changed service definition');
   const startTime = performance.now();
   process.kill(killedPid, 'SIGKILL');
   await new Promise(resolve => setTimeout(resolve, 100));

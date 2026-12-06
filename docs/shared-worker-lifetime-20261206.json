@@ -51,7 +51,7 @@
     }
   ],
   "tests": {
-    "passed": 20,
+    "passed": 21,
     "failed": 0
   },
   "originalLaunchdRuns": 1135,
@@ -61,5 +61,13 @@
     "passed": 7,
     "failed": 2
   },
-  "scope": "Mac IDE login keepalive only; no graph rebuild and no model request"
+  "scope": "Mac IDE login keepalive only; no graph rebuild and no model request",
+  "actualReinstall": {
+    "twiceChanged": false,
+    "keepAlive": true,
+    "runAtLoad": true,
+    "servicePid": 32476,
+    "launchdRuns": 1,
+    "transientRegistrationEioReproducedAndRecovered": true
+  }
 }

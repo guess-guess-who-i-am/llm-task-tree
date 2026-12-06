@@ -126,3 +126,19 @@ test('topic ownership skill publishes from the Kit to runtime and project instru
  for(const target of targets)assert.equal(await readFile(path.join(root,target,relative),'utf8'),content);
  assert.equal((await syncRuntimeCopies({root,targets,only:[relative]})).differences.length,0);
 });
+
+test('login keepalive helpers publish their script dependencies without upgrading the active broker',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'prewarm-copy-'));
+ try{
+  const source=path.join(root,'llm-task-tree-kit');await mkdir(path.join(source,'scripts'),{recursive:true});await mkdir(path.join(source,'server'),{recursive:true});
+  await mkdir(path.join(root,'server'),{recursive:true});await mkdir(path.join(root,'marketplace/plugins/task-tree/runtime'),{recursive:true});
+  await writeFile(path.join(source,'scripts/prewarm-agent-worker.mjs'),"import '../server/shared-agent-worker.js';import './worker-prewarm-lifetime.mjs';import './graph-pool-prewarm.mjs';");
+  for(const file of ['worker-prewarm-lifetime','graph-pool-prewarm'])await writeFile(path.join(source,`scripts/${file}.mjs`),'export const ready=true;');
+  await writeFile(path.join(source,'server/shared-agent-worker.js'),'unrelated pending runtime edit');
+  await writeFile(path.join(root,'server/shared-agent-worker.js'),'running installed broker');
+  const result=await syncRuntimeCopies({root,write:true,only:['scripts/prewarm-agent-worker.mjs']});
+  assert.equal(result.files,3);assert.ok(result.differences.every(item=>item.path.startsWith('scripts/')));
+  assert.equal(await readFile(path.join(root,'server/shared-agent-worker.js'),'utf8'),'running installed broker');
+  assert.equal((await syncRuntimeCopies({root,only:['scripts/prewarm-agent-worker.mjs']})).differences.length,0);
+ }finally{await rm(root,{recursive:true,force:true});}
+});

@@ -1,0 +1,65 @@
+{
+  "passed": true,
+  "sameServicePid": true,
+  "sameGraphPid": true,
+  "sameToolPidAcrossCycles": true,
+  "graphNotRebuilt": true,
+  "errorLogUnchanged": true,
+  "observationSeconds": 69.94655418395996,
+  "launchdBefore": {
+    "state": "active",
+    "runs": "1",
+    "pid": "51646",
+    "last exit code": "(never exited)"
+  },
+  "launchdAfter": {
+    "state": "active",
+    "runs": "1",
+    "pid": "51646",
+    "last exit code": "(never exited)"
+  },
+  "graphBefore": {
+    "ok": true,
+    "pid": 87059,
+    "ready": true,
+    "initializationError": null,
+    "owner": "login-service"
+  },
+  "graphAfter": {
+    "ok": true,
+    "pid": 87059,
+    "ready": true,
+    "initializationError": null,
+    "owner": "login-service"
+  },
+  "lastTwoReady": [
+    {
+      "ready": true,
+      "durationMs": 653,
+      "graphPid": 87059,
+      "graphLoads": 1,
+      "warmedProcesses": 1,
+      "toolPid": 76091
+    },
+    {
+      "ready": true,
+      "durationMs": 5,
+      "graphPid": 87059,
+      "graphLoads": 1,
+      "warmedProcesses": 1,
+      "toolPid": 76091
+    }
+  ],
+  "tests": {
+    "passed": 20,
+    "failed": 0
+  },
+  "originalLaunchdRuns": 1135,
+  "deploymentLaunchdRuns": 1185,
+  "oldFailure": "Graph pool not fully warm: 1/4 initialized processes",
+  "redTests": {
+    "passed": 7,
+    "failed": 2
+  },
+  "scope": "Mac IDE login keepalive only; no graph rebuild and no model request"
+}

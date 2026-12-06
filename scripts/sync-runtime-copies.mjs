@@ -26,11 +26,16 @@ export async function syncRuntimeCopies({root,write=false,only,targets=['.','mar
   }
   const files=only===undefined?(await Promise.all(['server.js','package.json','package-lock.json','server','public','skills','AGENTS.task-tree.md','AGENTS.node-writing.md','templates','start-task-tree.sh','scripts/install-codex-hooks.mjs','scripts/install-linux-project.mjs','scripts/mcp-server.mjs','scripts/mcp-call.mjs','scripts/remote-workspace-bootstrap.mjs','scripts/project-service.mjs','scripts/project-service-macos.mjs'].map(relative=>regularFiles(sourceRoot,relative)))).flat().filter(file=>!/(?:[.]test[.][cm]?js$|[.](?:orig|bak)$|^server\/fixtures\/|^server\/worker-[^/]+\/|\/\.task-tree-runs\/|\/\.task-tree-[^/]+$)/.test(file))
     :[...new Set(only.map(safeRelative))];
+  // Login helpers are optional in older packages and canonical in the Kit.
+  if(only===undefined)for(const name of ['install-shared-worker-macos','prewarm-agent-worker','graph-pool-prewarm','worker-prewarm-lifetime']){
+    const relative=`scripts/${name}.mjs`;
+    if(await lstat(path.join(sourceRoot,relative)).catch(error=>{if(error.code==='ENOENT')return null;throw error;}))files.push(relative);
+  }
   const contents=new Map();
   const modes=new Map();
   for(const relative of files){
     if(/^server\/backups(?:\/|$)/.test(relative))throw Error('未授权的历史备份分发路径');
-    if(!/^(server\.js$|package(?:-lock)?\.json$|start-task-tree\.sh$|AGENTS[.](?:task-tree|node-writing)[.]md$|server\/|public\/|skills\/|templates\/|scripts\/(?:install-codex-hooks|install-linux-project|mcp-server|mcp-call|probe-mcp-cwd|test-mcp-server|test-plugin-package|remote-workspace-bootstrap|project-service|project-service-macos)\.mjs$)/.test(relative))throw Error('未授权的运行时分发路径');
+    if(!/^(server\.js$|package(?:-lock)?\.json$|start-task-tree\.sh$|AGENTS[.](?:task-tree|node-writing)[.]md$|server\/|public\/|skills\/|templates\/|scripts\/(?:install-codex-hooks|install-linux-project|mcp-server|mcp-call|probe-mcp-cwd|test-mcp-server|test-plugin-package|remote-workspace-bootstrap|project-service|project-service-macos|install-shared-worker-macos|graph-pool-prewarm|worker-prewarm-lifetime|prewarm-agent-worker)\.mjs$)/.test(relative))throw Error('未授权的运行时分发路径');
     await regularFiles(sourceRoot,relative);
     const content=await readFile(path.join(sourceRoot,relative));
     contents.set(relative,content);
@@ -42,6 +47,11 @@ export async function syncRuntimeCopies({root,write=false,only,targets=['.','mar
       for(const match of content.toString('utf8').matchAll(/\b(?:from\s*|import\s*\(\s*|import\s*)(['"])(\.[^'"]+)\1/g)){
         const dependency=path.relative(sourceRoot,path.resolve(sourceRoot,path.dirname(relative),match[2])).split(path.sep).join('/');
         safeRelative(dependency);
+        // The login helper consumes the existing broker's stable public API.
+        // Publishing a keepalive fix must not upgrade an in-use broker/source
+        // generation along with unrelated concurrent IDE changes.
+        if(relative==='scripts/prewarm-agent-worker.mjs'&&dependency==='server/shared-agent-worker.js')continue;
+
         if(/\.(?:[cm]?js|json)$/.test(dependency)&&!files.includes(dependency))files.push(dependency);
       }
     }
